@@ -70,6 +70,19 @@ class PinPicker extends StatefulWidget {
 
 class _PinPickerState extends State<PinPicker> {
   final ctl = MapController();
+  bool moved = false;
+
+  @override
+  void didUpdateWidget(PinPicker old) {
+    super.didUpdateWidget(old);
+    // GPS fix arrived after the picker opened: follow it until the user pans.
+    if (!moved && old.initial != widget.initial) {
+      try {
+        ctl.move(widget.initial, ctl.camera.zoom);
+      } catch (_) {}
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(12),
@@ -77,6 +90,7 @@ class _PinPickerState extends State<PinPicker> {
           height: widget.height,
           child: Stack(alignment: Alignment.center, children: [
             Listener(
+              onPointerDown: (_) => moved = true,
               onPointerUp: (_) => widget.onChanged(ctl.camera.center),
               child: YmMap(controller: ctl, center: widget.initial, zoom: 16),
             ),
@@ -102,7 +116,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
   bool showPin = false;
   LatLng? pin;
   final note = TextEditingController();
-  late final phone = TextEditingController(text: fmtPhone(ref.read(profilePhoneProvider)));
+  late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
   bool sending = false;
 
   @override
@@ -134,6 +148,20 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       });
       ymToast(context, l.t('sosNeedPlace'));
       return;
+    }
+    // A phone typed here is saved to the profile so helpers can call.
+    if (phone.text.trim().isNotEmpty) {
+      if (!isValidPhone(phone.text)) {
+        setState(() => sending = false);
+        ymToast(context, l.t('errPhone'));
+        return;
+      }
+      final p = normalizePhone(phone.text);
+      if (p != ref.read(profilePhoneProvider)) {
+        ref.read(profilePhoneProvider.notifier).state = p;
+        unawaited(Prefs.setStr(Prefs.phone, p));
+        unawaited(Backend.updateProfile({'phone': p}));
+      }
     }
     final ids = [type!];
     final text = note.text.trim();
@@ -213,7 +241,8 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
           ),
         ]),
       YmField(label: l.t('sosNoteLbl'), hint: l.t('sosNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
-      YmField(label: l.t('phone'), hint: '+994', ctrl: phone, keyboard: TextInputType.phone, enabled: false),
+      YmPhoneField(label: l.t('phone'), ctrl: phone),
+      if (ref.watch(profilePhoneProvider).isEmpty) Text(l.t('addPhoneHint'), style: TextStyle(fontSize: 12.5, color: p.muted)),
       if (showPin)
         PinPicker(initial: pin ?? here ?? bakuCenter, onChanged: (v) => pin = v)
       else if (here == null)

@@ -29,6 +29,8 @@ void main() {
       await tester.tap(find.text(l.t('continue')));
       await tester.pumpAndSettle();
       expect(find.text(l.t('garageName').toUpperCase()), findsOneWidget);
+      expect(find.text(l.t('username').toUpperCase()), findsOneWidget);
+      expect(find.text(l.t('garagePlace').toUpperCase()), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

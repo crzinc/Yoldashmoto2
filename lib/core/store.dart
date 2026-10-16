@@ -134,6 +134,7 @@ UserRole roleFrom(String? v) => UserRole.values.firstWhere(
 
 final profileNameProvider = StateProvider<String>((_) => '');
 final profilePhoneProvider = StateProvider<String>((_) => '');
+final profileUsernameProvider = StateProvider<String>((_) => '');
 final profileRidingProvider = StateProvider<String>((_) => 'personal');
 final profilePhotoProvider = StateProvider<String?>((_) => null);
 

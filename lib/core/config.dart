@@ -7,17 +7,14 @@ class AppConfig {
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
-  /// Phone sign-up/sign-in with SMS OTP (Supabase Phone provider + SMS
-  /// gateway must be configured). Off = legacy phone→synthetic-email auth.
-  static const authOtp = bool.fromEnvironment('AUTH_OTP');
-
-  // Maps. With a MapTiler key tiles + geocoding go through MapTiler;
-  // without one the public OSM / Esri endpoints are used (dev only — their
-  // usage policies forbid production traffic).
+  // Map tiles. With a MapTiler key tiles go through MapTiler; without one
+  // the public OSM / Esri servers are used (development only — their usage
+  // policies forbid production traffic).
   static const mapTilerKey = String.fromEnvironment('MAPTILER_KEY');
 
-  /// OSRM-compatible routing base, e.g. https://osrm.example.com
-  /// (path `/route/v1/driving/...` is appended).
+  /// Optional OSRM-compatible routing base for road routes inside the app.
+  /// Empty = straight line + estimated ETA (turn-by-turn opens in Waze /
+  /// Google Maps anyway).
   static const routingUrl = String.fromEnvironment('ROUTING_URL');
 
   // Monitoring.
@@ -31,9 +28,6 @@ class AppConfig {
   static const firebaseSenderId = String.fromEnvironment('FIREBASE_SENDER_ID');
   static const firebaseAndroidAppId = String.fromEnvironment('FIREBASE_ANDROID_APP_ID');
   static const firebaseIosAppId = String.fromEnvironment('FIREBASE_IOS_APP_ID');
-
-  /// Public tile / routing servers are fine for development only.
-  static bool get usesPublicMapServers => mapTilerKey.isEmpty || routingUrl.isEmpty;
 
   /// What a production build is missing (empty = ready).
   static List<String> releaseProblems({required bool backendReady}) => [

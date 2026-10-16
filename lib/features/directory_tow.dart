@@ -6,7 +6,10 @@ import '../core/art.dart';
 import '../core/backend.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
+import 'package:latlong2/latlong.dart';
 import '../core/models.dart';
+import '../core/photos.dart';
+import '../core/pickers.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
@@ -89,12 +92,12 @@ class MasterCard extends ConsumerWidget {
             if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
           ]), style: context.text.titleLarge),
         ),
-        Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
+        if (m.point != null) Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
       ]),
       YmMeta([m.area, m.hours, '★ ${m.rating.toStringAsFixed(1)}', if (m.online) l.t('online')]),
       Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        YmBtn(l.t('call'), small: true, onTap: () => callPhone(m.phone)),
+        if (m.phone != null) YmBtn(l.t('call'), small: true, onTap: () => callPhone(m.phone)),
         YmBtn(l.t('findTow'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowListSheet(context)),
         YmBtn(l.t('more'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m)),
       ]),
@@ -112,10 +115,18 @@ class MasterSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     return YmSheetBody(children: [
+      if (m.photoUrl != null)
+        GestureDetector(
+          onTap: () => showPhotoViewer(context, [m.photoUrl!]),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: AspectRatio(aspectRatio: 16 / 9, child: Image.network(m.photoUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox())),
+          ),
+        ),
       Text(m.name, style: context.text.headlineSmall),
       YmKv([
         (l.t('area'), m.area),
-        (l.t('distance'), fmtKm(m.distKm)),
+        (l.t('distance'), m.point == null ? null : fmtKm(m.distKm)),
         (l.t('hours'), m.hours),
         (l.t('rating'), '★ ${m.rating.toStringAsFixed(1)}${m.ordersDone > 0 ? ' · ${l.n('ordersDone', m.ordersDone)}' : ''}'),
         (l.t('phone'), fmtPhone(m.phone)),
@@ -123,7 +134,7 @@ class MasterSheet extends ConsumerWidget {
       Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
       if (m.note?.isNotEmpty == true) Text(m.note!, style: context.text.bodyLarge),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        YmBtn(l.t('call'), onTap: () => callPhone(m.phone)),
+        if (m.phone != null) YmBtn(l.t('call'), onTap: () => callPhone(m.phone)),
         if (m.point != null) YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, onTap: () => openNav(m.point!, waze: true)),
         YmBtn(l.t('findTow'), kind: YmBtnKind.ghost, onTap: () {
           Navigator.of(context).maybePop();
@@ -131,6 +142,7 @@ class MasterSheet extends ConsumerWidget {
         }),
       ]),
       _Reviews(mechanicId: m.id),
+      if (m.ownerId != myUid) _ReportLink(refType: 'mechanic', refId: m.id),
     ]);
   }
 }
@@ -175,6 +187,27 @@ class _Reviews extends ConsumerWidget {
             ),
         ]);
       },
+    );
+  }
+}
+
+/// "Report" link → complaint for the admin queue.
+class _ReportLink extends ConsumerWidget {
+  final String refType, refId;
+  const _ReportLink({required this.refType, required this.refId});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    return Center(
+      child: TextButton(
+        onPressed: () async {
+          final r = await ymPrompt(context, title: l.t('reportMaster'), hint: l.t('reportHint'), confirm: l.t('send'), cancel: l.t('cancel'));
+          if (r == null) return;
+          final ok = await Backend.report(refType, refId, r);
+          if (context.mounted) ymToast(context, l.t(ok ? 'reportSent' : 'errNetwork'));
+        },
+        child: Text(l.t('reportMaster'), style: TextStyle(color: context.muted, fontSize: 13)),
+      ),
     );
   }
 }
@@ -240,14 +273,14 @@ class TowCard extends ConsumerWidget {
           ]),
         ),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(fmtKm(t.distKm), style: ymDisplay(context, 21)),
+          if (t.point != null) Text(fmtKm(t.distKm), style: ymDisplay(context, 21)),
           const SizedBox(height: 4),
           YmStatusPill(t.availableNow ? l.t('availableNow') : l.t('busy'), kind: t.availableNow ? YmPillKind.free : YmPillKind.busy),
         ]),
       ]),
       if (t.priceLines.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [for (final p in t.priceLines) YmTag(p)]),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        YmBtn(fmtPhone(t.phone), emoji: '📞', small: true, kind: YmBtnKind.accent, onTap: () => callPhone(t.phone)),
+        if (t.phone != null) YmBtn(fmtPhone(t.phone), emoji: '📞', small: true, kind: YmBtnKind.accent, onTap: () => callPhone(t.phone)),
         YmBtn(l.t('pageBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowSheet(context, t)),
       ]),
     ]);
@@ -288,7 +321,7 @@ class TowSheet extends ConsumerWidget {
         (l.t('truck'), t.truckType == null ? null : l.t('truck_${t.truckType}')),
         (l.t('area'), t.area),
         (l.t('hours'), t.hours),
-        (l.t('distance'), fmtKm(t.distKm)),
+        (l.t('distance'), t.point == null ? null : fmtKm(t.distKm)),
       ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('phone')),
@@ -309,6 +342,7 @@ class TowSheet extends ConsumerWidget {
       ]),
       Text(l.t('agreeDirect'), style: TextStyle(fontSize: 13, color: context.muted)),
       _Reviews(towId: t.id),
+      if (!mine) _ReportLink(refType: 'tow', refId: t.id),
     ]);
   }
 }
@@ -383,6 +417,7 @@ class _TowFormState extends ConsumerState<TowForm> {
   final List<TextEditingController> prices = [];
   String truck = 'platform';
   bool free = true;
+  LatLng? place;
   String? id;
   bool loaded = false, saving = false;
 
@@ -403,6 +438,7 @@ class _TowFormState extends ConsumerState<TowForm> {
       return;
     }
     id = t.id;
+    place = t.point;
     name.text = t.name;
     phone.text = fmtPhone(t.phone);
     area.text = t.area ?? '';
@@ -421,6 +457,7 @@ class _TowFormState extends ConsumerState<TowForm> {
     if (name.text.trim().isEmpty) return ymToast(context, l.t('errCompany'));
     if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
     if (clean.isEmpty) return ymToast(context, l.t('needOnePrice'));
+    if (place == null) return ymToast(context, l.t('errPickPlace'));
     setState(() => saving = true);
     final ok = await Repo.saveTowProfile(
       id: id,
@@ -431,7 +468,7 @@ class _TowFormState extends ConsumerState<TowForm> {
       hours: hours.text.trim(),
       phone: normalizePhone(phone.text),
       available: free,
-      at: ref.read(locationProvider),
+      at: place,
     );
     if (!mounted) return;
     setState(() => saving = false);
@@ -466,6 +503,7 @@ class _TowFormState extends ConsumerState<TowForm> {
         ),
       ]),
       YmField(label: l.t('workArea'), hint: l.t('workAreaHint'), ctrl: area, maxLength: 50),
+      YmLocationField(label: l.t('towBase'), value: place, onChanged: (v) => setState(() => place = v)),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         YmLbl(l.t('pricesAny')),
         const SizedBox(height: 6),
@@ -532,6 +570,9 @@ class _MasterFormState extends ConsumerState<MasterForm> {
   final Set<String> sel = {};
   final List<String> custom = [];
   String kind = 'garage';
+  LatLng? place;
+  String? photo;
+  bool uploading = false;
   String? id;
   bool loaded = false, saving = false;
 
@@ -553,6 +594,8 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     }
     id = mp.id;
     kind = mp.kind;
+    place = mp.addr;
+    photo = mp.photoUrl;
     name.text = mp.displayName;
     phone.text = fmtPhone(mp.phone);
     area.text = mp.area ?? '';
@@ -579,11 +622,22 @@ class _MasterFormState extends ConsumerState<MasterForm> {
 
   void _close() => widget.asPage ? (context.canPop() ? context.pop() : context.go('/masters')) : Navigator.of(context).pop();
 
+  Future<void> _pickPhoto() async {
+    setState(() => uploading = true);
+    final urls = await pickAndUpload(context, ref.read(l10nProvider), 'avatars', max: 1);
+    if (!mounted) return;
+    setState(() {
+      uploading = false;
+      if (urls.isNotEmpty) photo = urls.first;
+    });
+  }
+
   Future<void> _save() async {
     final l = ref.read(l10nProvider);
     if (name.text.trim().isEmpty) return ymToast(context, l.t('errName'));
     if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
     if (sel.isEmpty) return ymToast(context, l.t('needOneService'));
+    if (kind != 'mobile' && place == null) return ymToast(context, l.t('errPickPlace'));
     setState(() => saving = true);
     final order = [...L10n.serviceIds, ...custom].where(sel.contains).toList();
     final ok = await Repo.saveMechanicProfile(
@@ -595,7 +649,8 @@ class _MasterFormState extends ConsumerState<MasterForm> {
       hours: hours.text.trim(),
       phone: normalizePhone(phone.text),
       note: note.text.trim(),
-      addr: kind == 'mobile' ? null : ref.read(locationProvider),
+      photoUrl: photo,
+      addr: kind == 'mobile' ? null : place,
     );
     if (!mounted) return;
     setState(() => saving = false);
@@ -618,6 +673,24 @@ class _MasterFormState extends ConsumerState<MasterForm> {
       Text(id == null ? l.t('joinAsMaster') : l.t('myMasterPage'), style: context.text.headlineSmall),
       if (async.valueOrNull case final mp? when !mp.approved)
         YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: YmTone.warn),
+      Row(children: [
+        GestureDetector(
+          onTap: uploading ? null : _pickPhoto,
+          child: Container(
+            width: 72,
+            height: 72,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: context.ym.soft, borderRadius: BorderRadius.circular(14), border: Border.all(color: context.ym.line)),
+            child: uploading
+                ? const Center(child: YmSpinner())
+                : photo != null
+                    ? Image.network(photo!, fit: BoxFit.cover)
+                    : Icon(Icons.add_a_photo_outlined, color: context.muted),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(l.t('workshopPhoto'), style: TextStyle(color: context.muted, fontWeight: FontWeight.w600))),
+      ]),
       YmField(label: l.t('garageName'), hint: l.t('garageHint'), ctrl: name, maxLength: 40),
       YmField(label: l.t('phone'), hint: '+994 50 000 00 00', ctrl: phone, keyboard: TextInputType.phone, maxLength: 20),
       YmField(label: l.t('area'), hint: l.t('areaHintDemo'), ctrl: area, maxLength: 50),
@@ -631,6 +704,10 @@ class _MasterFormState extends ConsumerState<MasterForm> {
           options: [for (final k in ['garage', 'mobile', 'both']) (k, l.t('kind_$k'))],
         ),
       ]),
+      if (kind == 'mobile')
+        YmNote(l.t('mobileNoPlace'))
+      else
+        YmLocationField(label: l.t('garagePlace'), value: place, onChanged: (v) => setState(() => place = v)),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         YmLbl(l.t('servicesPick')),
         const SizedBox(height: 6),

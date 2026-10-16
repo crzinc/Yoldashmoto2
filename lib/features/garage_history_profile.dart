@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import '../core/backend.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/geo.dart';
 import '../core/photos.dart';
+import '../core/pickers.dart';
 import '../core/prefs.dart';
 import '../core/push.dart';
 import '../core/realtime.dart';
@@ -44,7 +46,7 @@ class ProfileScreen extends ConsumerWidget {
         YmCard(children: [
           Row(children: [
             GestureDetector(
-              onTap: hasSupabase ? () => _changePhoto(ref) : null,
+              onTap: hasSupabase ? () => _changePhoto(context, ref) : null,
               child: photo != null
                   ? YmAvatar(name, radius: 26, url: photo)
                   : YmLeadingIcon.emoji(roleEmoji[sess.role]),
@@ -53,7 +55,11 @@ class ProfileScreen extends ConsumerWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(name.isEmpty ? l.t('yourName') : name, style: context.text.titleLarge),
-                Text(fmtPhone(phone),
+                Text(
+                    [
+                      if (ref.watch(profileUsernameProvider).isNotEmpty) '@${ref.watch(profileUsernameProvider)}',
+                      if (phone.isNotEmpty) fmtPhone(phone),
+                    ].join(' · '),
                     maxLines: 1,
                     softWrap: false,
                     overflow: TextOverflow.fade,
@@ -76,7 +82,7 @@ class ProfileScreen extends ConsumerWidget {
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final r in sosRadii)
             YmChip(
-              label: '${r.toStringAsFixed(0)} km',
+              label: '${r.toStringAsFixed(0)} ${unitLabel('km')}',
               selected: s.sosRadiusKm == r,
               onTap: () {
                 sn.setRadius(r);
@@ -111,7 +117,6 @@ class ProfileScreen extends ConsumerWidget {
             value: contacts.isEmpty ? l.t('none') : '${contacts.length}',
             onTap: () => context.push('/contacts'),
           ),
-          YmSwitchRow(icon: Icons.visibility_outlined, title: l.t('showOnMap'), subtitle: l.t('showOnMapSub'), value: s.visibleOnMap, onChanged: sn.toggleVisible),
           YmRow(
             icon: Icons.translate_rounded,
             title: l.t('language'),
@@ -125,6 +130,8 @@ class ProfileScreen extends ConsumerWidget {
             onTap: () => _pick<ThemeMode>(context, l, l.t('theme'),
                 [(ThemeMode.system, l.t('theme_system')), (ThemeMode.light, l.t('theme_light')), (ThemeMode.dark, l.t('theme_dark'))], s.themeMode, sn.setTheme),
           ),
+          if (hasSupabase)
+            YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
           YmRow(icon: Icons.description_outlined, title: l.t('terms'), onTap: () => context.push('/terms')),
           if (sess.isAdmin) YmRow(icon: Icons.admin_panel_settings_outlined, title: l.t('adminPanel'), onTap: () => context.push('/admin')),
         ]),
@@ -142,8 +149,8 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _changePhoto(WidgetRef ref) async {
-    final urls = await pickAndUpload('avatars', max: 1);
+  Future<void> _changePhoto(BuildContext context, WidgetRef ref) async {
+    final urls = await pickAndUpload(context, ref.read(l10nProvider), 'avatars', max: 1);
     if (urls.isEmpty) return;
     ref.read(profilePhotoProvider.notifier).state = urls.first;
     await Backend.updateProfile({'photo_url': urls.first});
@@ -206,6 +213,8 @@ Future<void> endSession(WidgetRef ref) async {
   ref.read(offlineQueueProvider.notifier).clear();
   await Prefs.remove(Prefs.name);
   await Prefs.remove(Prefs.phone);
+  await Prefs.remove(Prefs.username);
+  ref.read(profileUsernameProvider.notifier).state = '';
   await Prefs.remove(Prefs.responded);
   ref.invalidate(liveSyncProvider);
   ref.read(sessionProvider.notifier).logout();
@@ -261,7 +270,8 @@ class _RiderCard extends ConsumerWidget {
       _cardHead(context, l.t('myData'), l.t('change'), () => showYmSheet(context, const _RiderEditSheet())),
       _EditRows([
         (l.t('fullName'), ref.watch(profileNameProvider)),
-        (l.t('phone'), fmtPhone(ref.watch(profilePhoneProvider))),
+        (l.t('username'), ref.watch(profileUsernameProvider).isEmpty ? null : '@${ref.watch(profileUsernameProvider)}'),
+        (l.t('phone'), ref.watch(profilePhoneProvider).isEmpty ? l.t('noPhone') : fmtPhone(ref.watch(profilePhoneProvider))),
         (l.t('bikeLbl'), bike?.title ?? '—'),
         (l.t('howRide'), l.t('riding_${ref.watch(profileRidingProvider)}')),
       ]),
@@ -333,7 +343,7 @@ class _TowCard extends ConsumerWidget {
         Switch(
           value: t.availableNow,
           onChanged: (v) async {
-            await Repo.setTowAvailable(t.id, v, at: ref.read(locationProvider));
+            await Repo.setTowAvailable(t.id, v);
             ref.invalidate(myTowProvider);
             ref.invalidate(towProvider);
             if (context.mounted) ymToast(context, l.t(v ? 'towBannerFree' : 'towBannerBusy'));
@@ -354,6 +364,7 @@ class _RiderEditSheet extends ConsumerStatefulWidget {
 
 class _RiderEditState extends ConsumerState<_RiderEditSheet> {
   late final name = TextEditingController(text: ref.read(profileNameProvider));
+  late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
   late final bike = TextEditingController();
   late String riding = ref.read(profileRidingProvider);
   Bike? cur;
@@ -362,6 +373,7 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
   @override
   void dispose() {
     name.dispose();
+    phone.dispose();
     bike.dispose();
     super.dispose();
   }
@@ -370,8 +382,18 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
     final l = ref.read(l10nProvider);
     final n = name.text.trim();
     if (n.length < 2) return ymToast(context, l.t('errName'));
+    final ph = phone.text.trim().isEmpty ? null : phone.text;
+    if (ph != null && !isValidPhone(ph)) return ymToast(context, l.t('errPhone'));
+    final normalized = ph == null ? '' : normalizePhone(ph);
     setState(() => saving = true);
-    await Backend.updateProfile({'name': n, 'riding_type': riding});
+    final ok = await Backend.updateProfile({'name': n, 'riding_type': riding, 'phone': ph == null ? null : normalized});
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => saving = false);
+      return ymToast(context, l.t('errGeneric'));
+    }
+    ref.read(profilePhoneProvider.notifier).state = normalized;
+    await Prefs.setStr(Prefs.phone, normalized);
     ref.read(profileNameProvider.notifier).state = n;
     ref.read(profileRidingProvider.notifier).state = riding;
     await Prefs.setStr(Prefs.name, n);
@@ -411,7 +433,8 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
     return YmSheetBody(children: [
       Text(l.t('editMyData'), style: context.text.headlineSmall),
       YmField(label: l.t('fullName'), hint: l.t('fullNameHint'), ctrl: name, maxLength: 40),
-      YmField(label: l.t('phone'), hint: '', ctrl: TextEditingController(text: fmtPhone(ref.read(profilePhoneProvider))), enabled: false),
+      YmPhoneField(label: l.t('phoneOptional'), ctrl: phone),
+      Text(l.t('phoneWhy'), style: TextStyle(fontSize: 12.5, color: context.muted)),
       YmField(label: l.t('bikeLbl'), hint: l.t('bikeHint'), ctrl: bike, maxLength: 40),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('howRide')),
@@ -424,6 +447,54 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
       ]),
       YmBtn(l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: () => Navigator.pop(context)),
+    ]);
+  }
+}
+
+class _PasswordSheet extends ConsumerStatefulWidget {
+  const _PasswordSheet();
+  @override
+  ConsumerState<_PasswordSheet> createState() => _PasswordSheetState();
+}
+
+class _PasswordSheetState extends ConsumerState<_PasswordSheet> {
+  final pass = TextEditingController();
+  final again = TextEditingController();
+  bool saving = false;
+
+  @override
+  void dispose() {
+    pass.dispose();
+    again.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final l = ref.read(l10nProvider);
+    if (pass.text.length < 6) return ymToast(context, l.t('errWeakPassword'));
+    if (pass.text != again.text) return ymToast(context, l.t('errPasswordsDiffer'));
+    setState(() => saving = true);
+    try {
+      await Backend.changePassword(pass.text);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(SnackBar(content: Text(l.t('passwordChanged'))));
+    } catch (e) {
+      if (mounted) ymToast(context, l.t(errorCode(e)));
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    return YmSheetBody(children: [
+      Text(l.t('changePassword'), style: context.text.headlineSmall),
+      YmPasswordField(label: l.t('newPassword'), hint: l.t('passwordMin'), ctrl: pass, autofill: const [AutofillHints.newPassword]),
+      YmPasswordField(label: l.t('repeatPassword'), ctrl: again, onSubmitted: (_) => _save()),
+      YmBtn(l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
     ]);
   }
 }
@@ -639,9 +710,11 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
     final l = ref.read(l10nProvider);
     final ok = await ymConfirm(context, title: l.t('deleteBikeQ'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
     if (!ok) return;
-    await Repo.deleteBike(widget.bike!.id);
+    final deleted = await Repo.deleteBike(widget.bike!.id);
+    if (!mounted) return;
+    if (!deleted) return ymToast(context, l.t('errNetwork'));
     ref.invalidate(bikesProvider);
-    if (mounted) Navigator.pop(context);
+    Navigator.pop(context);
   }
 
   @override

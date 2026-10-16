@@ -125,8 +125,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     child: SosPin(selected: _sel == s.id),
                   ),
                 ),
-              if (me != null && mySos != null)
-                Marker(point: me, width: 84, height: 84, child: const IgnorePointer(child: SosPin())),
+              if (mySos != null)
+                Marker(
+                  point: mySos.point,
+                  width: 84,
+                  height: 84,
+                  child: GestureDetector(onTap: () => showMySos(context), child: const SosPin()),
+                ),
               if (me != null) Marker(point: me, width: 44, height: 44, child: const MePuck()),
             ]),
           ],

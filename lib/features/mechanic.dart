@@ -57,9 +57,14 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
       ymToast(context, l.t('pickProblem'));
       return;
     }
+    // Never guess the place: a GPS fix or a pin the rider moved.
+    final point = pin ?? ref.read(locationProvider);
+    if (point == null) {
+      ymToast(context, l.t('sosNeedPlace'));
+      return;
+    }
     setState(() => sending = true);
     try {
-      final point = pin ?? ref.read(locationProvider) ?? bakuCenter;
       final bike = bikes.where((b) => b.id == bikeId).firstOrNull;
       final ids = problems.toList();
       String? id;
@@ -132,9 +137,9 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
           const SizedBox(height: 6),
           Text(l.t('dragMapHint'), style: context.text.bodySmall),
           const SizedBox(height: YmSpace.lg),
-          YmField(hint: l.t('landmarkHint'), ctrl: landmark, prefix: const Icon(Icons.place_outlined, size: 20)),
+          YmField(hint: l.t('landmarkHint'), ctrl: landmark, maxLength: 150, prefix: const Icon(Icons.place_outlined, size: 20)),
           const SizedBox(height: YmSpace.md),
-          YmField(hint: l.t('commentHint'), ctrl: comment, maxLines: 3, minLines: 1),
+          YmField(hint: l.t('commentHint'), ctrl: comment, maxLines: 3, minLines: 1, maxLength: 300),
           const SizedBox(height: YmSpace.xl),
           YmSection(footer: l.t('docsPrivate'), children: [
             YmRow(icon: Icons.payments_outlined, title: l.t('priceFrom15'), subtitle: l.t('priceNote')),
@@ -245,17 +250,20 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
       final ok = await ymConfirm(context, title: l.t('cancelOrder'), body: l.t('cancelFreeBody'), confirm: l.t('cancelOrder'), cancel: l.t('back'), destructive: true);
       if (!ok) return;
     }
-    await Backend.setOrderStatus(o.id, 'cancelled', reason: reason);
+    final ok = await Backend.setOrderStatus(o.id, 'cancelled', reason: reason);
+    if (!mounted) return;
+    if (!ok) return ymToast(context, l.t('errNetwork'));
     ref.read(myOrderProvider.notifier).state = null;
-    if (mounted) context.go('/map');
+    context.go('/map');
   }
 
   Future<void> _confirmAndRate(MechOrder o) async {
     final l = ref.read(l10nProvider);
     setState(() => busy = true);
-    await Backend.setOrderStatus(o.id, 'closed');
+    final ok = await Backend.setOrderStatus(o.id, 'closed');
     if (!mounted) return;
     setState(() => busy = false);
+    if (!ok) return ymToast(context, l.t('errNetwork'));
     final r = await showYmSheet<(int, String, List<String>)>(context, _RateSheet(name: o.mechanic?.name ?? ''));
     if (r != null) {
       await Backend.review(mechanicId: o.mechanicId, orderId: o.id, stars: r.$1, text: r.$2, tags: r.$3);
@@ -316,7 +324,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
           const SizedBox(height: 8),
           Text(l.t('noMechBody'), style: context.text.bodyMedium?.copyWith(color: context.muted)),
           YmSection(title: l.t('alternatives'), children: [
-            YmRow(icon: Icons.build_outlined, title: l.t('garageMechanics'), subtitle: l.t('garageMechanicsSub'), onTap: () => context.go('/services')),
+            YmRow(icon: Icons.build_outlined, title: l.t('garageMechanics'), subtitle: l.t('garageMechanicsSub'), onTap: () => context.go('/masters')),
             YmRow(icon: Icons.local_shipping_outlined, title: l.t('findTow'), onTap: () => context.push('/tow-list')),
             YmRow(icon: Icons.sos_outlined, title: l.t('askRiders'), subtitle: l.t('askRidersSub'), onTap: () => context.push('/sos/new')),
           ]),
@@ -401,7 +409,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
                     '★ ${m.rating.toStringAsFixed(1)}',
                     if (m.ordersDone > 0) l.n('ordersDone', m.ordersDone),
                   ].join(' · '),
-                  trailing: YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+                  trailing: m.phone == null ? null : YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
                   onTap: () => context.push('/mechanic/${m.id}'),
                 ),
               ]),
@@ -646,7 +654,7 @@ class _WorkState extends ConsumerState<WorkScreen> {
                 YmSegmented<double>(
                   value: mp.radiusKm,
                   onChanged: (v) => _setRadius(mp, v),
-                  options: [for (final r in const [5.0, 10.0, 25.0]) (r, '${r.toStringAsFixed(0)} km')],
+                  options: [for (final r in const [5.0, 10.0, 25.0]) (r, '${r.toStringAsFixed(0)} ${unitLabel('km')}')],
                 ),
               ]),
             ),
@@ -776,8 +784,12 @@ class _JobState extends ConsumerState<JobScreen> {
     int? price;
     if (next == OrderStatus.completed) {
       final s = await ymPrompt(context, title: l.t('finalPrice'), hint: '25', confirm: l.t('finish'), cancel: l.t('back'), keyboard: TextInputType.number);
-      price = int.tryParse(s ?? '');
-      if (price == null) return;
+      if (s == null) return;
+      price = int.tryParse(s.replaceAll(RegExp(r'\D'), ''));
+      if (price == null || price > 5000) {
+        if (mounted) ymToast(context, l.t('errPriceRange'));
+        return;
+      }
     }
     setState(() => busy = true);
     final ok = await Backend.setOrderStatus(j.id, next.name, priceFinal: price);
@@ -858,8 +870,8 @@ class _JobState extends ConsumerState<JobScreen> {
               YmRow(
                 leading: YmAvatar(rider?.name ?? '?', radius: 20),
                 title: rider?.name ?? l.t('rider'),
-                subtitle: fmtPhone(rider?.phone),
-                trailing: YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(rider?.phone)),
+                subtitle: rider?.phone == null ? l.t('noPhone') : fmtPhone(rider?.phone),
+                trailing: rider?.phone == null ? null : YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(rider?.phone)),
               ),
               if (j.point != null) YmRow(icon: Icons.map_outlined, title: 'Google Maps', onTap: () => openNav(j.point!)),
               if (j.point != null) YmRow(icon: Icons.navigation_outlined, title: 'Waze', onTap: () => openNav(j.point!, waze: true)),

@@ -1,6 +1,9 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
+import '../core/geo.dart';
 import '../core/backend.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -133,7 +136,9 @@ class _Queue extends ConsumerWidget {
                     fmtPhone(m['phone'] as String?),
                     ((m['services'] as List?) ?? const []).map((e) => l.problemName('$e')).join(', '),
                   ].where((e) => e.isNotEmpty).join(' · '),
-                  onTap: () => _decide(ctx, ref, l, reload, onApprove: () => Repo.setMechanicStatus(m['id'] as String, 'approved'),
+                  onTap: () => _decide(ctx, ref, l, reload,
+                      at: rowPoint(m, lat: 'addr_lat', lng: 'addr_lng', geom: '_'),
+                      onApprove: () => Repo.setMechanicStatus(m['id'] as String, 'approved'),
                       onReject: (r) => Repo.setMechanicStatus(m['id'] as String, 'rejected', reason: r)),
                 ),
             ]),
@@ -144,7 +149,9 @@ class _Queue extends ConsumerWidget {
                   leading: const YmLeadingIcon(Icons.local_shipping_outlined, size: 40),
                   title: '${t['name'] ?? '—'}',
                   subtitle: [fmtPhone(t['phone'] as String?), '${t['truck_type'] ?? ''}'].where((e) => e.isNotEmpty).join(' · '),
-                  onTap: () => _decide(ctx, ref, l, reload, onApprove: () => Repo.setTowVerified(t['id'] as String, true),
+                  onTap: () => _decide(ctx, ref, l, reload,
+                      at: rowPoint(t, lat: 'cur_lat', lng: 'cur_lng', geom: '_'),
+                      onApprove: () => Repo.setTowVerified(t['id'] as String, true),
                       onReject: (_) async => true),
                 ),
             ]),
@@ -154,7 +161,7 @@ class _Queue extends ConsumerWidget {
   }
 
   void _decide(BuildContext context, WidgetRef ref, L10n l, VoidCallback reload,
-      {required Future<bool> Function() onApprove, required Future<bool> Function(String) onReject}) {
+      {LatLng? at, required Future<bool> Function() onApprove, required Future<bool> Function(String) onReject}) {
     showYmSheet(
       context,
       SafeArea(
@@ -162,6 +169,14 @@ class _Queue extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(YmSpace.page, 0, YmSpace.page, YmSpace.lg),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(l.t('verifyQueue'), style: context.text.headlineSmall),
+            if (at != null) ...[
+              const SizedBox(height: YmSpace.md),
+              OutlinedButton.icon(
+                onPressed: () => openNav(at),
+                icon: const Icon(Icons.place_outlined),
+                label: const Text('Google Maps'),
+              ),
+            ],
             const SizedBox(height: YmSpace.xl),
             FilledButton(
               onPressed: () async {
@@ -226,27 +241,66 @@ class _UsersState extends ConsumerState<_Users> {
                       YmRow(
                         leading: YmAvatar(u.name, radius: 18),
                         title: u.name,
-                        subtitle: [fmtPhone(u.phone), l.t('role_${u.role}'), if (u.isAdmin) l.t('admin')].join(' · '),
+                        subtitle: [
+                          if (u.username.isNotEmpty) '@${u.username}',
+                          if (u.phone.isNotEmpty) fmtPhone(u.phone),
+                          l.t('role_${u.role}'),
+                          if (u.isAdmin) l.t('admin'),
+                        ].join(' · '),
                         trailing: u.blocked ? YmBadge(l.t('blocked'), tone: YmTone.danger) : null,
-                        onTap: u.isAdmin
-                            ? null
-                            : () async {
-                                final ok = await ymConfirm(ctx,
-                                    title: u.blocked ? l.t('unblock') : l.t('block'),
-                                    body: u.name,
-                                    confirm: u.blocked ? l.t('unblock') : l.t('block'),
-                                    cancel: l.t('cancel'),
-                                    destructive: !u.blocked);
-                                if (!ok) return;
-                                await Repo.setBlocked(u.id, !u.blocked);
-                                reload();
-                              },
+                        onTap: u.isAdmin ? null : () => _userActions(ctx, l, u, reload),
                       ),
                   ]),
                 ]),
         ),
       ),
     ]);
+  }
+
+  void _userActions(BuildContext context, L10n l, AppUser u, VoidCallback reload) {
+    showYmSheet(
+      context,
+      YmSheetBody(children: [
+        Text(u.name, style: context.text.headlineSmall),
+        if (u.username.isNotEmpty) Text('@${u.username}', style: TextStyle(color: context.muted)),
+        YmBtn(l.t('resetPasswordAdm'), block: true, kind: YmBtnKind.ghost, onTap: () async {
+          Navigator.pop(context);
+          // 8 chars from an unambiguous alphabet; shown once to the admin.
+          const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+          final rnd = Random.secure();
+          final temp = List.generate(8, (_) => abc[rnd.nextInt(abc.length)]).join();
+          final ok = await Backend.adminResetPassword(u.id, temp);
+          if (!context.mounted) return;
+          if (!ok) return ymToast(context, l.t('errGeneric'));
+          await showDialog<void>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text(l.t('resetPasswordAdm')),
+              content: SelectableText(l.f('tempPasswordSet', {'p': temp})),
+              actions: [
+                TextButton(
+                  onPressed: () => Clipboard.setData(ClipboardData(text: temp)),
+                  child: Text(l.t('copy')),
+                ),
+                TextButton(onPressed: () => Navigator.pop(c), child: Text(l.t('ok'))),
+              ],
+            ),
+          );
+        }),
+        YmBtn(u.blocked ? l.t('unblock') : l.t('block'), block: true, kind: u.blocked ? YmBtnKind.ghost : YmBtnKind.sos, onTap: () async {
+          Navigator.pop(context);
+          final ok = await ymConfirm(context,
+              title: u.blocked ? l.t('unblock') : l.t('block'),
+              body: u.name,
+              confirm: u.blocked ? l.t('unblock') : l.t('block'),
+              cancel: l.t('cancel'),
+              destructive: !u.blocked);
+          if (!ok) return;
+          await Repo.setBlocked(u.id, !u.blocked);
+          reload();
+        }),
+      ]),
+    );
   }
 }
 

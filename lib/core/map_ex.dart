@@ -4,10 +4,8 @@ import 'package:latlong2/latlong.dart';
 import 'config.dart';
 import 'geo.dart';
 
-/// Routing (OSRM-compatible, ROUTING_URL) + geocoding (MapTiler when
-/// MAPTILER_KEY is set). Without config the public OSRM demo / Nominatim
-/// servers are used — development only.
-/// Bolt-style: route polyline, distance, ETA.
+/// In-app route line + ETA. Optional OSRM-compatible ROUTING_URL;
+/// otherwise a straight line with an estimated ETA.
 
 List<LatLng> decodePolyline(String s) {
   final out = <LatLng>[];
@@ -41,68 +39,31 @@ class RouteInfo {
   const RouteInfo(this.points, this.km, this.minutes);
 }
 
+/// Straight line with an urban ETA estimate (×1.3 for roads, 25 km/h).
+RouteInfo straightRoute(LatLng a, LatLng b) {
+  final km = kmBetween(a, b) * 1.3;
+  return RouteInfo([a, b], km, km / 25 * 60);
+}
+
+/// Road route when ROUTING_URL is configured, otherwise [straightRoute].
+/// Turn-by-turn navigation is always handed off to Waze / Google Maps.
 Future<RouteInfo?> fetchRoute(LatLng a, LatLng b) async {
+  if (AppConfig.routingUrl.isEmpty) return straightRoute(a, b);
   try {
-    final base = AppConfig.routingUrl.isNotEmpty ? AppConfig.routingUrl : 'https://router.project-osrm.org';
+    final base = AppConfig.routingUrl;
     final u = Uri.parse(
         '$base/route/v1/driving/${a.longitude},${a.latitude};${b.longitude},${b.latitude}?overview=full&geometries=polyline');
     final r = await http.get(u).timeout(const Duration(seconds: 8));
-    if (r.statusCode != 200) return null;
+    if (r.statusCode != 200) return straightRoute(a, b);
     final j = jsonDecode(r.body);
     final routes = (j['routes'] as List);
-    if (routes.isEmpty) return null;
+    if (routes.isEmpty) return straightRoute(a, b);
     final g = routes.first['geometry'] as String;
     final km = (routes.first['distance'] as num) / 1000;
     final min = (routes.first['duration'] as num) / 60;
     return RouteInfo(decodePolyline(g), km.toDouble(), min.toDouble());
   } catch (_) {
-    return null;
-  }
-}
-
-class PlaceHit {
-  final String name;
-  final LatLng point;
-  const PlaceHit(this.name, this.point);
-}
-
-Future<List<PlaceHit>> searchPlaces(String q, LatLng near) async {
-  if (q.trim().length < 3) return [];
-  if (AppConfig.mapTilerKey.isNotEmpty) return _searchMapTiler(q, near);
-  try {
-    final u = Uri.parse(
-        'https://nominatim.openstreetmap.org/search?q=${Uri.encodeComponent(q)}&format=json&limit=5&lat=${near.latitude}&lon=${near.longitude}');
-    final r = await http.get(u, headers: {'User-Agent': 'YoldashMoto/1.0'}).timeout(const Duration(seconds: 8));
-    if (r.statusCode != 200) return [];
-    return (jsonDecode(r.body) as List).map((e) {
-      final d = e['display_name'] as String;
-      return PlaceHit(
-        d.split(',').take(2).join(','),
-        LatLng(double.parse(e['lat']), double.parse(e['lon'])),
-      );
-    }).toList();
-  } catch (_) {
-    return [];
-  }
-}
-
-Future<List<PlaceHit>> _searchMapTiler(String q, LatLng near) async {
-  try {
-    final u = Uri.parse('https://api.maptiler.com/geocoding/${Uri.encodeComponent(q)}.json'
-        '?key=${AppConfig.mapTilerKey}&limit=5&language=$unitsLang'
-        '&proximity=${near.longitude},${near.latitude}');
-    final r = await http.get(u).timeout(const Duration(seconds: 8));
-    if (r.statusCode != 200) return [];
-    final feats = (jsonDecode(r.body)['features'] as List?) ?? const [];
-    return [
-      for (final f in feats)
-        PlaceHit(
-          '${f['place_name'] ?? f['text'] ?? ''}'.split(',').take(2).join(','),
-          LatLng((f['center'][1] as num).toDouble(), (f['center'][0] as num).toDouble()),
-        )
-    ];
-  } catch (_) {
-    return [];
+    return straightRoute(a, b);
   }
 }
 

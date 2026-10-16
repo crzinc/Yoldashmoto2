@@ -1303,7 +1303,7 @@ Future<String?> ymPrompt(BuildContext context,
       content: YmField(hint: hint ?? '', ctrl: c, keyboard: keyboard, autofocus: true),
       actions: [
         TextButton(onPressed: () => Navigator.pop(d), child: Text(cancel)),
-        TextButton(onPressed: () => Navigator.pop(d, c.text.trim()), child: Text(confirm)),
+        TextButton(onPressed: () => Navigator.pop(d, c.text.trim().isEmpty ? null : c.text.trim()), child: Text(confirm)),
       ],
     ),
   );

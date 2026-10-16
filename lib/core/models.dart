@@ -167,7 +167,8 @@ class MechProfile {
   final String? statusReason;
   final String kind, displayName;
   final List<String> services;
-  final String? area, hours, phone, note;
+  final String? area, hours, phone, note, photoUrl;
+  final LatLng? addr;
   final bool online;
   final double radiusKm;
   const MechProfile({
@@ -181,6 +182,8 @@ class MechProfile {
     this.hours,
     this.phone,
     this.note,
+    this.photoUrl,
+    this.addr,
     this.online = false,
     this.radiusKm = 10,
   });
@@ -331,7 +334,7 @@ class ActivityItem {
 }
 
 class AppUser {
-  final String id, name, phone, role;
+  final String id, name, phone, role, username;
   final bool blocked, isAdmin;
   final DateTime? createdAt;
   const AppUser(
@@ -339,6 +342,7 @@ class AppUser {
       required this.name,
       required this.phone,
       required this.role,
+      this.username = '',
       this.blocked = false,
       this.isAdmin = false,
       this.createdAt});

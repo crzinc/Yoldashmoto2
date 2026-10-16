@@ -1280,3 +1280,69 @@ begin
     end if;
   end loop;
 end $$;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v4 · username + password accounts (no SMS). Idempotent.
+-- Login identity = username (synthetic email <username>@users.yoldashmoto.app).
+-- Phone is an optional contact field the user can edit.
+-- ═══════════════════════════════════════════════════════════════════════
+
+alter table profiles add column if not exists username text;
+alter table profiles alter column phone drop not null;
+alter table profiles drop constraint if exists profiles_phone_key;
+create unique index if not exists profiles_username_uq on profiles (lower(username));
+create index if not exists profiles_phone_idx on profiles (phone);
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_username_chk') then
+    alter table profiles add constraint profiles_username_chk
+      check (username is null or username ~ '^[a-z0-9_.]{3,24}$') not valid;
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_phone_chk') then
+    alter table profiles add constraint profiles_phone_chk
+      check (phone is null or phone ~ '^\+[0-9]{8,15}$') not valid;
+  end if;
+end $$;
+
+-- Username is the login: only admins may change it. Phone is now a plain
+-- contact field (users edit it in their profile).
+create or replace function public.guard_profile_privs() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if new.is_admin is distinct from old.is_admin
+     or new.blocked is distinct from old.blocked
+     or new.username is distinct from old.username then
+    raise exception 'forbidden: only admin may change is_admin/blocked/username';
+  end if;
+  return new;
+end $$;
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  un text := nullif(lower(trim(m->>'username')), '');
+  ph text := coalesce(nullif(m->>'phone', ''), nullif(new.phone, ''));
+begin
+  if un is null and ph is null then return new; end if;
+  if ph is not null and left(ph, 1) <> '+' then ph := '+' || ph; end if;
+  insert into public.profiles (id, username, name, phone, role, riding_type, lang)
+  values (
+    new.id, un,
+    coalesce(nullif(trim(m->>'name'), ''), un, ph),
+    ph,
+    case when m->>'role' in ('rider','mechanic','tow') then m->>'role' else 'rider' end,
+    case when m->>'riding' in ('personal','courier','both') then m->>'riding' else 'personal' end,
+    case when m->>'lang' in ('az','ru','en') then m->>'lang' else 'az' end)
+  on conflict do nothing;
+  return new;
+end $$;
+
+-- Is a username free? (sign-up form hint; the unique index is the guard)
+create or replace function public.username_available(u text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select not exists (select 1 from profiles where lower(username) = lower(trim(u)));
+$$;
+revoke execute on function public.username_available(text) from public;
+grant execute on function public.username_available(text) to anon, authenticated;

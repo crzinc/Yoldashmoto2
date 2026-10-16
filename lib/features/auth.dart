@@ -1,17 +1,16 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 import '../core/art.dart';
 import '../core/backend.dart';
-import '../core/config.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/pickers.dart';
 import '../core/prefs.dart';
 import '../core/repo.dart';
-import '../core/services.dart' show fmtPhone;
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -124,20 +123,22 @@ class WelcomeScreen extends ConsumerWidget {
 /// Shared post-auth bootstrap: profile → providers + prefs + session.
 Future<void> applyProfile(WidgetRef ref,
     {required Map<String, dynamic>? row,
-    required String phone,
+    String? phone,
     String? name,
     UserRole fallbackRole = UserRole.rider,
     String? riding}) async {
   final n = (row?['name'] as String?)?.trim();
-  final finalName =
-      (n != null && n.isNotEmpty && n != phone) ? n : (name ?? n ?? '');
+  final finalName = (n != null && n.isNotEmpty) ? n : (name ?? '');
+  final ph = (row?['phone'] as String?) ?? phone ?? '';
   ref.read(profileNameProvider.notifier).state = finalName;
-  ref.read(profilePhoneProvider.notifier).state = phone;
+  ref.read(profilePhoneProvider.notifier).state = ph;
+  ref.read(profileUsernameProvider.notifier).state = (row?['username'] as String?) ?? '';
   ref.read(profilePhotoProvider.notifier).state = row?['photo_url'] as String?;
   final r = (row?['riding_type'] as String?) ?? riding ?? 'personal';
   ref.read(profileRidingProvider.notifier).state = r;
   await Prefs.setStr(Prefs.name, finalName);
-  await Prefs.setStr(Prefs.phone, phone);
+  await Prefs.setStr(Prefs.phone, ph);
+  await Prefs.setStr(Prefs.username, (row?['username'] as String?) ?? '');
   await Prefs.setStr(Prefs.riding, r);
   ref.read(settingsProvider.notifier).applyServer(
         radius: (row?['sos_radius_km'] as num?)?.toDouble(),
@@ -209,32 +210,29 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginState extends ConsumerState<LoginScreen> {
-  final phone = TextEditingController();
+  final login = TextEditingController();
   final password = TextEditingController();
   bool busy = false;
 
   @override
   void dispose() {
-    phone.dispose();
+    login.dispose();
     password.dispose();
     super.dispose();
   }
 
   Future<void> _login() async {
     final l = ref.read(l10nProvider);
-    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
-    if (password.text.isEmpty) return ymToast(context, l.t('errFillPhonePass'));
+    if (login.text.trim().isEmpty || password.text.isEmpty) return ymToast(context, l.t('errFillLoginPass'));
     setState(() => busy = true);
     try {
-      final p = normalizePhone(phone.text);
-      final row = await Backend.signIn(p, password.text);
+      final row = await Backend.signIn(login.text, password.text);
       if (row?['blocked'] == true) {
         await Backend.signOut();
         if (mounted) ymToast(context, l.t('errBlocked'));
         return;
       }
-      await applyProfile(ref,
-          row: row, phone: p, name: hasSupabase ? null : l.t('riderLbl'));
+      await applyProfile(ref, row: row, name: hasSupabase ? null : l.t('riderLbl'));
       if (mounted) {
         ymToast(context,
             l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
@@ -256,13 +254,17 @@ class _LoginState extends ConsumerState<LoginScreen> {
           style: TextStyle(color: context.muted, fontSize: 15)),
       AutofillGroup(
         child: Column(children: [
-          YmPhoneField(label: l.t('phoneNumber'), ctrl: phone),
-          const SizedBox(height: 16),
           YmField(
+              label: l.t('username'),
+              hint: l.t('usernameHint'),
+              ctrl: login,
+              keyboard: TextInputType.visiblePassword,
+              action: TextInputAction.next,
+              autofill: const [AutofillHints.username]),
+          const SizedBox(height: 16),
+          YmPasswordField(
               label: l.t('password'),
-              hint: '••••••',
               ctrl: password,
-              obscure: true,
               autofill: const [AutofillHints.password],
               onSubmitted: (_) => _login()),
         ]),
@@ -274,9 +276,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
           onTap: busy ? null : _login),
       Center(
         child: TextButton(
-          onPressed: () => Backend.canResetPassword
-              ? context.push('/reset')
-              : ymToast(context, l.t('resetUnavailable')),
+          onPressed: () => ymAlert(context, title: l.t('forgotPassword'), body: l.t('resetBySupport'), ok: l.t('ok')),
           child: Text(l.t('forgotPassword'), style: TextStyle(color: context.muted, fontSize: 14)),
         ),
       ),
@@ -311,9 +311,11 @@ class _SignupState extends ConsumerState<SignupScreen> {
   int step = 1;
   UserRole? role;
   final name = TextEditingController();
+  final username = TextEditingController();
   final phone = TextEditingController();
   final password = TextEditingController();
   final bike = TextEditingController();
+  LatLng? place;
   final garage = TextEditingController();
   final area = TextEditingController();
   final hours = TextEditingController();
@@ -328,6 +330,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
   void dispose() {
     for (final c in [
       name,
+      username,
       phone,
       password,
       bike,
@@ -345,16 +348,21 @@ class _SignupState extends ConsumerState<SignupScreen> {
   Future<void> _submit() async {
     final l = ref.read(l10nProvider);
     String? err;
+    final needPhone = role != UserRole.rider;
     if (name.text.trim().length < 2) {
       err = l.t('errName');
-    } else if (!isValidPhone(phone.text)) {
-      err = l.t('errPhone');
+    } else if (!isValidUsername(username.text)) {
+      err = l.t('errUsername');
+    } else if ((needPhone || phone.text.trim().isNotEmpty) && !isValidPhone(phone.text)) {
+      err = l.t(needPhone ? 'errPhoneProvider' : 'errPhone');
     } else if (password.text.length < 6) {
       err = l.t('errWeakPassword');
     } else if (role != UserRole.rider && garage.text.trim().isEmpty) {
       err = l.t('errCompany');
     } else if (role == UserRole.mechanic && services.isEmpty) {
       err = l.t('needOneService');
+    } else if (role != UserRole.rider && place == null) {
+      err = l.t('errPickPlace');
     } else if (role == UserRole.tow &&
         p1.text.trim().isEmpty &&
         p2.text.trim().isEmpty) {
@@ -365,22 +373,14 @@ class _SignupState extends ConsumerState<SignupScreen> {
     if (err != null) return ymToast(context, err);
     setState(() => busy = true);
     try {
-      final ph = normalizePhone(phone.text);
+      final ph = phone.text.trim().isEmpty ? null : normalizePhone(phone.text);
       final n = name.text.trim();
-      await Backend.signUp(ph, password.text,
-          name: n, role: role!.name, riding: riding, lang: ref.read(settingsProvider).lang);
-      Map<String, dynamic>? row;
-      if (AppConfig.authOtp && hasSupabase) {
-        if (!mounted) return;
-        // Phone ownership is proven by the SMS code before the account opens.
-        final ok = await showOtpSheet(context,
-            phone: ph,
-            verify: (code) async => row = await Backend.verifySignup(ph, code),
-            resend: () => Backend.resendSignupCode(ph));
-        if (!ok) return;
-      } else {
-        row = await Backend.signIn(ph, password.text);
+      if (!await Backend.usernameAvailable(username.text)) {
+        if (mounted) ymToast(context, l.t('errUsernameTaken'));
+        return;
       }
+      final row = await Backend.signUp(username.text, password.text,
+          name: n, phone: ph, role: role!.name, riding: riding, lang: ref.read(settingsProvider).lang);
       switch (role!) {
         case UserRole.mechanic:
           await Repo.saveMechanicProfile(
@@ -390,7 +390,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             area: area.text.trim(),
             hours: hours.text.trim(),
             phone: ph,
-            addr: ref.read(locationProvider),
+            addr: place,
           );
         case UserRole.tow:
           await Repo.saveTowProfile(
@@ -405,7 +405,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             ],
             hours: '24/7',
             phone: ph,
-            at: ref.read(locationProvider),
+            at: place,
           );
         default:
           final b = bike.text.trim();
@@ -422,6 +422,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
       }
       await applyProfile(ref,
           row: row, phone: ph, name: n, fallbackRole: role!, riding: riding);
+      if (!hasSupabase) ref.read(profileUsernameProvider.notifier).state = normalizeUsername(username.text);
       ref.invalidate(bikesProvider);
       if (mounted) {
         ymToast(context, l.f('regDone', {'name': n}));
@@ -486,13 +487,23 @@ class _SignupState extends ConsumerState<SignupScreen> {
           ctrl: name,
           maxLength: 40,
           autofill: const [AutofillHints.name]),
-      YmPhoneField(label: l.t('phoneNumber'), ctrl: phone),
       YmField(
+          label: l.t('username'),
+          hint: l.t('usernameHint'),
+          ctrl: username,
+          maxLength: 24,
+          keyboard: TextInputType.visiblePassword,
+          formatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_.]'))],
+          autofill: const [AutofillHints.newUsername]),
+      YmPasswordField(
           label: l.t('password'),
           hint: l.t('passwordMin'),
           ctrl: password,
-          obscure: true,
           autofill: const [AutofillHints.newPassword]),
+      YmPhoneField(
+          label: r == UserRole.rider ? l.t('phoneOptional') : l.t('phoneForClients'),
+          ctrl: phone),
+      if (r == UserRole.rider) Text(l.t('phoneWhy'), style: TextStyle(fontSize: 12.5, color: context.muted)),
       if (r == UserRole.rider) ...[
         YmField(
             label: l.t('bikeLbl'),
@@ -541,6 +552,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             hint: l.t('hoursHint'),
             ctrl: hours,
             maxLength: 30),
+        YmLocationField(label: l.t('garagePlace'), value: place, onChanged: (v) => setState(() => place = v)),
       ],
       if (r == UserRole.tow) ...[
         YmField(
@@ -565,6 +577,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             hint: l.t('workAreaHint'),
             ctrl: area,
             maxLength: 50),
+        YmLocationField(label: l.t('towBase'), value: place, onChanged: (v) => setState(() => place = v)),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
               child: YmField(
@@ -613,178 +626,6 @@ class _SignupState extends ConsumerState<SignupScreen> {
           block: true,
           busy: busy,
           onTap: busy ? null : _submit),
-    ]);
-  }
-}
-
-// ───────────────────────── SMS code (OTP) ─────────────────────────
-
-/// Asks for the SMS code and runs [verify] until it succeeds.
-/// Returns true on success, false if the user closed the sheet.
-Future<bool> showOtpSheet(BuildContext context,
-    {required String phone,
-    required Future<void> Function(String code) verify,
-    required Future<void> Function() resend}) async {
-  final ok = await showYmSheet<bool>(context, _OtpSheet(phone: phone, verify: verify, resend: resend));
-  return ok == true;
-}
-
-class _OtpSheet extends ConsumerStatefulWidget {
-  final String phone;
-  final Future<void> Function(String code) verify;
-  final Future<void> Function() resend;
-  const _OtpSheet({required this.phone, required this.verify, required this.resend});
-  @override
-  ConsumerState<_OtpSheet> createState() => _OtpSheetState();
-}
-
-class _OtpSheetState extends ConsumerState<_OtpSheet> {
-  final code = TextEditingController();
-  bool busy = false;
-  int wait = 60;
-  Timer? _t;
-
-  @override
-  void initState() {
-    super.initState();
-    _countdown();
-  }
-
-  void _countdown() {
-    _t?.cancel();
-    setState(() => wait = 60);
-    _t = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || wait <= 0) return t.cancel();
-      setState(() => wait--);
-    });
-  }
-
-  @override
-  void dispose() {
-    _t?.cancel();
-    code.dispose();
-    super.dispose();
-  }
-
-  Future<void> _verify() async {
-    final l = ref.read(l10nProvider);
-    if (code.text.trim().length < 6) return ymToast(context, l.t('errOtp'));
-    setState(() => busy = true);
-    try {
-      await widget.verify(code.text);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) ymToast(context, l.t(errorCode(e)));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> _resend() async {
-    final l = ref.read(l10nProvider);
-    try {
-      await widget.resend();
-      _countdown();
-      if (mounted) ymToast(context, l.t('otpResent'));
-    } catch (e) {
-      if (mounted) ymToast(context, l.t(errorCode(e)));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
-    return YmSheetBody(children: [
-      Text(l.t('otpTitle'), style: context.text.headlineSmall),
-      Text(l.f('otpSent', {'phone': fmtPhone(widget.phone)}), style: TextStyle(color: context.muted)),
-      YmField(
-        hint: l.t('otpCode'),
-        ctrl: code,
-        keyboard: TextInputType.number,
-        autofocus: true,
-        maxLength: 6,
-        autofill: const [AutofillHints.oneTimeCode],
-        formatters: [FilteringTextInputFormatter.digitsOnly],
-        onSubmitted: (_) => _verify(),
-      ),
-      YmBtn(l.t('verify'), kind: YmBtnKind.accent, block: true, busy: busy, onTap: busy ? null : _verify),
-      Center(
-        child: TextButton(
-          onPressed: wait > 0 ? null : _resend,
-          child: Text(wait > 0 ? l.f('otpResendIn', {'s': '$wait'}) : l.t('otpResend')),
-        ),
-      ),
-    ]);
-  }
-}
-
-/// Password reset by SMS code (OTP mode only).
-class ResetPasswordScreen extends ConsumerStatefulWidget {
-  const ResetPasswordScreen({super.key});
-  @override
-  ConsumerState<ResetPasswordScreen> createState() => _ResetState();
-}
-
-class _ResetState extends ConsumerState<ResetPasswordScreen> {
-  final phone = TextEditingController();
-  final password = TextEditingController();
-  bool busy = false;
-
-  @override
-  void dispose() {
-    phone.dispose();
-    password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final l = ref.read(l10nProvider);
-    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
-    if (password.text.length < 6) return ymToast(context, l.t('errWeakPassword'));
-    setState(() => busy = true);
-    final p = normalizePhone(phone.text);
-    try {
-      await Backend.requestPasswordReset(p);
-      if (!mounted) return;
-      Map<String, dynamic>? row;
-      final ok = await showOtpSheet(context,
-          phone: p,
-          verify: (code) async => row = await Backend.confirmPasswordReset(p, code, password.text),
-          resend: () => Backend.requestPasswordReset(p));
-      if (!ok || !mounted) return;
-      if (row?['blocked'] == true) {
-        await Backend.signOut();
-        if (mounted) ymToast(context, l.t('errBlocked'));
-        return;
-      }
-      await applyProfile(ref, row: row, phone: p);
-      if (mounted) {
-        ymToast(context, l.t('resetDone'));
-        context.go('/map');
-      }
-    } catch (e) {
-      if (mounted) ymToast(context, l.t(errorCode(e)));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
-    return _AuthPage(onBack: () => _back(context), children: [
-      YmH1(l.t('resetTitle')),
-      Text(l.t('resetSub'), style: TextStyle(color: context.muted, fontSize: 15)),
-      YmPhoneField(label: l.t('phoneNumber'), ctrl: phone),
-      YmField(
-          label: l.t('newPassword'),
-          hint: l.t('passwordMin'),
-          ctrl: password,
-          obscure: true,
-          autofill: const [AutofillHints.newPassword],
-          onSubmitted: (_) => _submit()),
-      YmBtn(l.t('sendCode'), kind: YmBtnKind.accent, block: true, busy: busy, onTap: busy ? null : _submit),
-      const Spacer(),
     ]);
   }
 }

@@ -33,25 +33,34 @@ end $$;
 begin;
 insert into private.config values ('notify_url', 'http://x/notify'), ('notify_secret', 's');
 insert into auth.users(id, phone, raw_user_meta_data) values
- ('a0000000-0000-0000-0000-00000000000a', '994501111111', '{"name":"Alice","role":"rider","riding":"courier"}'),
- ('b0000000-0000-0000-0000-00000000000b', '994502222222', '{"name":"Bob","role":"mechanic"}'),
- ('c0000000-0000-0000-0000-00000000000c', '994503333333', '{"name":"Carl","role":"admin"}'),
+ ('a0000000-0000-0000-0000-00000000000a', '994501111111', '{"name":"Alice","role":"rider","riding":"courier","username":"Alice_1"}'),
+ ('b0000000-0000-0000-0000-00000000000b', null, '{"name":"Bob","role":"mechanic","username":"bob"}'),
+ ('c0000000-0000-0000-0000-00000000000c', '994503333333', '{"name":"Carl","role":"admin","username":"carl"}'),
  ('d0000000-0000-0000-0000-00000000000d', null, '{}');
 
 -- sign-up trigger
 select pg_temp.ok((select count(*) from profiles) = 3, 'profiles created by trigger');
 select pg_temp.ok((select phone from profiles where name = 'Alice') = '+994501111111', 'phone normalized');
+select pg_temp.ok((select count(*) from profiles where username is not null) = 3, 'usernames stored');
 select pg_temp.ok((select riding_type from profiles where name = 'Alice') = 'courier', 'riding from metadata');
 select pg_temp.ok((select role from profiles where name = 'Carl') = 'rider', 'role admin rejected');
 
 -- privilege escalation
 select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
-  $$insert into profiles(id,name,phone,is_admin) values ('d0000000-0000-0000-0000-00000000000d','D','+994504444444',true)$$) is null, 'own insert allowed');
+  $$insert into profiles(id,name,username,is_admin) values ('d0000000-0000-0000-0000-00000000000d','D','dave',true)$$) is null, 'own insert allowed');
 select pg_temp.ok((select is_admin from profiles where name = 'D') = false, 'insert cannot grant admin');
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$update profiles set is_admin = true where id = auth.uid()$$) like '%forbidden%', 'update cannot grant admin');
+select pg_temp.ok((select username from profiles where name = 'Alice') = 'alice_1', 'username lowercased');
+select pg_temp.ok((select phone is null from profiles where name = 'Bob'), 'phone optional');
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
-  $$update profiles set phone = '+994509999999' where id = auth.uid()$$) like '%forbidden%', 'phone immutable');
+  $$update profiles set username = 'carl2' where id = auth.uid()$$) like '%forbidden%', 'username immutable');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update profiles set phone = '+994509999999' where id = auth.uid()$$) is null, 'phone editable');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update profiles set phone = '12345' where id = auth.uid()$$) like '%profiles_phone_chk%', 'phone format checked');
+select pg_temp.ok(pg_temp.try_as(null, $$select username_available('bob')$$) is null, 'anon can check username');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select username_available('BOB')$$) = 'false', 'username taken (case-insensitive)');
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$update profiles set name = 'Alice B', emergency_contacts = '{+994551112233}' where id = auth.uid()$$) is null, 'own name editable');
 select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a',

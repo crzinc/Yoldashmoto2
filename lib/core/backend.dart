@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
-import 'config.dart';
 import 'geo.dart';
 import 'telemetry.dart';
 
@@ -23,12 +22,21 @@ String? get myUid => hasSupabase ? sb.auth.currentUser?.id : null;
 /// Full UUID v4 — Supabase columns are uuid typed.
 String nid() => const Uuid().v4();
 
-/// Phone+password auth without SMS cost: phone maps to a synthetic email.
-/// Requires Email provider ON and "Confirm email" OFF in Supabase Auth.
+/// Accounts are username + password. Supabase Auth needs an e-mail, so the
+/// username maps to a synthetic one (requires Email provider ON and
+/// "Confirm email" OFF in Supabase Auth).
+String usernameToEmail(String username) => '${normalizeUsername(username)}@users.yoldashmoto.app';
+
+/// Legacy accounts (before usernames) signed up with their phone number.
 String phoneToEmail(String phone) {
   final digits = phone.replaceAll(RegExp(r'\D'), '');
   return '$digits@phone.yoldashmoto.app';
 }
+
+String normalizeUsername(String raw) => raw.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
+
+/// 3–24 chars: latin letters, digits, "_" and ".".
+bool isValidUsername(String raw) => RegExp(r'^[a-z0-9_.]{3,24}$').hasMatch(normalizeUsername(raw));
 
 /// Normalizes Azerbaijani numbers to E.164 (+994XXXXXXXXX).
 String normalizePhone(String raw) {
@@ -50,14 +58,11 @@ String errorCode(Object e) {
   final s = e.toString().toLowerCase();
   if (s.contains('rate_limit')) return 'errRateLimit';
   if (e is AuthException) {
-    if (s.contains('token has expired') || (s.contains('otp') && s.contains('invalid'))) {
-      return 'errOtp';
-    }
     if (s.contains('invalid login') || s.contains('invalid_credentials')) {
       return 'errBadCredentials';
     }
     if (s.contains('already registered') || s.contains('already exists')) {
-      return 'errPhoneTaken';
+      return 'errUsernameTaken';
     }
     if (s.contains('password')) return 'errWeakPassword';
     if (s.contains('rate') || s.contains('too many')) return 'errRateLimit';
@@ -78,62 +83,66 @@ String errorCode(Object e) {
 class Backend {
   // ───────────────────────── Auth ─────────────────────────
 
-  /// Sign-up. In OTP mode this only sends the SMS code — finish with
-  /// [verifySignup]. Otherwise the account is ready immediately.
-  /// The profile row is created server-side (handle_new_user trigger).
-  static Future<void> signUp(String phone, String password,
-      {String name = '', String role = 'rider', String riding = 'personal', String lang = 'az'}) async {
-    if (!hasSupabase) return;
-    final p = normalizePhone(phone);
-    final meta = {'phone': p, 'name': name, 'role': role, 'riding': riding, 'lang': lang};
-    if (AppConfig.authOtp) {
-      await sb.auth.signUp(phone: p, password: password, data: meta);
-      return;
-    }
-    final res = await sb.auth.signUp(email: phoneToEmail(p), password: password, data: meta);
-    await ensureProfileRow(
-        userId: res.user?.id, phone: p, name: name, role: role, riding: riding);
-  }
-
-  /// OTP mode: confirms the sign-up SMS code and opens the session.
-  static Future<Map<String, dynamic>?> verifySignup(String phone, String code) async {
-    final p = normalizePhone(phone);
-    final res = await sb.auth.verifyOTP(phone: p, token: code.trim(), type: OtpType.sms);
-    return ensureProfileRow(userId: res.user?.id, phone: p);
-  }
-
-  static Future<void> resendSignupCode(String phone) =>
-      sb.auth.resend(type: OtpType.sms, phone: normalizePhone(phone));
-
-  static Future<Map<String, dynamic>?> signIn(
-      String phone, String password) async {
+  /// Creates the account and signs in. The profile row is created by the
+  /// server (handle_new_user trigger); [ensureProfileRow] is a fallback.
+  static Future<Map<String, dynamic>?> signUp(String username, String password,
+      {String name = '', String? phone, String role = 'rider', String riding = 'personal', String lang = 'az'}) async {
     if (!hasSupabase) return null;
-    final p = normalizePhone(phone);
-    final res = AppConfig.authOtp
-        ? await sb.auth.signInWithPassword(phone: p, password: password)
-        : await sb.auth.signInWithPassword(email: phoneToEmail(p), password: password);
-    return ensureProfileRow(userId: res.user?.id, phone: p);
+    final u = normalizeUsername(username);
+    final p = (phone == null || phone.trim().isEmpty) ? null : normalizePhone(phone);
+    final res = await sb.auth.signUp(
+      email: usernameToEmail(u),
+      password: password,
+      data: {'username': u, 'name': name, 'phone': p, 'role': role, 'riding': riding, 'lang': lang},
+    );
+    var user = res.user;
+    if (res.session == null) {
+      user = (await sb.auth.signInWithPassword(email: usernameToEmail(u), password: password)).user;
+    }
+    return ensureProfileRow(userId: user?.id, username: u, phone: p, name: name, role: role, riding: riding);
   }
 
-  /// Password reset is only possible with verified phones (OTP mode).
-  static bool get canResetPassword => hasSupabase && AppConfig.authOtp;
+  /// Sign in with a username — or, for accounts created before usernames,
+  /// with the phone number they registered with.
+  static Future<Map<String, dynamic>?> signIn(String login, String password) async {
+    if (!hasSupabase) return null;
+    final looksLikePhone = RegExp(r'^[+\d\s()-]{7,}$').hasMatch(login.trim()) && isValidPhone(login);
+    final email = looksLikePhone ? phoneToEmail(normalizePhone(login)) : usernameToEmail(login);
+    final res = await sb.auth.signInWithPassword(email: email, password: password);
+    return ensureProfileRow(userId: res.user?.id, username: looksLikePhone ? null : normalizeUsername(login));
+  }
 
-  static Future<void> requestPasswordReset(String phone) =>
-      sb.auth.signInWithOtp(phone: normalizePhone(phone), shouldCreateUser: false);
+  static Future<bool> usernameAvailable(String username) async {
+    if (!hasSupabase) return true;
+    try {
+      return await sb.rpc('username_available', params: {'u': normalizeUsername(username)}) != false;
+    } catch (_) {
+      return true; // the unique index still guards sign-up
+    }
+  }
 
-  static Future<Map<String, dynamic>?> confirmPasswordReset(
-      String phone, String code, String newPassword) async {
-    final p = normalizePhone(phone);
-    final res = await sb.auth.verifyOTP(phone: p, token: code.trim(), type: OtpType.sms);
+  /// Signed-in user changes their own password.
+  static Future<void> changePassword(String newPassword) async {
     await sb.auth.updateUser(UserAttributes(password: newPassword));
-    return ensureProfileRow(userId: res.user?.id, phone: p);
+  }
+
+  /// Admin sets a temporary password for a user (support flow).
+  static Future<bool> adminResetPassword(String userId, String password) async {
+    try {
+      final res = await sb.functions.invoke('admin-reset-password', body: {'user_id': userId, 'password': password});
+      return res.status == 200;
+    } catch (e, st) {
+      reportError(e, st, 'adminResetPassword');
+      return false;
+    }
   }
 
   /// auth.users exists after signUp but public.profiles does not until we
   /// insert it. Returns the profile row (role / is_admin are server truth).
   static Future<Map<String, dynamic>?> ensureProfileRow({
     required String? userId,
-    required String phone,
+    String? username,
+    String? phone,
     String name = '',
     String role = 'rider',
     String riding = 'personal',
@@ -146,7 +155,8 @@ class Backend {
       // Fallback for projects where the sign-up trigger is not installed.
       await sb.from('profiles').insert({
         'id': userId,
-        'name': name.isEmpty ? phone : name,
+        'username': username,
+        'name': name.isNotEmpty ? name : (username ?? phone ?? '—'),
         'phone': phone,
         'role': role == 'admin' ? 'rider' : role,
         'riding_type': riding,

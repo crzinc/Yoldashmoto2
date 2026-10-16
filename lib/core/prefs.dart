@@ -12,6 +12,7 @@ class Prefs {
   static const role = 'ym.role'; // rider|mechanic|tow
   static const name = 'ym.name';
   static const phone = 'ym.phone';
+  static const username = 'ym.username';
   static const riding = 'ym.riding';
   static const contacts = 'ym.contacts';
   static const favs = 'ym.favs';

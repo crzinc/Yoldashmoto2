@@ -322,6 +322,8 @@ class Repo {
         hours: r['hours'] as String?,
         phone: r['phone'] as String?,
         note: r['note'] as String?,
+        photoUrl: r['photo_url'] as String?,
+        addr: rowPoint(r, lat: 'addr_lat', lng: 'addr_lng', geom: '_'),
         online: r['online'] == true,
         radiusKm: _d(r['radius_km'], 10),
       );
@@ -350,10 +352,13 @@ class Repo {
     String? hours,
     String? phone,
     String? note,
+    String? photoUrl,
     LatLng? addr,
   }) async {
     if (!hasSupabase) {
       _demoMech = MechProfile(
+          photoUrl: photoUrl,
+          addr: addr,
           id: id ?? 'me',
           status: 'approved',
           kind: kind,
@@ -377,8 +382,10 @@ class Repo {
         'hours': hours,
         'phone': phone,
         'note': note,
-        if (addr != null) 'addr_lat': addr.latitude,
-        if (addr != null) 'addr_lng': addr.longitude,
+        'photo_url': photoUrl,
+        // Mobile-only mechanics have no fixed address.
+        if (addr != null || kind == 'mobile') 'addr_lat': addr?.latitude,
+        if (addr != null || kind == 'mobile') 'addr_lng': addr?.longitude,
       };
       if (id == null) {
         await sb.from('mechanic_profiles').insert(row);
@@ -858,9 +865,9 @@ class Repo {
   static Future<List<AppUser>> users(String q) async {
     if (!hasSupabase) return const [];
     var query = sb.from('profiles').select();
-    final s = q.trim().replaceAll(RegExp(r'[,()%]'), '');
+    final s = q.trim().replaceAll(RegExp(r'[,()%@]'), '');
     if (s.isNotEmpty) {
-      query = query.or('name.ilike.%$s%,phone.ilike.%$s%');
+      query = query.or('name.ilike.%$s%,phone.ilike.%$s%,username.ilike.%$s%');
     }
     final rows = await query.order('created_at', ascending: false).limit(100);
     return [
@@ -869,6 +876,7 @@ class Repo {
           id: r['id'] as String,
           name: (r['name'] as String?) ?? '',
           phone: (r['phone'] as String?) ?? '',
+          username: (r['username'] as String?) ?? '',
           role: (r['role'] as String?) ?? 'rider',
           blocked: r['blocked'] == true,
           isAdmin: r['is_admin'] == true,

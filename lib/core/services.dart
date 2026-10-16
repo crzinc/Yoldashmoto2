@@ -307,6 +307,13 @@ Future<void> smsMany(List<String> phones, String body) async {
   await launchUrl(Uri.parse('sms:$to?body=${Uri.encodeComponent(body)}'));
 }
 
+/// "50 123 45 67" for the +994-prefixed phone input; other numbers as-is.
+String localPhone(String? e164) {
+  if (e164 == null || e164.isEmpty) return '';
+  final f = fmtPhone(e164);
+  return f.startsWith('+994 ') ? f.substring(5) : e164;
+}
+
 String fmtPhone(String? p) {
   if (p == null) return '';
   final d = p.replaceAll(RegExp(r'\D'), '');

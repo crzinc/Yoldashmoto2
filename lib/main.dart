@@ -83,6 +83,7 @@ Future<void> _main() async {
       sessionProvider.overrideWith((ref) => SessionN(Session(loggedIn: loggedIn, role: role))),
       profileNameProvider.overrideWith((ref) => sp.getString(Prefs.name) ?? ''),
       profilePhoneProvider.overrideWith((ref) => sp.getString(Prefs.phone) ?? ''),
+      profileUsernameProvider.overrideWith((ref) => sp.getString(Prefs.username) ?? ''),
       profileRidingProvider.overrideWith((ref) => sp.getString(Prefs.riding) ?? 'personal'),
       respondedSosProvider.overrideWith((ref) => (sp.getStringList(Prefs.responded) ?? const <String>[]).toSet()),
       emergencyContactsProvider.overrideWith((ref) => sp.getStringList(Prefs.contacts) ?? const []),
@@ -149,6 +150,11 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
       unawaited(Prefs.setStr(Prefs.phone, phone));
     }
     if (riding != null) ref.read(profileRidingProvider.notifier).state = riding;
+    final username = row['username'] as String?;
+    if (username != null) {
+      ref.read(profileUsernameProvider.notifier).state = username;
+      unawaited(Prefs.setStr(Prefs.username, username));
+    }
     ref.read(profilePhotoProvider.notifier).state = row['photo_url'] as String?;
     ref.read(sessionProvider.notifier).login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true);
     // Contacts were device-only before; make sure the server has them.

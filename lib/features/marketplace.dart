@@ -6,7 +6,7 @@ import '../core/art.dart';
 import '../core/backend.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
-import '../core/photos.dart';
+import '../core/pickers.dart';
 import '../core/prefs.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
@@ -254,7 +254,7 @@ class ListingSheet extends ConsumerWidget {
           aspectRatio: 16 / 10,
           child: e.photos.isEmpty
               ? BikeArt(kind: listingKind(e), color: listingColor(e), widthFactor: .8)
-              : PageView(children: [for (final u in e.photos) Image.network(u, fit: BoxFit.cover)]),
+              : _Carousel(urls: e.photos),
         ),
       ),
       Wrap(spacing: 8, runSpacing: 8, children: [
@@ -302,14 +302,16 @@ class ListingSheet extends ConsumerWidget {
           YmBtn(l.t('delete'), kind: YmBtnKind.ghost, onTap: () async {
             final ok = await ymConfirm(context, title: l.t('deleteListing'), body: l.t('deleteListingBody'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
             if (!ok) return;
-            await Repo.deleteListing(e.id);
+            final deleted = await Repo.deleteListing(e.id);
+            if (!context.mounted) return;
+            if (!deleted) return ymToast(context, l.t('errNetwork'));
             ref.invalidate(listingsProvider);
-            if (context.mounted) Navigator.of(context).maybePop();
+            Navigator.of(context).maybePop();
           }),
         ])
       else
         Row(children: [
-          Expanded(child: YmBtn(l.t('call'), block: true, onTap: e.phone == null ? null : () => callPhone(e.phone))),
+          Expanded(child: YmBtn(e.phone == null ? l.t('noPhone') : l.t('call'), block: true, onTap: e.phone == null ? null : () => callPhone(e.phone))),
           const SizedBox(width: 8),
           YmBtn(fav ? l.t('faved') : l.t('addFav'), kind: YmBtnKind.ghost, onTap: () => toggleFavorite(ref, e.id)),
         ]),
@@ -328,6 +330,33 @@ class ListingSheet extends ConsumerWidget {
         ),
     ]);
   }
+}
+
+/// Swipeable listing photos with page dots; tap opens full screen.
+class _Carousel extends StatefulWidget {
+  final List<String> urls;
+  const _Carousel({required this.urls});
+  @override
+  State<_Carousel> createState() => _CarouselState();
+}
+
+class _CarouselState extends State<_Carousel> {
+  int page = 0;
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        PageView.builder(
+          itemCount: widget.urls.length,
+          onPageChanged: (i) => setState(() => page = i),
+          itemBuilder: (_, i) => GestureDetector(
+            onTap: () => showPhotoViewer(context, widget.urls, initial: i),
+            child: Image.network(widget.urls[i], fit: BoxFit.cover,
+                loadingBuilder: (_, child, p) => p == null ? child : const Center(child: YmSpinner()),
+                errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
+          ),
+        ),
+        if (widget.urls.length > 1)
+          Positioned(left: 0, right: 0, bottom: 10, child: Center(child: YmPageDots(count: widget.urls.length, index: page))),
+      ]);
 }
 
 /// Demo `checkSheet()`: pick a mechanic, what is checked, price, order.
@@ -442,15 +471,16 @@ class _ListingFormState extends ConsumerState<ListingForm> {
   final price = TextEditingController();
   final city = TextEditingController(text: 'Bakı');
   final desc = TextEditingController();
+  late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
   String type = 'moto';
   String color = listingColors.first;
   List<String> photos = [];
   Listing? cur;
-  bool loaded = false, saving = false, uploading = false;
+  bool loaded = false, saving = false;
 
   @override
   void dispose() {
-    for (final c in [title, year, km, cc, price, city, desc]) {
+    for (final c in [title, year, km, cc, price, city, desc, phone]) {
       c.dispose();
     }
     super.dispose();
@@ -472,6 +502,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     type = e.type;
     color = hexOf(listingColor(e));
     photos = [...e.photos];
+    if (e.phone != null) phone.text = localPhone(e.phone);
   }
 
   void _close() => widget.asPage ? (context.canPop() ? context.pop() : context.go('/market')) : Navigator.of(context).pop();
@@ -481,7 +512,9 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     final pr = int.tryParse(price.text.replaceAll(RegExp(r'\D'), ''));
     if (title.text.trim().isEmpty) return ymToast(context, l.t('needTitle'));
     if (pr == null || pr <= 0) return ymToast(context, l.t('needPrice'));
-    final y = int.tryParse(year.text) ?? DateTime.now().year;
+    final y = int.tryParse(year.text);
+    if (y == null || y < 1950 || y > DateTime.now().year + 1) return ymToast(context, l.t('errYear'));
+    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
     setState(() => saving = true);
     final isNew = cur == null;
     final listing = Listing(
@@ -495,7 +528,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       cc: type == 'electro' ? 0 : int.tryParse(cc.text),
       type: type,
       color: color,
-      phone: normalizePhone(ref.read(profilePhoneProvider)),
+      phone: normalizePhone(phone.text),
       desc: desc.text.trim(),
       photos: photos,
       vip: cur?.vip ?? false,
@@ -565,52 +598,9 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         YmLbl(l.t('photosLbl')),
         const SizedBox(height: 6),
-        if (!hasSupabase)
-          YmNote('${l.t('addPhotos')} — ${l.t('demoBadge')}')
-        else
-          SizedBox(
-            height: 76,
-            child: ListView(scrollDirection: Axis.horizontal, children: [
-              for (final u in photos)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Stack(children: [
-                    ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(u, width: 76, height: 76, fit: BoxFit.cover)),
-                    Positioned(
-                      right: 2,
-                      top: 2,
-                      child: GestureDetector(
-                        onTap: () => setState(() => photos.remove(u)),
-                        child: const CircleAvatar(radius: 10, backgroundColor: Colors.black54, child: Icon(Icons.close, size: 12, color: Colors.white)),
-                      ),
-                    ),
-                  ]),
-                ),
-              if (photos.length < 8)
-                GestureDetector(
-                  onTap: uploading
-                      ? null
-                      : () async {
-                          setState(() => uploading = true);
-                          final urls = await pickAndUpload('listings', max: 8 - photos.length);
-                          if (mounted) {
-                            setState(() {
-                              photos.addAll(urls);
-                              uploading = false;
-                            });
-                          }
-                        },
-                  child: Container(
-                    width: photos.isEmpty ? 180 : 76,
-                    height: 76,
-                    decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(10), border: Border.all(color: p.line)),
-                    alignment: Alignment.center,
-                    child: uploading ? const YmSpinner() : Text(photos.isEmpty ? l.t('addPhotos') : '＋', style: TextStyle(color: p.muted, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-            ]),
-          ),
+        YmPhotoStrip(bucket: 'listings', photos: photos, onChanged: (v) => setState(() => photos = v)),
       ]),
+      YmPhoneField(label: l.t('sellerPhone'), ctrl: phone),
       YmBtn(cur == null ? l.t('publishAd') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
     ]);
