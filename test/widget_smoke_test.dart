@@ -34,4 +34,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('admin entrance opens the admin sign-in screen', (tester) async {
+    const l = L10n('ru');
+    tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [settingsProvider.overrideWith((_) => SettingsN(const Settings(lang: 'ru')))],
+      child: const YoldashApp(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.t('adminLogin')));
+    await tester.pumpAndSettle();
+    expect(find.text(l.t('adminLoginSub')), findsOneWidget);
+    expect(find.text(l.t('forgotPassword')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

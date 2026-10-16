@@ -113,6 +113,17 @@ class WelcomeScreen extends ConsumerWidget {
                 kind: YmBtnKind.light,
                 block: true,
                 onTap: () => context.push('/login')),
+            const SizedBox(height: 6),
+            Center(
+              child: TextButton.icon(
+                onPressed: () => context.push('/admin-login'),
+                icon: const Icon(Icons.admin_panel_settings_outlined,
+                    size: 18, color: YmColors.welcomeMuted),
+                label: Text(l.t('adminLogin'),
+                    style: const TextStyle(
+                        fontSize: 13.5, color: YmColors.welcomeMuted)),
+              ),
+            ),
           ]),
         ),
       ),
@@ -132,7 +143,8 @@ Future<void> applyProfile(WidgetRef ref,
   final ph = (row?['phone'] as String?) ?? phone ?? '';
   ref.read(profileNameProvider.notifier).state = finalName;
   ref.read(profilePhoneProvider.notifier).state = ph;
-  ref.read(profileUsernameProvider.notifier).state = (row?['username'] as String?) ?? '';
+  ref.read(profileUsernameProvider.notifier).state =
+      (row?['username'] as String?) ?? '';
   ref.read(profilePhotoProvider.notifier).state = row?['photo_url'] as String?;
   final r = (row?['riding_type'] as String?) ?? riding ?? 'personal';
   ref.read(profileRidingProvider.notifier).state = r;
@@ -204,7 +216,9 @@ void _back(BuildContext context) =>
     context.canPop() ? context.pop() : context.go('/welcome');
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key});
+  /// Admin entrance: only accounts with is_admin get in, straight to /admin.
+  final bool admin;
+  const LoginScreen({super.key, this.admin = false});
   @override
   ConsumerState<LoginScreen> createState() => _LoginState();
 }
@@ -223,20 +237,28 @@ class _LoginState extends ConsumerState<LoginScreen> {
 
   Future<void> _login() async {
     final l = ref.read(l10nProvider);
-    if (login.text.trim().isEmpty || password.text.isEmpty) return ymToast(context, l.t('errFillLoginPass'));
+    if (login.text.trim().isEmpty || password.text.isEmpty) {
+      return ymToast(context, l.t('errFillLoginPass'));
+    }
     setState(() => busy = true);
     try {
       final row = await Backend.signIn(login.text, password.text);
+      if (widget.admin && row?['is_admin'] != true) {
+        await Backend.signOut();
+        if (mounted) ymToast(context, l.t('notAdmin'));
+        return;
+      }
       if (row?['blocked'] == true) {
         await Backend.signOut();
         if (mounted) ymToast(context, l.t('errBlocked'));
         return;
       }
-      await applyProfile(ref, row: row, name: hasSupabase ? null : l.t('riderLbl'));
+      await applyProfile(ref,
+          row: row, name: hasSupabase ? null : l.t('riderLbl'));
       if (mounted) {
         ymToast(context,
             l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
-        context.go('/map');
+        context.go(widget.admin ? '/admin' : '/map');
       }
     } catch (e) {
       if (mounted) ymToast(context, l.t(errorCode(e)));
@@ -249,8 +271,8 @@ class _LoginState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     return _AuthPage(onBack: () => _back(context), children: [
-      YmH1(l.t('login')),
-      Text(l.t('loginSub'),
+      YmH1(widget.admin ? l.t('adminLogin') : l.t('login')),
+      Text(widget.admin ? l.t('adminLoginSub') : l.t('loginSub'),
           style: TextStyle(color: context.muted, fontSize: 15)),
       AutofillGroup(
         child: Column(children: [
@@ -274,28 +296,34 @@ class _LoginState extends ConsumerState<LoginScreen> {
           block: true,
           busy: busy,
           onTap: busy ? null : _login),
-      Center(
-        child: TextButton(
-          onPressed: () => ymAlert(context, title: l.t('forgotPassword'), body: l.t('resetBySupport'), ok: l.t('ok')),
-          child: Text(l.t('forgotPassword'), style: TextStyle(color: context.muted, fontSize: 14)),
+      if (!widget.admin)
+        Center(
+          child: TextButton(
+            onPressed: () => ymAlert(context,
+                title: l.t('forgotPassword'),
+                body: l.t('resetBySupport'),
+                ok: l.t('ok')),
+            child: Text(l.t('forgotPassword'),
+                style: TextStyle(color: context.muted, fontSize: 14)),
+          ),
         ),
-      ),
       if (!hasSupabase) YmNote(l.t('demoMode')),
       const Spacer(),
-      Center(
-        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${l.t('noAccountQ')} ',
-              style: TextStyle(fontSize: 13, color: context.muted)),
-          GestureDetector(
-            onTap: () => context.pushReplacement('/signup'),
-            child: Text(l.t('registerLink'),
-                style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    decoration: TextDecoration.underline)),
-          ),
-        ]),
-      ),
+      if (!widget.admin)
+        Center(
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('${l.t('noAccountQ')} ',
+                style: TextStyle(fontSize: 13, color: context.muted)),
+            GestureDetector(
+              onTap: () => context.pushReplacement('/signup'),
+              child: Text(l.t('registerLink'),
+                  style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      decoration: TextDecoration.underline)),
+            ),
+          ]),
+        ),
     ]);
   }
 }
@@ -353,7 +381,8 @@ class _SignupState extends ConsumerState<SignupScreen> {
       err = l.t('errName');
     } else if (!isValidUsername(username.text)) {
       err = l.t('errUsername');
-    } else if ((needPhone || phone.text.trim().isNotEmpty) && !isValidPhone(phone.text)) {
+    } else if ((needPhone || phone.text.trim().isNotEmpty) &&
+        !isValidPhone(phone.text)) {
       err = l.t(needPhone ? 'errPhoneProvider' : 'errPhone');
     } else if (password.text.length < 6) {
       err = l.t('errWeakPassword');
@@ -380,7 +409,11 @@ class _SignupState extends ConsumerState<SignupScreen> {
         return;
       }
       final row = await Backend.signUp(username.text, password.text,
-          name: n, phone: ph, role: role!.name, riding: riding, lang: ref.read(settingsProvider).lang);
+          name: n,
+          phone: ph,
+          role: role!.name,
+          riding: riding,
+          lang: ref.read(settingsProvider).lang);
       switch (role!) {
         case UserRole.mechanic:
           await Repo.saveMechanicProfile(
@@ -422,7 +455,10 @@ class _SignupState extends ConsumerState<SignupScreen> {
       }
       await applyProfile(ref,
           row: row, phone: ph, name: n, fallbackRole: role!, riding: riding);
-      if (!hasSupabase) ref.read(profileUsernameProvider.notifier).state = normalizeUsername(username.text);
+      if (!hasSupabase) {
+        ref.read(profileUsernameProvider.notifier).state =
+            normalizeUsername(username.text);
+      }
       ref.invalidate(bikesProvider);
       if (mounted) {
         ymToast(context, l.f('regDone', {'name': n}));
@@ -493,17 +529,25 @@ class _SignupState extends ConsumerState<SignupScreen> {
           ctrl: username,
           maxLength: 24,
           keyboard: TextInputType.visiblePassword,
-          formatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_.]'))],
-          autofill: const [AutofillHints.newUsername]),
+          formatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_.]'))
+          ],
+          autofill: const [
+            AutofillHints.newUsername
+          ]),
       YmPasswordField(
           label: l.t('password'),
           hint: l.t('passwordMin'),
           ctrl: password,
           autofill: const [AutofillHints.newPassword]),
       YmPhoneField(
-          label: r == UserRole.rider ? l.t('phoneOptional') : l.t('phoneForClients'),
+          label: r == UserRole.rider
+              ? l.t('phoneOptional')
+              : l.t('phoneForClients'),
           ctrl: phone),
-      if (r == UserRole.rider) Text(l.t('phoneWhy'), style: TextStyle(fontSize: 12.5, color: context.muted)),
+      if (r == UserRole.rider)
+        Text(l.t('phoneWhy'),
+            style: TextStyle(fontSize: 12.5, color: context.muted)),
       if (r == UserRole.rider) ...[
         YmField(
             label: l.t('bikeLbl'),
@@ -552,7 +596,10 @@ class _SignupState extends ConsumerState<SignupScreen> {
             hint: l.t('hoursHint'),
             ctrl: hours,
             maxLength: 30),
-        YmLocationField(label: l.t('garagePlace'), value: place, onChanged: (v) => setState(() => place = v)),
+        YmLocationField(
+            label: l.t('garagePlace'),
+            value: place,
+            onChanged: (v) => setState(() => place = v)),
       ],
       if (r == UserRole.tow) ...[
         YmField(
@@ -577,7 +624,10 @@ class _SignupState extends ConsumerState<SignupScreen> {
             hint: l.t('workAreaHint'),
             ctrl: area,
             maxLength: 50),
-        YmLocationField(label: l.t('towBase'), value: place, onChanged: (v) => setState(() => place = v)),
+        YmLocationField(
+            label: l.t('towBase'),
+            value: place,
+            onChanged: (v) => setState(() => place = v)),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
               child: YmField(

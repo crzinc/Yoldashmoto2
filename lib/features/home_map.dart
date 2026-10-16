@@ -193,6 +193,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           left: 16,
           bottom: 24,
           child: Column(children: [
+            if (session.isAdmin) ...[
+              YmMapButton(glyph: '🛡', tooltip: l.t('adminPanel'), onTap: () => context.push('/admin')),
+              const SizedBox(height: 8),
+            ],
             YmMapButton(glyph: '⚡', tooltip: l.t('crashTest'), onTap: () => context.push('/crash?test=1')),
             const SizedBox(height: 8),
             YmMapButton(glyph: '◎', tooltip: l.t('myLocation'), onTap: _locate),

@@ -362,4 +362,10 @@ const uiStrings = <String, Map<String, String>>{
   'reportMaster': {'az': 'Şikayət et', 'ru': 'Пожаловаться', 'en': 'Report'},
   'noPhone': {'az': 'Nömrə göstərilməyib', 'ru': 'Номер не указан', 'en': 'No phone number'},
   'addPhoneHint': {'az': 'Nömrənizi əlavə edin ki, köməyə gələnlər zəng edə bilsin', 'ru': 'Добавьте номер, чтобы помощники могли вам позвонить', 'en': 'Add your number so helpers can call you'},
+
+  // ── Admin entrance ──
+  'adminLogin': {'az': 'Administrator girişi', 'ru': 'Вход для администратора', 'en': 'Admin sign-in'},
+  'adminLoginSub': {'az': 'Yalnız administrator hesabları üçün', 'ru': 'Только для аккаунтов администраторов', 'en': 'For administrator accounts only'},
+  'notAdmin': {'az': 'Bu hesab administrator deyil', 'ru': 'Этот аккаунт не администратор', 'en': 'This account is not an administrator'},
+  'toApp': {'az': 'Tətbiqə keç', 'ru': 'В приложение', 'en': 'Open the app'},
 };

@@ -23,7 +23,7 @@ class SessionRefresh extends ValueNotifier<Session> {
   SessionRefresh(super.value);
 }
 
-const _publicRoutes = ['/welcome', '/login', '/signup', '/terms'];
+const _publicRoutes = ['/welcome', '/login', '/admin-login', '/signup', '/terms'];
 const tabRoutes = ['/map', '/masters', '/tow', '/market', '/profile'];
 
 final rootNavKey = GlobalKey<NavigatorState>();
@@ -37,9 +37,10 @@ GoRouter buildRouter(SessionRefresh refresh) {
       final s = refresh.value;
       final loc = state.uri.path;
       if (!s.loggedIn && !_publicRoutes.contains(loc)) return '/welcome';
+      if (s.loggedIn && loc == '/admin-login') return s.isAdmin ? '/admin' : '/map';
       if (s.loggedIn && ['/welcome', '/login', '/signup'].contains(loc)) return '/map';
       // Client-side convenience only — RLS is the real guard.
-      if (loc.startsWith('/admin') && !s.isAdmin) return '/map';
+      if ((loc == '/admin' || loc.startsWith('/admin/')) && !s.isAdmin) return '/map';
       if ((loc == '/work' || loc == '/job') && s.role != UserRole.mechanic) return '/map';
       return null;
     },
@@ -47,6 +48,7 @@ GoRouter buildRouter(SessionRefresh refresh) {
     routes: [
       GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
+      GoRoute(path: '/admin-login', builder: (_, __) => const LoginScreen(admin: true)),
       GoRoute(path: '/signup', builder: (_, __) => const SignupScreen()),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       StatefulShellRoute.indexedStack(

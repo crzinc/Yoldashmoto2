@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/geo.dart';
 import '../core/backend.dart';
@@ -12,6 +13,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'garage_history_profile.dart' show endSession;
 import 'marketplace.dart' show fmtPrice;
 
 /// Admin panel (§10 MVP): dashboard, verification queue, users,
@@ -31,7 +33,17 @@ class _AdminState extends ConsumerState<AdminScreen> {
     final l = ref.watch(l10nProvider);
     final tabs = ['dash', 'queue', 'users', 'listings', 'complaints', 'settings'];
     return Scaffold(
-      appBar: AppBar(title: Text(l.t('adminPanel'))),
+      appBar: AppBar(
+        title: Text(l.t('adminPanel')),
+        // Opened from the admin entrance there is nothing to pop back to.
+        leading: context.canPop() ? null : IconButton(icon: const Icon(Icons.map_outlined), tooltip: l.t('toApp'), onPressed: () => context.go('/map')),
+        actions: [
+          IconButton(icon: const Icon(Icons.logout_rounded), tooltip: l.t('logout'), onPressed: () async {
+            final ok = await ymConfirm(context, title: l.t('logoutQ'), confirm: l.t('logout'), cancel: l.t('cancel'));
+            if (ok) await endSession(ref);
+          }),
+        ],
+      ),
       body: Column(children: [
         YmChipBar(chips: [
           for (final t in tabs) YmChip(label: l.t('adm_$t'), selected: tab == t, onTap: () => setState(() => tab = t)),
