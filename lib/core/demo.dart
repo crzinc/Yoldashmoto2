@@ -2,7 +2,8 @@ import 'package:latlong2/latlong.dart';
 import 'models.dart';
 
 /// In-memory data used ONLY when the app runs without Supabase keys
-/// (local preview). Never shown in a configured build.
+/// (debug preview). Release builds refuse to start without a backend.
+/// Phone numbers are non-routable on purpose.
 class Demo {
   static final bikes = <Bike>[
     const Bike(
@@ -24,7 +25,7 @@ class Demo {
         services: ['engine', 'chain', 'brake'],
         area: 'Nizami',
         hours: '09:00–21:00',
-        phone: '+994501112233',
+        phone: '+994000000001',
         point: LatLng(40.4170, 49.8590),
         ordersDone: 214),
     const MechanicInfo(
@@ -35,7 +36,7 @@ class Demo {
         kind: 'mobile',
         services: ['tire', 'battery', 'start'],
         area: 'Yasamal',
-        phone: '+994554445566',
+        phone: '+994000000002',
         point: LatLng(40.3990, 49.8420),
         ordersDone: 96),
     const MechanicInfo(
@@ -48,7 +49,7 @@ class Demo {
         online: false,
         area: '28 May',
         hours: '10:00–19:00',
-        phone: '+994702223344',
+        phone: '+994000000003',
         point: LatLng(40.3790, 49.8490)),
   ];
 
@@ -60,7 +61,7 @@ class Demo {
         rating: 4.9,
         truckType: 'platform',
         priceLines: ['City · 25–35 ₼', 'Night · 40 ₼'],
-        phone: '+994707778899',
+        phone: '+994000000004',
         hours: '24/7',
         point: LatLng(40.4060, 49.8900)),
     const TowInfo(
@@ -71,7 +72,7 @@ class Demo {
         truckType: 'van',
         priceLines: ['City · 20–30 ₼'],
         availableNow: false,
-        phone: '+994502223344',
+        phone: '+994000000005',
         point: LatLng(40.3880, 49.8200)),
   ];
 
@@ -87,7 +88,7 @@ class Demo {
         type: 'moto',
         vip: true,
         inspected: true,
-        phone: '+994501234567',
+        phone: '+994000000006',
         desc: 'One owner, serviced, new chain and tires.',
         createdAt: DateTime.now().subtract(const Duration(hours: 5))),
     Listing(
@@ -100,7 +101,7 @@ class Demo {
         cc: 155,
         type: 'scooter',
         inspected: true,
-        phone: '+994551234567',
+        phone: '+994000000007',
         createdAt: DateTime.now().subtract(const Duration(days: 1))),
     Listing(
         id: 'l3',
@@ -111,7 +112,7 @@ class Demo {
         mileage: 6100,
         cc: 50,
         type: 'moped',
-        phone: '+994701234567',
+        phone: '+994000000008',
         createdAt: DateTime.now().subtract(const Duration(days: 2))),
   ];
 

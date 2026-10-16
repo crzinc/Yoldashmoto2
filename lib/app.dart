@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'core/geo.dart';
 import 'core/router.dart';
 import 'core/store.dart';
 import 'core/theme.dart';
@@ -33,6 +34,7 @@ class _YoldashAppState extends ConsumerState<YoldashApp> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    unitsLang = settings.lang;
     return MaterialApp.router(
       title: 'YoldashMoto',
       debugShowCheckedModeBanner: false,

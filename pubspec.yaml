@@ -27,12 +27,15 @@ dependencies:
   flutter_local_notifications: ^18.0.1
   permission_handler: ^11.3.1
   http: ^1.2.2
-  vibration: ^2.0.1
+  vibration: ^3.1.0
   flutter_dotenv: ^6.0.1
   flutter_map_cancellable_tile_provider: ^3.0.2
   share_plus: ^10.1.4
   cupertino_icons: ^1.0.8
   flutter_svg: ^2.3.0
+  firebase_core: ^5.0.0
+  firebase_messaging: ^17.0.0
+  sentry_flutter: ^9.0.0
 
 dev_dependencies:
   flutter_test:

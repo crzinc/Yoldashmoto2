@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'config.dart';
+import 'geo.dart';
 
-/// Free, keyless routing + geocoding (OSRM / Nominatim).
+/// Routing (OSRM-compatible, ROUTING_URL) + geocoding (MapTiler when
+/// MAPTILER_KEY is set). Without config the public OSRM demo / Nominatim
+/// servers are used — development only.
 /// Bolt-style: route polyline, distance, ETA.
 
 List<LatLng> decodePolyline(String s) {
@@ -39,8 +43,9 @@ class RouteInfo {
 
 Future<RouteInfo?> fetchRoute(LatLng a, LatLng b) async {
   try {
+    final base = AppConfig.routingUrl.isNotEmpty ? AppConfig.routingUrl : 'https://router.project-osrm.org';
     final u = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/${a.longitude},${a.latitude};${b.longitude},${b.latitude}?overview=full&geometries=polyline');
+        '$base/route/v1/driving/${a.longitude},${a.latitude};${b.longitude},${b.latitude}?overview=full&geometries=polyline');
     final r = await http.get(u).timeout(const Duration(seconds: 8));
     if (r.statusCode != 200) return null;
     final j = jsonDecode(r.body);
@@ -63,6 +68,7 @@ class PlaceHit {
 
 Future<List<PlaceHit>> searchPlaces(String q, LatLng near) async {
   if (q.trim().length < 3) return [];
+  if (AppConfig.mapTilerKey.isNotEmpty) return _searchMapTiler(q, near);
   try {
     final u = Uri.parse(
         'https://nominatim.openstreetmap.org/search?q=${Uri.encodeComponent(q)}&format=json&limit=5&lat=${near.latitude}&lon=${near.longitude}');
@@ -80,5 +86,27 @@ Future<List<PlaceHit>> searchPlaces(String q, LatLng near) async {
   }
 }
 
-String etaText(double min) =>
-    min < 1 ? '<1 min' : '${min.toStringAsFixed(0)} min';
+Future<List<PlaceHit>> _searchMapTiler(String q, LatLng near) async {
+  try {
+    final u = Uri.parse('https://api.maptiler.com/geocoding/${Uri.encodeComponent(q)}.json'
+        '?key=${AppConfig.mapTilerKey}&limit=5&language=$unitsLang'
+        '&proximity=${near.longitude},${near.latitude}');
+    final r = await http.get(u).timeout(const Duration(seconds: 8));
+    if (r.statusCode != 200) return [];
+    final feats = (jsonDecode(r.body)['features'] as List?) ?? const [];
+    return [
+      for (final f in feats)
+        PlaceHit(
+          '${f['place_name'] ?? f['text'] ?? ''}'.split(',').take(2).join(','),
+          LatLng((f['center'][1] as num).toDouble(), (f['center'][0] as num).toDouble()),
+        )
+    ];
+  } catch (_) {
+    return [];
+  }
+}
+
+String etaText(double min) {
+  final u = unitLabel('min');
+  return min < 1 ? '<1 $u' : '${min.toStringAsFixed(0)} $u';
+}

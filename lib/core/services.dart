@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'backend.dart';
+import 'geo.dart';
 import 'repo.dart';
 import 'store.dart';
 
@@ -20,6 +21,8 @@ class LocationService {
   final Ref ref;
   StreamSubscription<Position>? _sub;
   DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastSeenSync = DateTime.fromMillisecondsSinceEpoch(0);
+  LatLng? _lastSeenAt;
   bool _started = false;
 
   LocationService(this.ref);
@@ -59,6 +62,13 @@ class LocationService {
     final ll = LatLng(p.latitude, p.longitude);
     ref.read(locationProvider.notifier).state = ll;
     ref.read(headingProvider.notifier).state = p.heading;
+    // Coarse server copy for SOS push targeting: ≤ 1 write / 5 min or 1 km.
+    final moved = _lastSeenAt == null || kmBetween(_lastSeenAt!, ll) > 1;
+    if (moved || DateTime.now().difference(_lastSeenSync).inMinutes >= 5) {
+      _lastSeenSync = DateTime.now();
+      _lastSeenAt = ll;
+      unawaited(Backend.updateLastLocation(ll));
+    }
     // Mechanic live position (online or on a job), ≤ 1 push / 15 s.
     final online = ref.read(mechOnlineProvider) ||
         ref.read(activeJobProvider) != null;
@@ -142,10 +152,10 @@ class CrashService {
     if (_running || kIsWeb) return;
     _running = true;
     unawaited(_loadRemoteConfig());
-    _posSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.medium, distanceFilter: 10),
-    ).listen((p) {
+    // The location stream keeps the app alive in the background (Android
+    // foreground service / iOS background location), so impacts are still
+    // detected with the screen off.
+    _posSub = Geolocator.getPositionStream(locationSettings: _rideSettings()).listen((p) {
       final now = DateTime.now();
       _speeds.add((now, max(0, p.speed) * 3.6));
       _speeds.removeWhere((e) => now.difference(e.$1).inSeconds > 10);
@@ -156,6 +166,35 @@ class CrashService {
       final g = sqrt(e.x * e.x + e.y * e.y + e.z * e.z) / 9.81;
       onImpact(g);
     }, onError: (_) {}, cancelOnError: false);
+  }
+
+  LocationSettings _rideSettings() {
+    final l = ref.read(l10nProvider);
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return AndroidSettings(
+          accuracy: LocationAccuracy.medium,
+          distanceFilter: 10,
+          foregroundNotificationConfig: ForegroundNotificationConfig(
+            notificationTitle: l.t('rideModeTitle'),
+            notificationText: l.t('rideModeText'),
+            notificationChannelName: 'Crash detection',
+            enableWakeLock: true,
+            setOngoing: true,
+          ),
+        );
+      case TargetPlatform.iOS:
+        return AppleSettings(
+          accuracy: LocationAccuracy.medium,
+          distanceFilter: 10,
+          activityType: ActivityType.automotiveNavigation,
+          pauseLocationUpdatesAutomatically: true,
+          allowBackgroundLocationUpdates: true,
+          showBackgroundLocationIndicator: true,
+        );
+      default:
+        return const LocationSettings(accuracy: LocationAccuracy.medium, distanceFilter: 10);
+    }
   }
 
   /// Exposed for tests: feeds one impact sample.

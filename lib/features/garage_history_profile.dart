@@ -7,6 +7,7 @@ import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/photos.dart';
 import '../core/prefs.dart';
+import '../core/push.dart';
 import '../core/realtime.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
@@ -191,6 +192,7 @@ Future<void> endSession(WidgetRef ref) async {
   final mp = ref.read(myMechProvider).valueOrNull;
   if (mp != null && ref.read(mechOnlineProvider)) await Repo.setMechanicOnline(mp.id, false);
   await ref.read(liveSyncProvider).stop();
+  await unregisterPushToken();
   await Backend.signOut();
   ref.read(mySosProvider.notifier).state = null;
   ref.read(myOrderProvider.notifier).state = null;
@@ -200,8 +202,11 @@ Future<void> endSession(WidgetRef ref) async {
   ref.read(profileNameProvider.notifier).state = '';
   ref.read(profilePhoneProvider.notifier).state = '';
   ref.read(profilePhotoProvider.notifier).state = null;
+  ref.read(respondedSosProvider.notifier).state = {};
+  ref.read(offlineQueueProvider.notifier).clear();
   await Prefs.remove(Prefs.name);
   await Prefs.remove(Prefs.phone);
+  await Prefs.remove(Prefs.responded);
   ref.invalidate(liveSyncProvider);
   ref.read(sessionProvider.notifier).logout();
 }
@@ -485,6 +490,8 @@ class ContactsScreen extends ConsumerWidget {
     Future<void> setList(List<String> v) async {
       ref.read(emergencyContactsProvider.notifier).state = v;
       await Prefs.setList(Prefs.contacts, v);
+      // Server copy: crash alerts SMS these numbers even if the phone can't.
+      await Backend.saveEmergencyContacts(v);
     }
 
     return YmScaffold(

@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
+import 'config.dart';
 import 'geo.dart';
+import 'telemetry.dart';
 
 bool get hasSupabase {
   try {
@@ -45,7 +48,11 @@ bool isValidPhone(String raw) {
 /// translates (never show raw exception text to users).
 String errorCode(Object e) {
   final s = e.toString().toLowerCase();
+  if (s.contains('rate_limit')) return 'errRateLimit';
   if (e is AuthException) {
+    if (s.contains('token has expired') || (s.contains('otp') && s.contains('invalid'))) {
+      return 'errOtp';
+    }
     if (s.contains('invalid login') || s.contains('invalid_credentials')) {
       return 'errBadCredentials';
     }
@@ -71,27 +78,54 @@ String errorCode(Object e) {
 class Backend {
   // ───────────────────────── Auth ─────────────────────────
 
+  /// Sign-up. In OTP mode this only sends the SMS code — finish with
+  /// [verifySignup]. Otherwise the account is ready immediately.
+  /// The profile row is created server-side (handle_new_user trigger).
   static Future<void> signUp(String phone, String password,
-      {String name = '', String role = 'rider', String riding = 'personal'}) async {
+      {String name = '', String role = 'rider', String riding = 'personal', String lang = 'az'}) async {
     if (!hasSupabase) return;
     final p = normalizePhone(phone);
-    final res = await sb.auth.signUp(
-      email: phoneToEmail(p),
-      password: password,
-      data: {'phone': p, 'name': name, 'role': role},
-    );
+    final meta = {'phone': p, 'name': name, 'role': role, 'riding': riding, 'lang': lang};
+    if (AppConfig.authOtp) {
+      await sb.auth.signUp(phone: p, password: password, data: meta);
+      return;
+    }
+    final res = await sb.auth.signUp(email: phoneToEmail(p), password: password, data: meta);
     await ensureProfileRow(
         userId: res.user?.id, phone: p, name: name, role: role, riding: riding);
   }
+
+  /// OTP mode: confirms the sign-up SMS code and opens the session.
+  static Future<Map<String, dynamic>?> verifySignup(String phone, String code) async {
+    final p = normalizePhone(phone);
+    final res = await sb.auth.verifyOTP(phone: p, token: code.trim(), type: OtpType.sms);
+    return ensureProfileRow(userId: res.user?.id, phone: p);
+  }
+
+  static Future<void> resendSignupCode(String phone) =>
+      sb.auth.resend(type: OtpType.sms, phone: normalizePhone(phone));
 
   static Future<Map<String, dynamic>?> signIn(
       String phone, String password) async {
     if (!hasSupabase) return null;
     final p = normalizePhone(phone);
-    final res = await sb.auth.signInWithPassword(
-      email: phoneToEmail(p),
-      password: password,
-    );
+    final res = AppConfig.authOtp
+        ? await sb.auth.signInWithPassword(phone: p, password: password)
+        : await sb.auth.signInWithPassword(email: phoneToEmail(p), password: password);
+    return ensureProfileRow(userId: res.user?.id, phone: p);
+  }
+
+  /// Password reset is only possible with verified phones (OTP mode).
+  static bool get canResetPassword => hasSupabase && AppConfig.authOtp;
+
+  static Future<void> requestPasswordReset(String phone) =>
+      sb.auth.signInWithOtp(phone: normalizePhone(phone), shouldCreateUser: false);
+
+  static Future<Map<String, dynamic>?> confirmPasswordReset(
+      String phone, String code, String newPassword) async {
+    final p = normalizePhone(phone);
+    final res = await sb.auth.verifyOTP(phone: p, token: code.trim(), type: OtpType.sms);
+    await sb.auth.updateUser(UserAttributes(password: newPassword));
     return ensureProfileRow(userId: res.user?.id, phone: p);
   }
 
@@ -109,6 +143,7 @@ class Backend {
       final existing =
           await sb.from('profiles').select().eq('id', userId).maybeSingle();
       if (existing != null) return existing;
+      // Fallback for projects where the sign-up trigger is not installed.
       await sb.from('profiles').insert({
         'id': userId,
         'name': name.isEmpty ? phone : name,
@@ -117,7 +152,8 @@ class Backend {
         'riding_type': riding,
       });
       return await sb.from('profiles').select().eq('id', userId).maybeSingle();
-    } catch (_) {
+    } catch (e, st) {
+      reportError(e, st, 'ensureProfileRow');
       return null;
     }
   }
@@ -150,9 +186,41 @@ class Backend {
     try {
       await sb.from('profiles').update(patch).eq('id', uid);
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      reportError(e, st, 'updateProfile');
       return false;
     }
+  }
+
+  /// Coarse last-known position (~100 m) so the server can push SOS alerts
+  /// to nearby riders while their app is closed. Visible only to the owner.
+  static Future<void> updateLastLocation(LatLng p) async {
+    double r(double v) => (v * 1000).roundToDouble() / 1000;
+    await updateProfile({
+      'last_lat': r(p.latitude),
+      'last_lng': r(p.longitude),
+      'last_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  /// Server copy lets the crash alert SMS contacts without the phone.
+  static Future<bool> saveEmergencyContacts(List<String> phones) =>
+      updateProfile({'emergency_contacts': phones.map(normalizePhone).take(5).toList()});
+
+  static Future<void> saveDeviceToken(String token) async {
+    if (myUid == null) return;
+    try {
+      await sb.rpc('register_device', params: {'t': token, 'platform': defaultTargetPlatform.name});
+    } catch (e, st) {
+      reportError(e, st, 'saveDeviceToken');
+    }
+  }
+
+  static Future<void> deleteDeviceToken(String token) async {
+    if (myUid == null) return;
+    try {
+      await sb.from('device_tokens').delete().eq('token', token);
+    } catch (_) {}
   }
 
   /// GDPR erasure via the delete-user Edge Function (service_role).
@@ -162,25 +230,30 @@ class Backend {
     try {
       final res = await sb.functions.invoke('delete-user', body: {});
       return res.status == 200;
-    } catch (_) {
+    } catch (e, st) {
+      reportError(e, st, 'deleteAccount');
       return false;
     }
   }
 
   // ───────────────────────── SOS ─────────────────────────
 
+  /// [id] is generated on the device so a retry after a timeout (or from
+  /// the offline outbox) can never create a duplicate SOS.
   static Future<String?> insertSos({
+    required String id,
     required List<String> problemIds,
     required LatLng point,
     String? comment,
     String? landmark,
     bool canMove = true,
+    bool auto = false,
     List<String> photos = const [],
   }) async {
     if (!hasSupabase) return null;
-    final row = await sb
-        .from('sos_events')
-        .insert({
+    try {
+      await sb.from('sos_events').insert({
+          'id': id,
           'sender': myUid,
           'problem_id': problemIds.first,
           'problem_ids': problemIds,
@@ -189,22 +262,23 @@ class Backend {
           'can_move': canMove,
           'photos': photos.where((u) => u.startsWith('http')).toList(),
           'geom': ewkt(point),
-          'status': 'active',
-        })
-        .select('id')
-        .maybeSingle()
-        .timeout(const Duration(seconds: 10));
-    return row?['id'] as String?;
+          'auto': auto,
+        }).timeout(const Duration(seconds: 10));
+    } on PostgrestException catch (e) {
+      if (e.code != '23505') rethrow; // already stored by an earlier attempt
+    }
+    return id;
   }
 
   /// "I'm coming" on someone else's SOS — atomic + idempotent server-side.
-  static Future<bool> respondToSos(String sosId) async {
+  /// true = joined, false = SOS no longer open, null = network error.
+  static Future<bool?> respondToSos(String sosId) async {
     if (!hasSupabase) return true;
     try {
-      await sb.rpc('respond_to_sos', params: {'s': sosId});
-      return true;
-    } catch (_) {
-      return false;
+      return await sb.rpc('respond_to_sos', params: {'s': sosId}) == true;
+    } catch (e, st) {
+      if (errorCode(e) != 'errNetwork') reportError(e, st, 'respondToSos');
+      return null;
     }
   }
 
@@ -224,7 +298,8 @@ class Backend {
     try {
       await sb.rpc('close_sos', params: {'s': sosId, 'resolved': resolved});
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      reportError(e, st, 'closeSos');
       return false;
     }
   }
@@ -310,8 +385,15 @@ class Backend {
     if (uid == null) return null;
     // Owner-prefixed path so delete-user can purge a user's files.
     final path = '$uid/$name';
+    final ext = name.split('.').last.toLowerCase();
+    final type = switch (ext) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'heic' || 'heif' => 'image/heic',
+      _ => 'image/jpeg',
+    };
     await sb.storage.from(bucket).uploadBinary(path, Uint8List.fromList(bytes),
-        fileOptions: const FileOptions(upsert: true));
+        fileOptions: FileOptions(upsert: true, contentType: type));
     return sb.storage.from(bucket).getPublicUrl(path);
   }
 
@@ -357,16 +439,57 @@ class Backend {
 
   // ───────────────────────── Offline outbox ─────────────────────────
 
-  /// Queue format: `sos|<id1,id2>|<lat>|<lng>|<comment>`.
+  /// SOS older than this is not sent from the outbox: the rider has most
+  /// likely sorted it out, and stale alerts send helpers to empty places.
+  static const outboxMaxAge = Duration(minutes: 60);
+
+  /// Outbox entry (JSON). The id is the SOS id used for the insert.
   static String encodeSosOp({
-    required String problemId,
-    List<String> problemIds = const [],
+    required String id,
+    required List<String> problemIds,
     required LatLng point,
     String? comment,
-  }) {
-    final ids = problemIds.isEmpty ? [problemId] : problemIds;
-    final c = (comment ?? '').replaceAll('|', '/');
-    return 'sos|${ids.join(',')}|${point.latitude}|${point.longitude}|$c';
+    bool auto = false,
+    DateTime? at,
+  }) =>
+      jsonEncode({
+        'v': 2,
+        'id': id,
+        'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
+        'p': problemIds,
+        'lat': point.latitude,
+        'lng': point.longitude,
+        'c': comment ?? '',
+        'auto': auto,
+      });
+
+  /// Parses an outbox entry; also accepts the legacy
+  /// `sos|<ids>|<lat>|<lng>|<comment>` format. Null = unreadable.
+  static SosOp? decodeSosOp(String op) {
+    try {
+      if (op.startsWith('{')) {
+        final m = jsonDecode(op) as Map<String, dynamic>;
+        return SosOp(
+          id: m['id'] as String,
+          at: DateTime.parse(m['at'] as String),
+          problemIds: (m['p'] as List).cast<String>(),
+          point: LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble()),
+          comment: m['c'] as String? ?? '',
+          auto: m['auto'] == true,
+        );
+      }
+      final parts = op.split('|');
+      if (parts.first != 'sos' || parts.length < 5) return null;
+      return SosOp(
+        id: nid(),
+        at: null,
+        problemIds: parts[1].split(','),
+        point: LatLng(double.parse(parts[2]), double.parse(parts[3])),
+        comment: parts.sublist(4).join('|'),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Sends SOS created while offline. Returns the number flushed.
@@ -375,26 +498,53 @@ class Backend {
     final pending = List.of(ref.read(offlineQueueProvider));
     final queue = ref.read(offlineQueueProvider.notifier);
     var sent = 0;
-    for (final op in pending) {
-      final parts = op.split('|');
-      if (parts.first != 'sos' || parts.length < 5) {
-        queue.remove(op);
+    for (final raw in pending) {
+      final op = decodeSosOp(raw);
+      if (op == null || (op.at != null && DateTime.now().difference(op.at!) > outboxMaxAge)) {
+        queue.remove(raw);
         continue;
       }
       try {
         await insertSos(
-          problemIds: parts[1].split(','),
-          point: LatLng(double.parse(parts[2]), double.parse(parts[3])),
-          comment: parts.sublist(4).join('|'),
+          id: op.id,
+          problemIds: op.problemIds,
+          point: op.point,
+          comment: op.comment,
+          canMove: !op.auto,
+          auto: op.auto,
         );
-        queue.remove(op);
+        queue.remove(raw);
         sent++;
+      } on PostgrestException catch (e, st) {
+        queue.remove(raw); // rejected by the database: retrying cannot help
+        reportError(e, st, 'flushOfflineQueue');
       } catch (_) {
-        break; // still offline — retry on next resume
+        break; // offline / server unreachable — retry on next resume
       }
     }
     return sent;
   }
+
+  /// Removes a not-yet-sent SOS (closed by the rider while offline).
+  static bool dropQueuedSos(OfflineQueueN queue, String id) =>
+      queue.removeWhere((raw) => decodeSosOp(raw)?.id == id);
+}
+
+class SosOp {
+  final String id;
+  final DateTime? at;
+  final List<String> problemIds;
+  final LatLng point;
+  final String comment;
+  final bool auto;
+  const SosOp({
+    required this.id,
+    required this.at,
+    required this.problemIds,
+    required this.point,
+    this.comment = '',
+    this.auto = false,
+  });
 }
 
 // ───────────────────────── In-app notifications ─────────────────────────
@@ -429,6 +579,14 @@ class OfflineQueueN extends StateNotifier<List<String>> {
   OfflineQueueN([super.init = const []]);
   void enqueue(String op) => state = [...state, op];
   void remove(String op) => state = state.where((e) => e != op).toList();
+
+  /// Removes matching entries; true if any were removed.
+  bool removeWhere(bool Function(String op) test) {
+    final next = state.where((e) => !test(e)).toList();
+    if (next.length == state.length) return false;
+    state = next;
+    return true;
+  }
   void clear() => state = [];
 }
 

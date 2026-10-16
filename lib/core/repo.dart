@@ -28,7 +28,7 @@ class Repo {
       ownerId: r['owner'] as String?,
       name: (r['display_name'] as String?)?.trim().isNotEmpty == true
           ? r['display_name'] as String
-          : 'Mechanic',
+          : '—',
       rating: _d(r['rating'], 5),
       distKm: p == null ? 99 : kmBetween(me, p),
       services: {..._strs(r['services']), ..._strs(r['specs'])}.toList(),
@@ -195,7 +195,7 @@ class Repo {
   }
 
   static Future<List<Contact>> sosResponders(String sosId) async {
-    if (!hasSupabase) return const [Contact('Ramil', '+994501110000')];
+    if (!hasSupabase) return const [Contact('Ramil', '+994000000001')];
     try {
       final rows =
           await sb.rpc('sos_responders_list', params: {'s': sosId}) as List;
@@ -209,7 +209,7 @@ class Repo {
   }
 
   static Future<Contact?> sosSender(String sosId) async {
-    if (!hasSupabase) return const Contact('Rider', '+994500000000');
+    if (!hasSupabase) return const Contact('Rider', '+994000000002');
     try {
       final rows = await sb.rpc('sos_contact', params: {'s': sosId}) as List;
       if (rows.isEmpty) return null;
@@ -297,7 +297,7 @@ class Repo {
 
   /// Other party's name/phone for an order I'm involved in.
   static Future<Contact?> orderContact(String orderId) async {
-    if (!hasSupabase) return const Contact('Rider', '+994500000000');
+    if (!hasSupabase) return const Contact('Rider', '+994000000003');
     try {
       final rows =
           await sb.rpc('order_contact', params: {'o': orderId}) as List;

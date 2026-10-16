@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 import 'package:latlong2/latlong.dart';
+import 'config.dart';
 import 'theme.dart';
 
 /// Base map used across screens: themed tiles + attribution.
-/// Dark: Esri Dark Gray base + label reference layer (keyless).
-/// Light: OpenStreetMap standard.
 class YmMap extends StatelessWidget {
   final MapController? controller;
   final LatLng center;
@@ -43,40 +42,44 @@ class YmMap extends StatelessWidget {
         ),
       ),
       children: [
-        if (dark) ...[
-          TileLayer(
-            urlTemplate:
-                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-            userAgentPackageName: 'app.yoldashmoto',
-            maxNativeZoom: 16,
-            tileProvider: CancellableNetworkTileProvider(),
-          ),
-          TileLayer(
-            urlTemplate:
-                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-            userAgentPackageName: 'app.yoldashmoto',
-            maxNativeZoom: 16,
-            tileProvider: CancellableNetworkTileProvider(),
-          ),
-        ] else
-          TileLayer(
-            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-            userAgentPackageName: 'app.yoldashmoto',
-            maxNativeZoom: 19,
-            tileProvider: CancellableNetworkTileProvider(),
-          ),
+        ..._baseLayers(dark),
         ...layers,
         RichAttributionWidget(
           alignment: AttributionAlignment.bottomLeft,
           showFlutterMapAttribution: false,
           attributions: [
+            if (AppConfig.mapTilerKey.isNotEmpty) const TextSourceAttribution('MapTiler'),
             const TextSourceAttribution('OpenStreetMap contributors'),
-            if (dark) const TextSourceAttribution('Esri'),
+            if (dark && AppConfig.mapTilerKey.isEmpty) const TextSourceAttribution('Esri'),
           ],
         ),
       ],
     );
   }
+}
+
+/// Base tiles. Production: MapTiler (MAPTILER_KEY). Without a key the
+/// public OSM / Esri servers are used — development only, their usage
+/// policies forbid app traffic at scale.
+List<Widget> _baseLayers(bool dark) {
+  TileLayer layer(String url, {int maxNative = 19}) => TileLayer(
+        urlTemplate: url,
+        userAgentPackageName: 'app.yoldashmoto',
+        maxNativeZoom: maxNative,
+        tileProvider: CancellableNetworkTileProvider(),
+      );
+  final key = AppConfig.mapTilerKey;
+  if (key.isNotEmpty) {
+    final style = dark ? 'streets-v2-dark' : 'streets-v2';
+    return [layer('https://api.maptiler.com/maps/$style/256/{z}/{x}/{y}.png?key=$key', maxNative: 20)];
+  }
+  if (!dark) return [layer('https://tile.openstreetmap.org/{z}/{x}/{y}.png')];
+  return [
+    layer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        maxNative: 16),
+    layer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        maxNative: 16),
+  ];
 }
 
 /// My position (demo `.mk-me`): blue dot + soft halo.

@@ -9,3 +9,6 @@ build/
 .env*.local
 *.freezed.dart
 *.g.dart
+# Build configs with keys (only the example is committed)
+config/*.json
+!config/*.example.json

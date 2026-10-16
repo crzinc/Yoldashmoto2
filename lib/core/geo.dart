@@ -9,8 +9,18 @@ const _dist = Distance();
 double kmBetween(LatLng a, LatLng b) =>
     _dist.as(LengthUnit.Meter, a, b) / 1000.0;
 
-String fmtKm(double km) =>
-    km < 1 ? '${(km * 1000).round()} m' : '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
+/// UI language for unit labels; kept in sync by the app shell.
+String unitsLang = 'az';
+
+String unitLabel(String unit) => const {
+      'm': {'az': 'm', 'ru': 'м', 'en': 'm'},
+      'km': {'az': 'km', 'ru': 'км', 'en': 'km'},
+      'min': {'az': 'dəq', 'ru': 'мин', 'en': 'min'},
+    }[unit]?[unitsLang] ?? unit;
+
+String fmtKm(double km) => km < 1
+    ? '${(km * 1000).round()} ${unitLabel('m')}'
+    : '${km.toStringAsFixed(km < 10 ? 1 : 0)} ${unitLabel('km')}';
 
 /// EWKT for inserts into geography(Point,4326) columns.
 String ewkt(LatLng p) => 'SRID=4326;POINT(${p.longitude} ${p.latitude})';

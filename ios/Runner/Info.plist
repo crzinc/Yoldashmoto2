@@ -56,11 +56,18 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>YoldashMoto uses your location to send SOS to nearby riders, show mechanics around you and detect crashes while riding.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>YoldashMoto uses your location to send SOS to nearby riders, show mechanics around you and detect crashes while riding.</string>
+	<string>With crash detection on, YoldashMoto keeps using your location while the screen is off, so nearby riders can be alerted if you crash. Turn it off any time in your profile.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos for SOS requests and marketplace listings.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Attach photos to SOS requests, your profile and marketplace listings.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>remote-notification</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMotionUsageDescription</key>
 	<string>Motion sensors detect a hard impact so YoldashMoto can alert nearby riders after a crash.</string>
 	<key>LSApplicationQueriesSchemes</key>

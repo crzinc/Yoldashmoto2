@@ -2,6 +2,9 @@
 -- Stage 1 MVP (hardened). Run in Supabase SQL editor. Requires: pgcrypto, postgis.
 -- Idempotent: safe to re-run (uses IF NOT EXISTS / CREATE OR REPLACE).
 
+-- Helpers below reference tables created later (fresh installs).
+set check_function_bodies = off;
+
 create extension if not exists pgcrypto;
 create extension if not exists postgis;
 
@@ -625,6 +628,7 @@ begin
   if new.status = 'closed' and old.status <> 'closed' and new.mechanic is not null then
     update mechanic_profiles set orders_done = orders_done + 1 where id = new.mechanic;
   end if;
+  perform set_config('ym.trusted', '', true);
   return new;
 end $$;
 drop trigger if exists trg_order_closed on mechanic_orders;
@@ -718,6 +722,7 @@ $$;
 -- Atomic claim (redefined: also requires the mechanic to be approved & online).
 create or replace function public.claim_order(o uuid, m uuid) returns boolean
 language plpgsql security definer set search_path = public as $$
+declare ok boolean;
 begin
   if not public.is_not_blocked() then return false; end if;
   if not exists (select 1 from mechanic_profiles
@@ -732,19 +737,24 @@ begin
   perform set_config('ym.trusted', '1', true);
   update mechanic_orders set mechanic = m, status = 'accepted', updated_at = now()
   where id = o and status = 'searching' and mechanic is null;
-  return found;
+  ok := found;
+  perform set_config('ym.trusted', '', true);
+  return ok;
 end $$;
 
 -- Mechanic drops an accepted order: back to searching for everyone else.
 create or replace function public.release_order(o uuid, reason text) returns boolean
 language plpgsql security definer set search_path = public as $$
+declare ok boolean;
 begin
   perform set_config('ym.trusted', '1', true);
   update mechanic_orders set mechanic = null, status = 'searching',
          cancel_reason = reason, updated_at = now()
   where id = o and status in ('accepted','onTheWay','arrived')
     and mechanic in (select id from mechanic_profiles where owner = auth.uid());
-  return found;
+  ok := found;
+  perform set_config('ym.trusted', '', true);
+  return ok;
 end $$;
 
 -- Name/phone of the other party of an order I'm involved in.
@@ -822,3 +832,451 @@ grant execute on function public.sos_responders_list(uuid) to authenticated;
 grant execute on function public.sos_contact(uuid) to authenticated;
 grant execute on function public.release_order(uuid, text) to authenticated;
 grant execute on function public.admin_stats() to authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v3 · production hardening (idempotent, safe to re-run)
+-- Privilege escalation, data exposure, abuse limits, integrity, push.
+-- ═══════════════════════════════════════════════════════════════════════
+
+create extension if not exists pg_net;
+
+-- ---------- profiles: server-owned privileged columns ----------
+alter table profiles add column if not exists last_lat double precision;
+alter table profiles add column if not exists last_lng double precision;
+alter table profiles add column if not exists last_at timestamptz;
+alter table profiles add column if not exists emergency_contacts text[] default '{}';
+
+-- Inserts can never grant admin / unblock (the v1 guard only covered UPDATE).
+create or replace function public.guard_profile_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() then return new; end if;
+  new.is_admin := false;
+  new.blocked := false;
+  if new.role is null or new.role not in ('rider','mechanic','tow') then new.role := 'rider'; end if;
+  return new;
+end $$;
+drop trigger if exists trg_profiles_guard_ins on profiles;
+create trigger trg_profiles_guard_ins before insert on profiles
+  for each row execute function public.guard_profile_insert();
+
+-- Updates: is_admin / blocked / phone (the login identity) are admin-only.
+create or replace function public.guard_profile_privs() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if new.is_admin is distinct from old.is_admin
+     or new.blocked is distinct from old.blocked
+     or new.phone is distinct from old.phone then
+    raise exception 'forbidden: only admin may change is_admin/blocked/phone';
+  end if;
+  return new;
+end $$;
+
+-- Profile row is created by the server on sign-up (no client race).
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  ph text := coalesce(nullif(m->>'phone', ''), nullif(new.phone, ''));
+begin
+  if ph is null then return new; end if;
+  if left(ph, 1) <> '+' then ph := '+' || ph; end if;
+  insert into public.profiles (id, name, phone, role, riding_type, lang)
+  values (
+    new.id,
+    coalesce(nullif(trim(m->>'name'), ''), ph),
+    ph,
+    case when m->>'role' in ('rider','mechanic','tow') then m->>'role' else 'rider' end,
+    case when m->>'riding' in ('personal','courier','both') then m->>'riding' else 'personal' end,
+    case when m->>'lang' in ('az','ru','en') then m->>'lang' else 'az' end)
+  on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- ---------- SOS: scoped reads, guarded writes, abuse limits ----------
+alter table sos_events add column if not exists auto boolean default false; -- crash-detected
+
+-- Definer helpers break the sos_events <-> sos_responders policy recursion.
+create or replace function public.is_sos_responder(s uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from sos_responders where sos = s and rider = auth.uid());
+$$;
+create or replace function public.is_sos_sender(s uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from sos_events where id = s and sender = auth.uid());
+$$;
+
+-- Open recent SOS are visible (map + realtime); history only to the
+-- sender, responders and admins.
+drop policy if exists "sos select auth" on sos_events;
+drop policy if exists "sos select scoped" on sos_events;
+create policy "sos select scoped" on sos_events for select using (
+  auth.uid() = sender or public.is_admin()
+  or (auth.role() = 'authenticated'
+      and status in ('active','responded','escalated')
+      and created_at > now() - interval '12 hours')
+  or public.is_sos_responder(id));
+
+-- Responders list: own rows, the SOS sender, admins.
+drop policy if exists "responders select auth" on sos_responders;
+drop policy if exists "responders select scoped" on sos_responders;
+create policy "responders select scoped" on sos_responders for select using (
+  auth.uid() = rider or public.is_admin()
+  or public.is_sos_sender(sos));
+-- Joining goes through respond_to_sos() only (validates the SOS).
+drop policy if exists "responders insert own" on sos_responders;
+
+create or replace function public.guard_sos() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    if (select count(*) from sos_events
+        where sender = new.sender and created_at > now() - interval '1 hour') >= 5 then
+      raise exception 'rate_limit: too many SOS';
+    end if;
+    new.status := 'active';
+    new.created_at := now();
+    new.closed_at := null;
+    -- One open SOS per rider: a new one (e.g. crash) supersedes the old.
+    perform set_config('ym.trusted', '1', true);
+    update sos_events set status = 'expired', closed_at = now()
+     where sender = new.sender and status in ('active','responded','escalated');
+    perform set_config('ym.trusted', '', true);
+    return new;
+  end if;
+  if new.sender is distinct from old.sender or new.geom is distinct from old.geom
+     or new.created_at is distinct from old.created_at
+     or new.status is distinct from old.status or new.auto is distinct from old.auto then
+    raise exception 'forbidden: use close_sos';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_sos_guard on sos_events;
+create trigger trg_sos_guard before insert or update on sos_events
+  for each row execute function public.guard_sos();
+
+create or replace function public.respond_to_sos(s uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or not public.is_not_blocked() then return false; end if;
+  if not exists (select 1 from sos_events where id = s
+                 and status in ('active','responded','escalated')
+                 and sender is distinct from auth.uid()) then
+    return false;
+  end if;
+  perform set_config('ym.trusted', '1', true);
+  insert into sos_responders(sos, rider) values (s, auth.uid()) on conflict do nothing;
+  update sos_events set status = 'responded', updated_at = now()
+   where id = s and status = 'active';
+  perform set_config('ym.trusted', '', true);
+  return true;
+end $$;
+
+create or replace function public.close_sos(s uuid, resolved boolean default true) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare ok boolean;
+begin
+  perform set_config('ym.trusted', '1', true);
+  update sos_events set
+    status = case when resolved then 'resolved' else 'expired' end,
+    closed_at = now(), updated_at = now()
+  where id = s and sender = auth.uid() and status in ('active','responded','escalated');
+  ok := found;
+  perform set_config('ym.trusted', '', true);
+  return ok;
+end $$;
+
+-- ---------- orders: abuse limits + server-forced fields ----------
+create or replace function public.guard_order_insert() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() then return new; end if;
+  if exists (select 1 from mechanic_orders where rider = new.rider
+             and status in ('created','searching','accepted','onTheWay','arrived','inProgress')) then
+    raise exception 'rate_limit: order already open';
+  end if;
+  if (select count(*) from mechanic_orders
+      where rider = new.rider and created_at > now() - interval '1 hour') >= 10 then
+    raise exception 'rate_limit: too many orders';
+  end if;
+  new.status := 'searching';
+  new.mechanic := null;
+  new.price_final := null;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists trg_order_guard_ins on mechanic_orders;
+create trigger trg_order_guard_ins before insert on mechanic_orders
+  for each row execute function public.guard_order_insert();
+
+-- ---------- mechanics: live position only while online ----------
+create or replace function public.mech_clear_pos() returns trigger
+language plpgsql as $$
+begin
+  if old.online and not new.online then
+    new.cur_lat := null; new.cur_lng := null; new.cur_at := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_mech_clear_pos on mechanic_profiles;
+create trigger trg_mech_clear_pos before update on mechanic_profiles
+  for each row execute function public.mech_clear_pos();
+
+-- ---------- reviews: one per order / per tow, rating always consistent ----------
+create unique index if not exists reviews_author_order_uq on reviews (author, order_id) where order_id is not null;
+create unique index if not exists reviews_author_tow_uq on reviews (author, target_tow) where target_tow is not null;
+
+drop policy if exists "reviews insert own" on reviews;
+create policy "reviews insert own" on reviews for insert with check (
+  auth.uid() = author and public.is_not_blocked()
+  and (target_mechanic is null or exists (
+        select 1 from mechanic_orders o
+        where o.id = reviews.order_id and o.rider = auth.uid()
+          and o.mechanic = reviews.target_mechanic and o.status = 'closed'))
+  and (target_mechanic is not null or target_tow is not null));
+
+create or replace function public.on_review() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare m uuid; t uuid;
+begin
+  perform set_config('ym.trusted', '1', true);
+  m := coalesce(new.target_mechanic, old.target_mechanic);
+  t := coalesce(new.target_tow, old.target_tow);
+  if m is not null then
+    update mechanic_profiles set rating = coalesce((
+      select round(avg(stars)::numeric, 2) from reviews where target_mechanic = m), 5.0)
+    where id = m;
+  end if;
+  if t is not null then
+    update tow_profiles set rating = coalesce((
+      select round(avg(stars)::numeric, 2) from reviews where target_tow = t), 5.0)
+    where id = t;
+  end if;
+  perform set_config('ym.trusted', '', true);
+  return null;
+end $$;
+drop trigger if exists trg_review on reviews;
+create trigger trg_review after insert or update or delete on reviews
+  for each row execute function public.on_review();
+
+-- complaints are always filed as open
+drop policy if exists "complaints insert" on complaints;
+create policy "complaints insert" on complaints for insert with check (
+  auth.uid() = author and public.is_not_blocked() and coalesce(status, 'open') = 'open');
+
+-- ---------- integrity constraints (NOT VALID: old rows are not re-checked) ----------
+do $$
+declare c record;
+begin
+  for c in select * from (values
+    ('profiles', 'profiles_role_chk', 'role in (''rider'',''mechanic'',''tow'')'),
+    ('profiles', 'profiles_riding_chk', 'riding_type in (''personal'',''courier'',''both'')'),
+    ('profiles', 'profiles_lang_chk', 'lang in (''az'',''ru'',''en'')'),
+    ('profiles', 'profiles_radius_chk', 'sos_radius_km between 1 and 50'),
+    ('profiles', 'profiles_name_chk', 'char_length(name) between 1 and 80'),
+    ('profiles', 'profiles_contacts_chk', 'cardinality(emergency_contacts) <= 5'),
+    ('bikes', 'bikes_year_chk', 'year between 1900 and 2100'),
+    ('sos_events', 'sos_status_chk', 'status in (''active'',''responded'',''resolved'',''expired'',''escalated'')'),
+    ('sos_events', 'sos_text_chk', 'char_length(coalesce(comment,'''')) <= 500 and char_length(coalesce(landmark,'''')) <= 200'),
+    ('sos_events', 'sos_arrays_chk', 'cardinality(photos) <= 5 and cardinality(problem_ids) <= 8'),
+    ('mechanic_orders', 'orders_status_chk', 'status in (''created'',''searching'',''noMechanic'',''accepted'',''onTheWay'',''arrived'',''inProgress'',''completed'',''closed'',''cancelled'',''dispute'')'),
+    ('mechanic_orders', 'orders_price_chk', 'price_approx between 0 and 1000 and (price_final is null or price_final between 0 and 5000)'),
+    ('mechanic_orders', 'orders_radius_chk', 'radius_km is null or radius_km between 1 and 50'),
+    ('mechanic_orders', 'orders_text_chk', 'char_length(coalesce(comment,'''')) <= 500 and char_length(coalesce(cancel_reason,'''')) <= 300'),
+    ('mechanic_profiles', 'mech_kind_chk', 'kind in (''mobile'',''garage'',''both'')'),
+    ('mechanic_profiles', 'mech_status_chk', 'status in (''review'',''approved'',''rejected'',''suspended'')'),
+    ('mechanic_profiles', 'mech_radius_chk', 'radius_km is null or radius_km between 1 and 50'),
+    ('listings', 'listings_price_chk', 'price_azn between 0 and 10000000'),
+    ('listings', 'listings_year_chk', 'year is null or year between 1900 and 2100'),
+    ('listings', 'listings_mileage_chk', 'mileage is null or mileage between 0 and 10000000'),
+    ('listings', 'listings_text_chk', 'char_length(title) <= 120 and char_length(coalesce(description,'''')) <= 4000'),
+    ('listings', 'listings_photos_chk', 'cardinality(photos) <= 10'),
+    ('complaints', 'complaints_text_chk', 'char_length(coalesce(text,'''')) <= 2000'),
+    ('reviews', 'reviews_text_chk', 'char_length(coalesce(text,'''')) <= 1000')
+  ) as v(tbl, name, expr) loop
+    if not exists (select 1 from pg_constraint where conname = c.name) then
+      execute format('alter table public.%I add constraint %I check (%s) not valid', c.tbl, c.name, c.expr);
+    end if;
+  end loop;
+end $$;
+
+-- ---------- storage: own folder only, size + type limits ----------
+drop policy if exists "storage auth insert media" on storage.objects;
+drop policy if exists "storage auth insert own folder" on storage.objects;
+create policy "storage auth insert own folder" on storage.objects for insert with check (
+  bucket_id in ('avatars','sos-photos','listings','docs')
+  and auth.role() = 'authenticated' and public.is_not_blocked()
+  and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "storage docs read" on storage.objects;
+create policy "storage docs read" on storage.objects for select using (
+  bucket_id = 'docs' and (auth.uid() = owner or public.is_admin()));
+update storage.buckets set file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp','image/heic']
+  where id in ('avatars','sos-photos','listings');
+update storage.buckets set file_size_limit = 10485760,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp','image/heic','application/pdf']
+  where id = 'docs';
+
+-- ---------- indexes ----------
+create index if not exists reviews_mech_idx on reviews (target_mechanic, created_at desc);
+create index if not exists reviews_tow_idx on reviews (target_tow, created_at desc);
+create index if not exists favorites_user_idx on favorites (user_id);
+create index if not exists responders_rider_idx on sos_responders (rider);
+create index if not exists listings_seller_idx on listings (seller, created_at desc);
+create index if not exists bikes_owner_idx on bikes (owner);
+create index if not exists complaints_status_idx on complaints (status, created_at desc);
+create index if not exists profiles_last_seen_idx on profiles (last_at) where last_at is not null;
+
+-- ---------- push: device tokens ----------
+create table if not exists device_tokens (
+  token text primary key,
+  user_id uuid not null references profiles(id) on delete cascade,
+  platform text,
+  updated_at timestamptz default now()
+);
+create index if not exists device_tokens_user_idx on device_tokens (user_id);
+alter table device_tokens enable row level security;
+drop policy if exists "tokens own" on device_tokens;
+create policy "tokens own" on device_tokens
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- A device belongs to whoever signed in last on it.
+create or replace function public.register_device(t text, platform text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null or t is null or length(t) > 4096 then return; end if;
+  insert into device_tokens (token, user_id, platform, updated_at)
+  values (t, auth.uid(), left(platform, 16), now())
+  on conflict (token) do update set user_id = excluded.user_id,
+    platform = excluded.platform, updated_at = now();
+end $$;
+
+-- Who should be woken up by a new SOS (service_role only).
+drop function if exists public.sos_push_targets(uuid);
+create or replace function public.sos_push_targets(s uuid)
+returns table (user_id uuid, lang text, dist_km double precision)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.lang,
+         st_distance(st_setsrid(st_makepoint(p.last_lng, p.last_lat), 4326)::geography, e.geom) / 1000.0
+  from sos_events e
+  join profiles p on p.id <> coalesce(e.sender, '00000000-0000-0000-0000-000000000000'::uuid)
+  where e.id = s
+    and not p.blocked
+    and p.last_at > now() - interval '24 hours'
+    and p.last_lat is not null
+    and st_dwithin(st_setsrid(st_makepoint(p.last_lng, p.last_lat), 4326)::geography,
+                   e.geom, least(coalesce(p.sos_radius_km, 5), 50) * 1000);
+$$;
+
+-- Online approved mechanics who can take a new order (service_role only).
+create or replace function public.order_push_targets(o uuid)
+returns table (user_id uuid, lang text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.lang
+  from mechanic_orders mo
+  join mechanic_profiles mp on mp.online and mp.status = 'approved'
+  join profiles p on p.id = mp.owner and not p.blocked
+  where mo.id = o
+    and mp.owner is distinct from mo.rider
+    and mp.cur_lat is not null
+    and st_dwithin(st_setsrid(st_makepoint(mp.cur_lng, mp.cur_lat), 4326)::geography,
+                   mo.geom, least(coalesce(mp.radius_km, 10), coalesce(mo.radius_km, 10), 50) * 1000);
+$$;
+
+-- Webhook → Edge Function `notify`. Configure once (service role / SQL editor):
+--   insert into private.config values ('notify_url', 'https://<ref>.supabase.co/functions/v1/notify'),
+--                                     ('notify_secret', '<same as NOTIFY_SECRET>')
+--   on conflict (key) do update set value = excluded.value;
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+create table if not exists private.config (key text primary key, value text not null);
+
+create or replace function public.ym_notify() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare url text; secret text; g geography;
+begin
+  -- Notifications must never block an SOS: every failure is swallowed.
+  begin
+    select value into url from private.config where key = 'notify_url';
+    select value into secret from private.config where key = 'notify_secret';
+    if url is null or secret is null then return null; end if;
+    -- Only status transitions matter (sos_responders has no status column).
+    if tg_op = 'UPDATE' then
+      if (to_jsonb(new)->>'status') is not distinct from (to_jsonb(old)->>'status') then
+        return null;
+      end if;
+    end if;
+    -- sos_responders has no geom: read it generically, never as new.geom.
+    g := (to_jsonb(new)->>'geom')::geography;
+    perform net.http_post(
+      url := url,
+      body := jsonb_build_object('table', tg_table_name, 'op', tg_op,
+                                 'record', to_jsonb(new) - 'geom',
+                                 'old', case when tg_op = 'UPDATE' then to_jsonb(old) - 'geom' end,
+                                 'lat', st_y(g::geometry), 'lng', st_x(g::geometry)),
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-ym-secret', secret));
+  exception when others then
+    raise warning 'ym_notify failed: %', sqlerrm;
+  end;
+  return null;
+end $$;
+drop trigger if exists trg_notify_sos on sos_events;
+create trigger trg_notify_sos after insert or update on sos_events
+  for each row execute function public.ym_notify();
+drop trigger if exists trg_notify_resp on sos_responders;
+create trigger trg_notify_resp after insert on sos_responders
+  for each row execute function public.ym_notify();
+drop trigger if exists trg_notify_orders on mechanic_orders;
+create trigger trg_notify_orders after insert or update on mechanic_orders
+  for each row execute function public.ym_notify();
+
+-- ---------- housekeeping (scheduled below when pg_cron is available) ----------
+drop function if exists public.expire_stale();
+create or replace function public.expire_stale() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('ym.trusted', '1', true);
+  update sos_events set status = 'expired', closed_at = now()
+   where status in ('active','responded','escalated') and created_at < now() - interval '6 hours';
+  update mechanic_orders set status = 'noMechanic'
+   where status = 'searching' and created_at < now() - interval '15 minutes';
+  update mechanic_profiles set online = false
+   where online and (cur_at is null or cur_at < now() - interval '30 minutes');
+  delete from device_tokens where updated_at < now() - interval '60 days';
+end $$;
+
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.schedule('ym-expire', '*/5 * * * *', 'select public.expire_stale()');
+  end if;
+exception when others then
+  raise warning 'pg_cron not scheduled: % (schedule ym-expire manually)', sqlerrm;
+end $$;
+
+-- ---------- function privileges ----------
+-- SECURITY DEFINER RPCs: signed-in users only. Policy helpers stay callable
+-- by every role (they only read auth.uid()). Server-only functions: nobody.
+do $$
+declare f record;
+begin
+  for f in
+    select p.oid::regprocedure as sig, p.proname
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prosecdef
+      and p.proname not in ('is_admin','is_not_blocked','is_sos_responder','is_sos_sender')
+  loop
+    execute format('revoke execute on function %s from public, anon', f.sig);
+    if f.proname in ('expire_stale','handle_new_user','sos_push_targets','order_push_targets','ym_notify') then
+      execute format('revoke execute on function %s from authenticated', f.sig);
+    else
+      execute format('grant execute on function %s to authenticated', f.sig);
+    end if;
+  end loop;
+end $$;

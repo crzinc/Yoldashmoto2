@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -7,22 +8,29 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 import 'app.dart';
 import 'core/backend.dart';
+import 'core/config.dart';
 import 'core/notify.dart';
 import 'core/prefs.dart';
+import 'core/push.dart';
 import 'core/repo.dart';
 import 'core/store.dart';
+import 'core/telemetry.dart';
+import 'features/garage_history_profile.dart' show endSession;
 
-Future<void> main() async {
+Future<void> main() => runWithTelemetry(_main);
+
+Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   await initLocalNotif();
+  await initPush();
 
   // Secrets: --dart-define is the source of truth for release builds
   // (flutter run --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...).
   // .env.local is a dev-only fallback.
-  var url = const String.fromEnvironment('SUPABASE_URL');
-  var key = const String.fromEnvironment('SUPABASE_ANON_KEY');
-  if (url.isEmpty || key.isEmpty) {
+  var url = AppConfig.supabaseUrl;
+  var key = AppConfig.supabaseAnonKey;
+  if ((url.isEmpty || key.isEmpty) && !kReleaseMode) {
     try {
       await dotenv.load(fileName: '.env.local');
       url = dotenv.maybeGet('SUPABASE_URL') ?? '';
@@ -32,7 +40,17 @@ Future<void> main() async {
   if (url.startsWith('https://') && key.isNotEmpty && !url.contains('xyzcompany')) {
     try {
       await Supabase.initialize(url: url, publishableKey: key);
-    } catch (_) {}
+    } catch (e, st) {
+      reportError(e, st, 'supabase.init');
+    }
+  }
+
+  // A release build must never fall back to the offline demo (fake
+  // mechanics, fake phone numbers) — fail loudly instead.
+  final problems = AppConfig.releaseProblems(backendReady: hasSupabase);
+  if (kReleaseMode && problems.isNotEmpty) {
+    runApp(_ConfigErrorApp(problems));
+    return;
   }
 
   // ── Restore local state ──
@@ -50,46 +68,23 @@ Future<void> main() async {
     crashOn: sp.getBool(Prefs.crashOn) ?? true,
   );
 
-  // Session: Supabase is the truth when configured; role/is_admin always
-  // come from the server row, never from local prefs.
-  var loggedIn = sp.getBool(Prefs.loggedIn) ?? false;
-  var role = roleFrom(sp.getString(Prefs.role));
-  var isAdmin = false;
-  var name = sp.getString(Prefs.name) ?? '';
-  var phone = sp.getString(Prefs.phone) ?? '';
-  var riding = sp.getString(Prefs.riding) ?? 'personal';
-  String? photo;
-  var favs = (sp.getStringList(Prefs.favs) ?? const <String>[]).toSet();
-  if (hasSupabase) {
-    loggedIn = sb.auth.currentSession != null;
-    if (loggedIn) {
-      final row = await Backend.fetchProfile().timeout(const Duration(seconds: 6), onTimeout: () => null);
-      if (row != null) {
-        if (row['blocked'] == true) {
-          await Backend.signOut();
-          loggedIn = false;
-        }
-        role = roleFrom(row['role'] as String?);
-        isAdmin = row['is_admin'] == true;
-        name = (row['name'] as String?) ?? name;
-        phone = (row['phone'] as String?) ?? phone;
-        riding = (row['riding_type'] as String?) ?? riding;
-        photo = row['photo_url'] as String?;
-      }
-      try {
-        favs = {...favs, ...await Repo.favorites().timeout(const Duration(seconds: 5))};
-      } catch (_) {}
-    }
-  }
+  // Session: start instantly from the cached state; the server profile
+  // (role / is_admin / blocked are server truth) is applied right after
+  // the first frame by [_AuthWatcher], so a slow network never shows a
+  // blank screen.
+  final loggedIn = hasSupabase ? sb.auth.currentSession != null : (sp.getBool(Prefs.loggedIn) ?? false);
+  final role = roleFrom(sp.getString(Prefs.role));
+  final favs = (sp.getStringList(Prefs.favs) ?? const <String>[]).toSet();
+  if (loggedIn) setTelemetryUser(myUid);
 
   runApp(ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsN(settings)),
-      sessionProvider.overrideWith((ref) => SessionN(Session(loggedIn: loggedIn, role: role, isAdmin: isAdmin))),
-      profileNameProvider.overrideWith((ref) => name),
-      profilePhoneProvider.overrideWith((ref) => phone),
-      profileRidingProvider.overrideWith((ref) => riding),
-      profilePhotoProvider.overrideWith((ref) => photo),
+      sessionProvider.overrideWith((ref) => SessionN(Session(loggedIn: loggedIn, role: role))),
+      profileNameProvider.overrideWith((ref) => sp.getString(Prefs.name) ?? ''),
+      profilePhoneProvider.overrideWith((ref) => sp.getString(Prefs.phone) ?? ''),
+      profileRidingProvider.overrideWith((ref) => sp.getString(Prefs.riding) ?? 'personal'),
+      respondedSosProvider.overrideWith((ref) => (sp.getStringList(Prefs.responded) ?? const <String>[]).toSet()),
       emergencyContactsProvider.overrideWith((ref) => sp.getStringList(Prefs.contacts) ?? const []),
       favoritesProvider.overrideWith((ref) => favs),
       selectedBikeProvider.overrideWith((ref) => sp.getString(Prefs.bike)),
@@ -125,10 +120,45 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
     super.initState();
     if (!hasSupabase) return;
     _sub = sb.auth.onAuthStateChange.listen((ev) {
-      if (ev.event == AuthChangeEvent.signedOut && ref.read(sessionProvider).loggedIn) {
-        ref.read(sessionProvider.notifier).logout();
+      if (ev.event == AuthChangeEvent.signedIn) setTelemetryUser(myUid);
+      if (ev.event == AuthChangeEvent.signedOut) {
+        setTelemetryUser(null);
+        if (ref.read(sessionProvider).loggedIn) ref.read(sessionProvider.notifier).logout();
       }
     });
+    if (ref.read(sessionProvider).loggedIn) unawaited(_syncProfile());
+  }
+
+  /// Applies the server profile after start (role, admin flag, block).
+  Future<void> _syncProfile() async {
+    final row = await Backend.fetchProfile().timeout(const Duration(seconds: 10), onTimeout: () => null);
+    if (!mounted || row == null) return;
+    if (row['blocked'] == true) {
+      await endSession(ref);
+      return;
+    }
+    final name = row['name'] as String?;
+    final phone = row['phone'] as String?;
+    final riding = row['riding_type'] as String?;
+    if (name != null) {
+      ref.read(profileNameProvider.notifier).state = name;
+      unawaited(Prefs.setStr(Prefs.name, name));
+    }
+    if (phone != null) {
+      ref.read(profilePhoneProvider.notifier).state = phone;
+      unawaited(Prefs.setStr(Prefs.phone, phone));
+    }
+    if (riding != null) ref.read(profileRidingProvider.notifier).state = riding;
+    ref.read(profilePhotoProvider.notifier).state = row['photo_url'] as String?;
+    ref.read(sessionProvider.notifier).login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true);
+    // Contacts were device-only before; make sure the server has them.
+    final local = ref.read(emergencyContactsProvider);
+    final remote = (row['emergency_contacts'] as List?)?.cast<String>() ?? const [];
+    if (local.isNotEmpty && remote.isEmpty) unawaited(Backend.saveEmergencyContacts(local));
+    try {
+      final favs = await Repo.favorites().timeout(const Duration(seconds: 8));
+      if (mounted) ref.read(favoritesProvider.notifier).state = {...ref.read(favoritesProvider), ...favs};
+    } catch (_) {}
   }
 
   @override
@@ -139,4 +169,30 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Shown by a release build that was compiled without its configuration.
+class _ConfigErrorApp extends StatelessWidget {
+  final List<String> missing;
+  const _ConfigErrorApp(this.missing);
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(Icons.cloud_off, size: 48),
+                const SizedBox(height: 16),
+                const Text('YoldashMoto is temporarily unavailable.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Text('Build configuration missing: ${missing.join(', ')}',
+                    textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Colors.grey)),
+              ]),
+            ),
+          ),
+        ),
+      );
 }

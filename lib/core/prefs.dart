@@ -17,6 +17,7 @@ class Prefs {
   static const favs = 'ym.favs';
   static const offline = 'ym.offline';
   static const bike = 'ym.bike';
+  static const responded = 'ym.responded'; // SOS ids I said "I'm coming" to
 
   static Future<SharedPreferences> get _p => SharedPreferences.getInstance();
 

@@ -6,6 +6,7 @@ import 'backend.dart';
 import 'geo.dart';
 import 'models.dart';
 import 'notify.dart';
+import 'push.dart';
 import 'repo.dart';
 import 'services.dart';
 import 'store.dart';
@@ -25,18 +26,32 @@ class LiveSync {
   RealtimeChannel? _ch;
   bool _running = false;
   Timer? _poll;
+  ProviderSubscription<bool>? _crashToggle;
 
   LiveSync(this.ref);
 
   Future<void> start() async {
     if (_running) return;
     _running = true;
-    unawaited(ref.read(locationServiceProvider).start());
-    ref.read(crashServiceProvider).start();
+    unawaited(_startSensors());
+    unawaited(registerPushToken());
     await refreshAll();
     _subscribe();
     // Safety net when a websocket silently drops (mobile networks).
     _poll = Timer.periodic(const Duration(seconds: 90), (_) => refreshAll());
+  }
+
+  /// GPS first (it asks for permission), then crash detection — which runs
+  /// a background location service, so only while the rider has it on.
+  Future<void> _startSensors() async {
+    await ref.read(locationServiceProvider).start();
+    final crash = ref.read(crashServiceProvider);
+    if (!_running) return;
+    if (ref.read(settingsProvider).crashOn) crash.start();
+    _crashToggle ??= ref.listen<bool>(settingsProvider.select((s) => s.crashOn), (_, on) {
+      if (!_running) return;
+      on ? crash.start() : unawaited(crash.stop());
+    });
   }
 
   Future<void> stop() async {
@@ -50,6 +65,8 @@ class LiveSync {
   void _detach() {
     _running = false;
     _poll?.cancel();
+    _crashToggle?.close();
+    _crashToggle = null;
     try {
       _ch?.unsubscribe();
     } catch (_) {}

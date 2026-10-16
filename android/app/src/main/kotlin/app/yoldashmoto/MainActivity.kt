@@ -1,4 +1,4 @@
-package com.example.yoldashmoto
+package app.yoldashmoto
 
 import io.flutter.embedding.android.FlutterActivity
 

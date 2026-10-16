@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:vibration/vibration.dart';
 import '../core/backend.dart';
 import '../core/geo.dart';
@@ -13,9 +14,11 @@ import '../core/l10n.dart';
 import '../core/map_view.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
+import '../core/prefs.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
+import '../core/telemetry.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'directory_tow.dart' show servicesFilterProvider, showTowListSheet;
@@ -117,20 +120,45 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
     }
     HapticFeedback.heavyImpact();
     setState(() => sending = true);
-    final point = pin ?? ref.read(locationProvider) ?? bakuCenter;
+    // Never guess where an emergency is: a GPS fix or a pin the rider set.
+    var point = pin ?? ref.read(locationProvider);
+    if (point == null) {
+      final pos = await currentPos();
+      if (pos != null) point = LatLng(pos.latitude, pos.longitude);
+    }
+    if (!mounted) return;
+    if (point == null) {
+      setState(() {
+        sending = false;
+        showPin = true;
+      });
+      ymToast(context, l.t('sosNeedPlace'));
+      return;
+    }
     final ids = [type!];
     final text = note.text.trim();
     final moves = canMove && type != 'accident';
-    String? id;
-    try {
-      id = await Backend.insertSos(problemIds: ids, point: point, comment: text, canMove: moves);
-    } catch (_) {}
-    final queued = id == null && hasSupabase;
-    if (queued) {
-      ref.read(offlineQueueProvider.notifier).enqueue(Backend.encodeSosOp(problemId: type!, point: point, comment: text));
+    final id = nid();
+    var queued = false;
+    if (hasSupabase) {
+      try {
+        await Backend.insertSos(id: id, problemIds: ids, point: point, comment: text, canMove: moves);
+      } on PostgrestException catch (e) {
+        // Rejected by the server (e.g. rate limit): queueing would not help.
+        if (mounted) {
+          setState(() => sending = false);
+          ymToast(context, l.t(errorCode(e)));
+        }
+        return;
+      } catch (_) {
+        queued = true;
+        ref.read(offlineQueueProvider.notifier).enqueue(
+            Backend.encodeSosOp(id: id, problemIds: ids, point: point, comment: text));
+      }
     }
+    if (!mounted) return;
     ref.read(mySosProvider.notifier).state = SosEvent(
-      id: id ?? nid(),
+      id: id,
       senderId: myUid,
       problemId: type!,
       problemIds: ids,
@@ -188,6 +216,12 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       YmField(label: l.t('phone'), hint: '+994', ctrl: phone, keyboard: TextInputType.phone, enabled: false),
       if (showPin)
         PinPicker(initial: pin ?? here ?? bakuCenter, onChanged: (v) => pin = v)
+      else if (here == null)
+        // No GPS fix yet: the rider must place the pin (we never guess).
+        GestureDetector(
+          onTap: () => setState(() => showPin = true),
+          child: YmNote(l.t('sosNeedPlace')),
+        )
       else
         GestureDetector(
           onTap: () => setState(() => showPin = true),
@@ -281,7 +315,15 @@ class _MySosState extends ConsumerState<MySosSheet> {
   Future<void> _close(SosEvent s, {required bool resolved}) async {
     final l = ref.read(l10nProvider);
     setState(() => closing = true);
-    await Backend.closeSos(s.id, resolved: resolved);
+    // Not sent yet (offline): dropping it from the outbox is enough.
+    final wasQueued = Backend.dropQueuedSos(ref.read(offlineQueueProvider.notifier), s.id);
+    final ok = await Backend.closeSos(s.id, resolved: resolved) || wasQueued;
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => closing = false);
+      ymToast(context, l.t('errNetwork'));
+      return;
+    }
     ref.read(mySosProvider.notifier).state = null;
     ref.read(sosFeedProvider.notifier).remove(s.id);
     if (!mounted) return;
@@ -392,22 +434,30 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
     final ok = await Backend.respondToSos(s.id);
     if (!mounted) return;
     setState(() => busy = false);
-    if (!ok) {
-      ymToast(context, l.t('errNetwork'));
+    if (ok != true) {
+      if (ok == false) ref.read(sosFeedProvider.notifier).remove(s.id);
+      ymToast(context, l.t(ok == false ? 'sosClosedBody' : 'errNetwork'));
       return;
     }
     HapticFeedback.mediumImpact();
-    ref.read(respondedSosProvider.notifier).state = {...ref.read(respondedSosProvider), s.id};
+    _setResponded({...ref.read(respondedSosProvider), s.id});
     ref.read(sosFeedProvider.notifier).bumpResponders(s.id);
     await _loadSender();
     if (mounted) ymToast(context, l.t('youAreComingToast'));
+  }
+
+  /// Persisted so "I'm coming" survives an app restart.
+  void _setResponded(Set<String> ids) {
+    final keep = ids.length > 50 ? ids.skip(ids.length - 50).toSet() : ids;
+    ref.read(respondedSosProvider.notifier).state = keep;
+    Prefs.setList(Prefs.responded, keep.toList());
   }
 
   Future<void> _cancel(SosEvent s) async {
     setState(() => busy = true);
     await Backend.unrespondSos(s.id);
     if (!mounted) return;
-    ref.read(respondedSosProvider.notifier).state = {...ref.read(respondedSosProvider)}..remove(s.id);
+    _setResponded({...ref.read(respondedSosProvider)}..remove(s.id));
     ref.read(sosFeedProvider.notifier).upsert(s.copyWith(responders: (s.responders - 1).clamp(0, 999)));
     setState(() {
       busy = false;
@@ -539,34 +589,48 @@ class _CrashState extends ConsumerState<CrashScreen> {
     }
     setState(() => sent = true);
     final pos = await currentPos();
-    final point = pos != null ? LatLng(pos.latitude, pos.longitude) : (ref.read(locationProvider) ?? bakuCenter);
-    String? id;
-    try {
-      id = await Backend.insertSos(
-          problemIds: const ['accident'], point: point, comment: l.t('crashAutoComment'), canMove: false);
-    } catch (_) {
-      if (hasSupabase) {
-        ref
-            .read(offlineQueueProvider.notifier)
-            .enqueue(Backend.encodeSosOp(problemId: 'accident', point: point, comment: l.t('crashAutoComment')));
+    final LatLng? point = pos != null ? LatLng(pos.latitude, pos.longitude) : ref.read(locationProvider);
+    if (point != null) {
+      // auto=true: the server also SMSes the emergency contacts.
+      final id = nid();
+      try {
+        await Backend.insertSos(
+            id: id,
+            problemIds: const ['accident'],
+            point: point,
+            comment: l.t('crashAutoComment'),
+            canMove: false,
+            auto: true);
+      } on PostgrestException catch (e, st) {
+        reportError(e, st, 'crash.insertSos');
+      } catch (_) {
+        if (hasSupabase) {
+          ref.read(offlineQueueProvider.notifier).enqueue(Backend.encodeSosOp(
+              id: id,
+              problemIds: const ['accident'],
+              point: point,
+              comment: l.t('crashAutoComment'),
+              auto: true));
+        }
       }
+      ref.read(mySosProvider.notifier).state = SosEvent(
+          id: id,
+          senderId: myUid,
+          problemId: 'accident',
+          problemIds: const ['accident'],
+          point: point,
+          canMove: false,
+          createdAt: DateTime.now());
     }
-    ref.read(mySosProvider.notifier).state = SosEvent(
-        id: id ?? nid(),
-        senderId: myUid,
-        problemId: 'accident',
-        problemIds: const ['accident'],
-        point: point,
-        canMove: false,
-        createdAt: DateTime.now());
-    await loudPush(ref, l.t('crashSent'), l.t('crashSentBody'), route: '/sos/track');
+    await loudPush(ref, l.t('crashSent'), l.t('crashSentBody'), route: point != null ? '/sos/track' : null);
+    // Fallback if server SMS is not configured / the rider is conscious.
     final contacts = ref.read(emergencyContactsProvider);
     if (contacts.isNotEmpty) {
       try {
-        await smsMany(contacts, '${l.t('crashSms')} ${shareLocationUrl(point)}');
+        await smsMany(contacts, point != null ? '${l.t('crashSms')} ${shareLocationUrl(point)}' : l.t('crashSms'));
       } catch (_) {}
     }
-    if (mounted) context.go('/sos/track');
+    if (mounted) context.go(point != null ? '/sos/track' : '/map');
   }
 
   @override
