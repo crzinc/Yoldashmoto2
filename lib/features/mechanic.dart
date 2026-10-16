@@ -1,15 +1,28 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:latlong2/latlong.dart';
 import '../core/backend.dart';
+import '../core/demo.dart';
+import '../core/geo.dart';
 import '../core/l10n.dart';
+import '../core/map_ex.dart';
+import '../core/map_view.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
-import '../core/photos.dart';
+import '../core/repo.dart';
+import '../core/services.dart';
 import '../core/store.dart';
+import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'home_map.dart' show setMechOnline;
+import 'directory_tow.dart' show MasterForm;
+import 'sos.dart' show PinPicker;
+
+// ═════════════════════════ Rider: call a mechanic ═════════════════════════
 
 class CallMechanicScreen extends ConsumerStatefulWidget {
   const CallMechanicScreen({super.key});
@@ -18,201 +31,858 @@ class CallMechanicScreen extends ConsumerStatefulWidget {
 }
 
 class _CallState extends ConsumerState<CallMechanicScreen> {
-  String problem = 'engine';
-  bool searching = false;
-  bool noMech = false;
-  int sec = 60;
-  Timer? t;
-  @override
-  void dispose() { t?.cancel(); super.dispose(); }
+  final Set<String> problems = {};
+  String? bikeId;
+  final comment = TextEditingController();
+  final landmark = TextEditingController();
+  LatLng? pin;
+  bool sending = false;
 
-  void _startSearch() {
-    setState(() { searching = true; noMech = false; sec = 60; });
-    t = Timer.periodic(const Duration(seconds: 1), (x) async {
-      if (sec <= 1) {
-        x.cancel();
-        // widen once → still nobody → directory/SOS fallback (§12)
-        setState(() { searching = false; noMech = true; });
-        await loudPush(ref, 'No mechanic', 'Widened once — try directory or SOS');
-      } else {
-        setState(() => sec--);
-        // demo: match after 4s (broadcast, first accept wins)
-        if (sec == 56) {
-          x.cancel();
-          final m = ref.read(mechanicsProvider).firstWhere((e) => e.online, orElse: () => ref.read(mechanicsProvider).first);
-          await Backend.claimOrderRpc(nid(), m.id);
-          ref.read(myOrderProvider.notifier).state = MechOrder(id: nid(), problemId: problem, status: OrderStatus.accepted, createdAt: DateTime.now(), mechanic: m);
-          await loudPush(ref, 'Mechanic accepted', m.name);
-          if (mounted) context.go('/call/track');
-        }
+  @override
+  void initState() {
+    super.initState();
+    bikeId = ref.read(selectedBikeProvider);
+  }
+
+  @override
+  void dispose() {
+    comment.dispose();
+    landmark.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit(List<Bike> bikes) async {
+    final l = ref.read(l10nProvider);
+    if (problems.isEmpty) {
+      ymToast(context, l.t('pickProblem'));
+      return;
+    }
+    setState(() => sending = true);
+    try {
+      final point = pin ?? ref.read(locationProvider) ?? bakuCenter;
+      final bike = bikes.where((b) => b.id == bikeId).firstOrNull;
+      final ids = problems.toList();
+      String? id;
+      if (hasSupabase) {
+        id = await Backend.createOrder(
+          problemIds: ids,
+          point: point,
+          bikeId: bike?.id,
+          bikeTitle: bike?.title,
+          comment: comment.text.trim(),
+          landmark: landmark.text.trim(),
+          radiusKm: MatchingService.baseRadiusKm,
+        );
+        if (id == null) throw Exception('order');
       }
-    });
+      ref.read(myOrderProvider.notifier).state = MechOrder(
+        id: id ?? nid(),
+        problemId: ids.first,
+        problemIds: ids,
+        status: OrderStatus.searching,
+        createdAt: DateTime.now(),
+        point: point,
+        bikeTitle: bike?.title,
+        comment: comment.text.trim(),
+        landmark: landmark.text.trim(),
+      );
+      if (mounted) context.pushReplacement('/call/track');
+    } catch (e) {
+      if (mounted) ymToast(context, l.t(errorCode(e)));
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final bikes = ref.watch(myBikesProvider);
+    final here = ref.watch(locationProvider);
+    final bikes = ref.watch(bikesProvider).valueOrNull ?? const <Bike>[];
+    if (bikeId == null && bikes.isNotEmpty) bikeId = bikes.first.id;
     return YmScaffold(
       title: l.t('callMechanic'),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Wrap(spacing: 8, children: [
-          for (final p in L10n.problems)
-            YmChip(label: p.$2[l.lang] ?? p.$2['en']!, selected: problem == p.$1, onTap: () => setState(() => problem = p.$1)),
-        ]),
-        const SizedBox(height: 12),
-        YmCard(child: Text('${bikes.isEmpty ? '—' : bikes.first.title} · ~15 ₼ call-out (cash, §15)', style: const TextStyle(fontWeight: FontWeight.w700))),
-        if (searching)
-          YmCard(child: Text('Searching… $sec s · broadcast to online mechanics')),
-        if (noMech)
-          YmCard(
-            child: Column(children: [
-              Text(l.t('noOneNearby')),
-              Row(children: [
-                Expanded(child: OutlinedButton(onPressed: () => context.go('/mechanics'), child: Text(l.t('mechanics')))),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton(onPressed: () => context.go('/tow'), child: Text(l.t('tow')))),
-              ]),
-              const SizedBox(height: 8),
-              FilledButton(onPressed: _startSearch, child: Text('${l.t('retry')} · ${l.t('widen')}')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xl),
+        children: [
+          Text(l.t('whatsWrong'), style: context.text.headlineSmall),
+          const SizedBox(height: YmSpace.lg),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final p in L10n.serviceIds)
+              YmChip(
+                label: l.problemName(p),
+                selected: problems.contains(p),
+                onTap: () => setState(() => problems.contains(p) ? problems.remove(p) : problems.add(p)),
+              ),
+          ]),
+          const SizedBox(height: YmSpace.xl),
+          Text(l.t('bike'), style: context.text.labelMedium),
+          const SizedBox(height: 8),
+          if (bikes.isEmpty)
+            YmRow(icon: Icons.add_rounded, title: l.t('addBike'), onTap: () => context.push('/garage'))
+          else
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final b in bikes)
+                YmChip(label: b.title, selected: bikeId == b.id, onTap: () => setState(() => bikeId = b.id)),
             ]),
-          )
-        else if (!searching)
-          FilledButton(onPressed: _startSearch, child: const Text('Confirm · broadcast nearby →')),
-      ]),
+          const SizedBox(height: YmSpace.xl),
+          Text(l.t('whereAreYou'), style: context.text.labelMedium),
+          const SizedBox(height: 8),
+          PinPicker(initial: here ?? bakuCenter, onChanged: (p) => pin = p),
+          const SizedBox(height: 6),
+          Text(l.t('dragMapHint'), style: context.text.bodySmall),
+          const SizedBox(height: YmSpace.lg),
+          YmField(hint: l.t('landmarkHint'), ctrl: landmark, prefix: const Icon(Icons.place_outlined, size: 20)),
+          const SizedBox(height: YmSpace.md),
+          YmField(hint: l.t('commentHint'), ctrl: comment, maxLines: 3, minLines: 1),
+          const SizedBox(height: YmSpace.xl),
+          YmSection(footer: l.t('docsPrivate'), children: [
+            YmRow(icon: Icons.payments_outlined, title: l.t('priceFrom15'), subtitle: l.t('priceNote')),
+          ]),
+        ],
+      ),
+      bottomBar: FilledButton(
+        onPressed: sending || problems.isEmpty ? null : () => _submit(bikes),
+        child: sending ? const YmSpinner() : Text(l.t('findMechanic')),
+      ),
     );
   }
 }
 
+/// Rider's order lifecycle: searching → matched → live tracking → rate.
 class OrderTrackScreen extends ConsumerStatefulWidget {
   const OrderTrackScreen({super.key});
   @override
-  ConsumerState<OrderTrackScreen> createState() => _OTState();
+  ConsumerState<OrderTrackScreen> createState() => _OrderTrackState();
 }
 
-class _OTState extends ConsumerState<OrderTrackScreen> {
-  final stages = [OrderStatus.accepted, OrderStatus.onTheWay, OrderStatus.arrived, OrderStatus.inProgress];
+class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
+  Timer? _tick;
+  int _elapsed = 0;
+  bool _widened = false;
+  RouteInfo? _route;
+  DateTime _lastRoute = DateTime.fromMillisecondsSinceEpoch(0);
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final o = ref.read(myOrderProvider);
+    if (o != null) {
+      _elapsed = DateTime.now().difference(o.createdAt).inSeconds.clamp(0, 600);
+      _widened = o.radiusKm > MatchingService.baseRadiusKm;
+    }
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _onTick() async {
+    final o = ref.read(myOrderProvider);
+    if (o == null || !mounted) return;
+    if (o.status == OrderStatus.searching) {
+      setState(() => _elapsed++);
+      // Local preview: simulate the first accept.
+      if (!hasSupabase && _elapsed == 5) {
+        final m = Demo.mechanics.first;
+        ref.read(myOrderProvider.notifier).state = o.copyWith(status: OrderStatus.accepted, mechanic: m, mechanicId: m.id);
+        return;
+      }
+      const t = MatchingService.searchTimeoutSec;
+      if (_elapsed == t && !_widened) {
+        _widened = true;
+        final r = MatchingService.baseRadiusKm + MatchingService.widenKm;
+        await Backend.setOrderStatus(o.id, 'searching', radiusKm: r);
+        ref.read(myOrderProvider.notifier).state = o.copyWith(radiusKm: r);
+      } else if (_elapsed >= t * 2) {
+        await Backend.setOrderStatus(o.id, 'noMechanic');
+        ref.read(myOrderProvider.notifier).state = o.copyWith(status: OrderStatus.noMechanic);
+        final l = ref.read(l10nProvider);
+        await loudPush(ref, l.t('st_noMechanic'), l.t('noMechBody'));
+      }
+      return;
+    }
+    // Live: refresh mechanic position + ETA every 10 s.
+    if (o.status.hasMechanic && _elapsed++ % 10 == 0 && o.mechanicId != null && hasSupabase) {
+      final m = await Repo.mechanicById(o.mechanicId!, ref.read(coarseLocationProvider));
+      final cur = ref.read(myOrderProvider);
+      if (m != null && cur != null && cur.id == o.id) {
+        ref.read(myOrderProvider.notifier).state = cur.copyWith(mechanic: m);
+      }
+    }
+    final mp = o.mechanic?.point;
+    if (mp != null && o.point != null && DateTime.now().difference(_lastRoute).inSeconds > 30 &&
+        (o.status == OrderStatus.accepted || o.status == OrderStatus.onTheWay)) {
+      _lastRoute = DateTime.now();
+      final r = await fetchRoute(mp, o.point!);
+      if (mounted) setState(() => _route = r);
+    }
+  }
+
+  Future<void> _retry(MechOrder o) async {
+    setState(() {
+      busy = true;
+      _elapsed = 0;
+      _widened = false;
+    });
+    await Backend.setOrderStatus(o.id, 'searching', radiusKm: MatchingService.baseRadiusKm);
+    ref.read(myOrderProvider.notifier).state =
+        o.copyWith(status: OrderStatus.searching, radiusKm: MatchingService.baseRadiusKm);
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _cancel(MechOrder o) async {
+    final l = ref.read(l10nProvider);
+    String? reason;
+    if (o.status.hasMechanic) {
+      reason = await ymPrompt(context, title: l.t('cancelReason'), hint: l.t('cancelReasonHint'), confirm: l.t('cancelOrder'), cancel: l.t('back'));
+      if (reason == null) return;
+    } else {
+      final ok = await ymConfirm(context, title: l.t('cancelOrder'), body: l.t('cancelFreeBody'), confirm: l.t('cancelOrder'), cancel: l.t('back'), destructive: true);
+      if (!ok) return;
+    }
+    await Backend.setOrderStatus(o.id, 'cancelled', reason: reason);
+    ref.read(myOrderProvider.notifier).state = null;
+    if (mounted) context.go('/map');
+  }
+
+  Future<void> _confirmAndRate(MechOrder o) async {
+    final l = ref.read(l10nProvider);
+    setState(() => busy = true);
+    await Backend.setOrderStatus(o.id, 'closed');
+    if (!mounted) return;
+    setState(() => busy = false);
+    final r = await showYmSheet<(int, String, List<String>)>(context, _RateSheet(name: o.mechanic?.name ?? ''));
+    if (r != null) {
+      await Backend.review(mechanicId: o.mechanicId, orderId: o.id, stars: r.$1, text: r.$2, tags: r.$3);
+    }
+    ref.read(myOrderProvider.notifier).state = null;
+    if (mounted) {
+      ymToast(context, l.t('thanksRating'));
+      context.go('/map');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     final o = ref.watch(myOrderProvider);
-    if (o == null) return YmScaffold(title: 'Order', body: YmEmpty(l.t('noOneNearby')));
+    if (o == null) {
+      return YmScaffold(
+        title: l.t('myOrder'),
+        body: Center(child: YmEmpty(l.t('noActiveOrder'), icon: Icons.check_circle_outline_rounded, actionLabel: l.t('toMap'), onAction: () => context.go('/map'))),
+      );
+    }
+    return switch (o.status) {
+      OrderStatus.searching || OrderStatus.created => _searching(l, o),
+      OrderStatus.noMechanic => _noMechanic(l, o),
+      OrderStatus.cancelled || OrderStatus.closed => _ended(l, o),
+      _ => _live(l, o),
+    };
+  }
+
+  Widget _searching(L10n l, MechOrder o) => YmScaffold(
+        title: l.t('myOrder'),
+        body: Padding(
+          padding: const EdgeInsets.all(YmSpace.page),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Spacer(),
+            const Center(child: _Radar()),
+            const SizedBox(height: YmSpace.xxl),
+            Text(l.t('searchingMech'), textAlign: TextAlign.center, style: context.text.headlineSmall),
+            const SizedBox(height: 8),
+            Text(
+              _widened ? l.f('widenedTo', {'km': o.radiusKm.toStringAsFixed(0)}) : l.t('searchingBody'),
+              textAlign: TextAlign.center,
+              style: context.text.bodyMedium?.copyWith(color: context.muted),
+            ),
+            const SizedBox(height: YmSpace.lg),
+            Text(_mmss(_elapsed), textAlign: TextAlign.center, style: context.text.titleMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+            const Spacer(),
+            YmMeta([o.allProblems.map(l.problemName).join(', '), o.bikeTitle], style: context.text.bodySmall),
+          ]),
+        ),
+        bottomBar: OutlinedButton(onPressed: () => _cancel(o), child: Text(l.t('cancelOrder'))),
+      );
+
+  Widget _noMechanic(L10n l, MechOrder o) => YmScaffold(
+        title: l.t('myOrder'),
+        body: ListView(padding: const EdgeInsets.all(YmSpace.page), children: [
+          Text(l.t('st_noMechanic'), style: context.text.headlineSmall),
+          const SizedBox(height: 8),
+          Text(l.t('noMechBody'), style: context.text.bodyMedium?.copyWith(color: context.muted)),
+          YmSection(title: l.t('alternatives'), children: [
+            YmRow(icon: Icons.build_outlined, title: l.t('garageMechanics'), subtitle: l.t('garageMechanicsSub'), onTap: () => context.go('/services')),
+            YmRow(icon: Icons.local_shipping_outlined, title: l.t('findTow'), onTap: () => context.push('/tow-list')),
+            YmRow(icon: Icons.sos_outlined, title: l.t('askRiders'), subtitle: l.t('askRidersSub'), onTap: () => context.push('/sos/new')),
+          ]),
+        ]),
+        bottomBar: Column(mainAxisSize: MainAxisSize.min, children: [
+          FilledButton(onPressed: busy ? null : () => _retry(o), child: busy ? const YmSpinner() : Text(l.t('retry'))),
+          TextButton(onPressed: () => _cancel(o), child: Text(l.t('cancelOrder'), style: TextStyle(color: context.muted))),
+        ]),
+      );
+
+  Widget _ended(L10n l, MechOrder o) => YmScaffold(
+        title: l.t('myOrder'),
+        body: Center(child: YmEmpty(l.t('st_${o.status.name}'), subtitle: o.cancelReason, icon: Icons.info_outline_rounded)),
+        bottomBar: FilledButton(
+          onPressed: () {
+            ref.read(myOrderProvider.notifier).state = null;
+            context.go('/map');
+          },
+          child: Text(l.t('toMap')),
+        ),
+      );
+
+  Widget _live(L10n l, MechOrder o) {
+    final m = o.mechanic;
+    const stages = [OrderStatus.accepted, OrderStatus.onTheWay, OrderStatus.arrived, OrderStatus.inProgress, OrderStatus.completed];
     final idx = stages.indexOf(o.status);
+    final eta = (o.status == OrderStatus.accepted || o.status == OrderStatus.onTheWay) && _route != null ? _route!.minutes : null;
     return YmScaffold(
-      title: '${l.problemName(o.problemId)} · ${o.status.name}',
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        YmCard(
-            child: Row(children: [
-          const CircleAvatar(child: Icon(Icons.build)),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(o.mechanic?.name ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
-            Stars(o.mechanic?.rating ?? 5),
-            Text('${o.mechanic?.area ?? ''} · ETA ~8 min · live GPS (Realtime)'),
-          ])),
-          IconButton(onPressed: () => launchUrl(Uri.parse('tel:${o.mechanic?.phone ?? '+994501112233'}')), icon: const Icon(Icons.call)),
-        ])),
-        YmCard(
-          child: Column(children: [
-            for (var i = 0; i < stages.length; i++)
-              ListTile(
-                dense: true,
-                leading: Icon(i <= idx ? Icons.check_circle : Icons.circle_outlined, color: i <= idx ? Colors.green : null),
-                title: Text(stages[i].name),
-                onTap: i == idx + 1 ? () {
-                  ref.read(myOrderProvider.notifier).state = MechOrder(id: o.id, problemId: o.problemId, status: stages[i], createdAt: o.createdAt, mechanic: o.mechanic, priceAzn: o.priceAzn);
-                } : null,
+      title: l.t('myOrder'),
+      actions: [
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_horiz_rounded),
+          onSelected: (v) async {
+            if (v == 'report') {
+              final t = await ymPrompt(context, title: l.t('reportProblem'), hint: l.t('reportHint'), confirm: l.t('send'), cancel: l.t('cancel'));
+              if (t != null) {
+                await Backend.report('order', o.id, t);
+                if (mounted) ymToast(context, l.t('reportSent'));
+              }
+            } else if (v == 'cancel') {
+              _cancel(o);
+            }
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'report', child: Text(l.t('reportProblem'))),
+            if (o.status != OrderStatus.completed)
+              PopupMenuItem(value: 'cancel', child: Text(l.t('cancelOrder'), style: const TextStyle(color: YmColors.sos))),
+          ],
+        ),
+      ],
+      body: ListView(padding: EdgeInsets.zero, children: [
+        SizedBox(
+          height: 240,
+          child: YmMap(
+            center: m?.point ?? o.point ?? bakuCenter,
+            zoom: 14,
+            layers: [
+              if (_route != null) PolylineLayer(polylines: [Polyline(points: _route!.points, strokeWidth: 4, color: YmColors.accent)]),
+              MarkerLayer(markers: [
+                if (o.point != null) Marker(point: o.point!, width: 48, height: 48, child: const MePuck()),
+                if (m?.point != null) Marker(point: m!.point!, width: 44, height: 44, child: const ProviderPin(icon: Icons.two_wheeler_rounded, selected: true)),
+              ]),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.xl, YmSpace.page, YmSpace.xl),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(l.t('st_${o.status.name}'), style: context.text.headlineMedium),
+            if (eta != null) ...[
+              const SizedBox(height: 4),
+              Text('${l.t('arrivesIn')} ${l.eta(eta)}', style: context.text.bodyLarge?.copyWith(color: context.muted)),
+            ],
+            const SizedBox(height: YmSpace.lg),
+            _Stepper(count: stages.length, active: idx),
+            if (m != null)
+              YmSection(children: [
+                YmRow(
+                  leading: YmAvatar(m.name, radius: 22, url: m.photoUrl),
+                  title: m.name,
+                  subtitle: [
+                    '★ ${m.rating.toStringAsFixed(1)}',
+                    if (m.ordersDone > 0) l.n('ordersDone', m.ordersDone),
+                  ].join(' · '),
+                  trailing: YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+                  onTap: () => context.push('/mechanic/${m.id}'),
+                ),
+              ]),
+            YmSection(title: l.t('details'), children: [
+              YmRow(icon: Icons.build_outlined, title: o.allProblems.map(l.problemName).join(', '), subtitle: o.bikeTitle),
+              if (o.landmark?.isNotEmpty == true) YmRow(icon: Icons.place_outlined, title: o.landmark!),
+              YmRow(
+                icon: Icons.payments_outlined,
+                title: o.priceFinal != null ? '${o.priceFinal} ₼' : '~${o.priceAzn} ₼',
+                subtitle: o.priceFinal != null ? l.t('finalPriceCash') : l.t('priceNote'),
               ),
-          ]),
-        ),
-        YmCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${l.t('receipt')}: call-out 10 ₼ + labor 15 ₼ = ${o.priceAzn + 10} ₼ (cash)'),
-            Row(children: [
-              Expanded(child: OutlinedButton(onPressed: () async {
-                final urls = await pickAndUpload('sos-photos', max: 1);
-                await loudPush(ref, 'Report', 'Problem reported → admin ${urls.length} photo(s)');
-              }, child: Text(l.t('report')))),
-              const SizedBox(width: 8),
-              Expanded(child: OutlinedButton(onPressed: () => context.go('/tow'), child: Text(l.t('tow')))),
             ]),
+            if (o.status == OrderStatus.inProgress || o.status == OrderStatus.arrived)
+              YmSection(children: [
+                YmRow(icon: Icons.local_shipping_outlined, title: l.t('needTowInstead'), onTap: () => context.push('/tow-list')),
+              ]),
           ]),
         ),
-        FilledButton(
-            onPressed: () async {
-              await loudPush(ref, 'Order', 'Completed — please rate');
-              ref.read(myOrderProvider.notifier).state = null;
-              if (context.mounted) context.go('/history');
-            },
-            child: Text(l.t('problemSolved'))),
-        TextButton(
-            onPressed: () async {
-              await loudPush(ref, 'Order', 'Cancelled with reason → re-match offered');
-              ref.read(myOrderProvider.notifier).state = null;
-              if (context.mounted) context.go('/map');
-            },
-            child: Text(l.t('cancel'))),
       ]),
+      bottomBar: o.status == OrderStatus.completed
+          ? FilledButton(
+              onPressed: busy ? null : () => _confirmAndRate(o),
+              child: busy ? const YmSpinner() : Text(l.f('confirmPay', {'price': '${o.priceFinal ?? o.priceAzn}'})),
+            )
+          : null,
     );
   }
+
+  String _mmss(int s) => '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
 }
 
-class MechanicInboxScreen extends ConsumerStatefulWidget {
-  const MechanicInboxScreen({super.key});
+class _Radar extends StatefulWidget {
+  const _Radar();
   @override
-  ConsumerState<MechanicInboxScreen> createState() => _MIState();
+  State<_Radar> createState() => _RadarState();
 }
 
-class _MIState extends ConsumerState<MechanicInboxScreen> {
-  double maxRadius = 10;
-  final Set<String> accepted = {'engine', 'brake', 'chain'};
-  int timer = 25;
-  Timer? t;
+class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
   @override
-  void initState() {
-    super.initState();
-    t = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && timer > 0) setState(() => timer--);
-    });
+  void dispose() {
+    c.dispose();
+    super.dispose();
   }
 
   @override
-  void dispose() { t?.cancel(); super.dispose(); }
+  Widget build(BuildContext context) => SizedBox(
+        width: 160,
+        height: 160,
+        child: AnimatedBuilder(
+          animation: c,
+          builder: (_, __) => Stack(alignment: Alignment.center, children: [
+            for (final k in [0.0, 0.5])
+              Builder(builder: (_) {
+                final v = (c.value + k) % 1;
+                return Container(
+                  width: 40 + 120 * v,
+                  height: 40 + 120 * v,
+                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: context.ym.text.withValues(alpha: 0.5 * (1 - v)), width: 1.5)),
+                );
+              }),
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(color: context.ym.text, shape: BoxShape.circle),
+              child: Icon(Icons.build_rounded, color: context.ym.bg, size: 22),
+            ),
+          ]),
+        ),
+      );
+}
+
+class _Stepper extends StatelessWidget {
+  final int count, active;
+  const _Stepper({required this.count, required this.active});
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        for (var i = 0; i < count; i++) ...[
+          Expanded(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              height: 4,
+              decoration: BoxDecoration(
+                color: i <= active ? context.ym.text : context.ym.high,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          if (i < count - 1) const SizedBox(width: 4),
+        ],
+      ]);
+}
+
+class _RateSheet extends ConsumerStatefulWidget {
+  final String name;
+  const _RateSheet({required this.name});
+  @override
+  ConsumerState<_RateSheet> createState() => _RateSheetState();
+}
+
+class _RateSheetState extends ConsumerState<_RateSheet> {
+  int stars = 5;
+  final text = TextEditingController();
+  final Set<String> tags = {};
+  static const tagIds = ['tagFast', 'tagFair', 'tagPolite', 'tagQuality'];
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final online = ref.watch(sessionProvider).mechanicOnline;
-    return YmScaffold(
-      title: 'Mechanic',
-      actions: [Switch(value: online, onChanged: (v) => ref.read(sessionProvider.notifier).setOnline(v))],
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        YmCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Max radius: ${maxRadius.toStringAsFixed(0)} km · auto-offline on inactivity'),
-            Slider(value: maxRadius, min: 2, max: 25, divisions: 4, onChanged: (v) => setState(() => maxRadius = v)),
-            Wrap(spacing: 8, children: [
-              for (final p in L10n.problems)
-                YmChip(label: p.$2[l.lang] ?? '', selected: accepted.contains(p.$1), onTap: () => setState(() => accepted.contains(p.$1) ? accepted.remove(p.$1) : accepted.add(p.$1))),
-            ]),
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(YmSpace.page, 0, YmSpace.page, YmSpace.lg),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(l.f('rateTitle', {'name': widget.name}), style: context.text.headlineSmall, textAlign: TextAlign.center),
+          const SizedBox(height: YmSpace.lg),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var i = 1; i <= 5; i++)
+              IconButton(
+                iconSize: 40,
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => stars = i);
+                },
+                icon: Icon(i <= stars ? Icons.star_rounded : Icons.star_outline_rounded, color: i <= stars ? YmColors.accent : context.muted),
+              ),
           ]),
-        ),
-        if (!online)
-          YmCard(child: Text(l.t('offline'))),
-        if (online)
-          YmCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Engine · Honda CB125F · 1.4 km · ~15 ₼ · $timer s', style: const TextStyle(fontWeight: FontWeight.w800)),
-              const Text('Photo · bike · mini-map · ETA (loud, works minimized)'),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: FilledButton(onPressed: () => context.push('/call/track'), child: Text(l.t('accept')))),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton(onPressed: () => setState(() => timer = 25), style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(54)), child: Text(l.t('decline')))),
+          const SizedBox(height: YmSpace.md),
+          Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
+            for (final t in tagIds)
+              YmChip(label: l.t(t), selected: tags.contains(t), onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t))),
+          ]),
+          const SizedBox(height: YmSpace.lg),
+          YmField(hint: l.t('reviewHint'), ctrl: text, maxLines: 3, minLines: 2),
+          const SizedBox(height: YmSpace.lg),
+          FilledButton(onPressed: () => Navigator.pop(context, (stars, text.text.trim(), tags.toList())), child: Text(l.t('send'))),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l.t('skip'), style: TextStyle(color: context.muted))),
+        ]),
+      ),
+    );
+  }
+}
+
+// ═════════════════════════ Mechanic workspace ═════════════════════════
+
+class WorkScreen extends ConsumerStatefulWidget {
+  const WorkScreen({super.key});
+  @override
+  ConsumerState<WorkScreen> createState() => _WorkState();
+}
+
+class _WorkState extends ConsumerState<WorkScreen> {
+  final Set<String> skipped = {};
+  String? claiming;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // Realtime is primary; polling is a fallback for flaky networks.
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (ref.read(mechOnlineProvider)) ref.invalidate(openOrdersProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _accept(MechProfile mp, MechOrder o) async {
+    final l = ref.read(l10nProvider);
+    setState(() => claiming = o.id);
+    final ok = await Backend.claimOrder(o.id, mp.id);
+    if (!mounted) return;
+    setState(() => claiming = null);
+    if (!ok) {
+      ymToast(context, l.t('alreadyTaken'));
+      ref.invalidate(openOrdersProvider);
+      return;
+    }
+    HapticFeedback.heavyImpact();
+    if (!hasSupabase) Demo.openOrders.removeWhere((e) => e.id == o.id);
+    ref.read(activeJobProvider.notifier).state = o.copyWith(status: OrderStatus.accepted, mechanicId: mp.id);
+    ref.invalidate(openOrdersProvider);
+    context.push('/job');
+  }
+
+  Future<void> _setRadius(MechProfile mp, double km) async {
+    await Repo.setMechanicOnline(mp.id, ref.read(mechOnlineProvider), radiusKm: km);
+    ref.invalidate(myMechProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final mpAsync = ref.watch(myMechProvider);
+    final mp = mpAsync.valueOrNull;
+    final online = ref.watch(mechOnlineProvider);
+    final job = ref.watch(activeJobProvider);
+    final ordersAsync = ref.watch(openOrdersProvider);
+    final orders = (ordersAsync.valueOrNull ?? const <MechOrder>[]).where((o) => !skipped.contains(o.id)).toList();
+
+    if (mp == null) {
+      return YmPage(title: l.t('work'), children: [
+        if (mpAsync.isLoading) const YmSkeleton(height: 120)
+        else YmEmpty(l.t('setupMechTitle'), subtitle: l.t('setupMechBody'), icon: Icons.build_outlined, actionLabel: l.t('setupMech'), onAction: () => context.push('/mechanic/edit')),
+      ]);
+    }
+
+    return YmPage(
+      title: l.t('work'),
+      subtitle: mp.displayName,
+      onRefresh: () async {
+        ref.invalidate(myMechProvider);
+        ref.invalidate(openOrdersProvider);
+      },
+      actions: [
+        IconButton(icon: const Icon(Icons.tune_rounded), tooltip: l.t('editProfile'), onPressed: () => context.push('/mechanic/edit')),
+      ],
+      children: [
+        if (!mp.approved) ...[
+          YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: mp.status == 'review' ? YmTone.warn : YmTone.danger),
+        ] else ...[
+          YmSection(children: [
+            YmSwitchRow(
+              title: online ? l.t('youAreOnline') : l.t('youAreOffline'),
+              subtitle: online ? l.t('onlineHint') : l.t('goOnlineHint'),
+              value: online,
+              onChanged: (v) => setMechOnline(ref, v),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.t('maxRadius'), style: context.text.labelMedium),
+                const SizedBox(height: 8),
+                YmSegmented<double>(
+                  value: mp.radiusKm,
+                  onChanged: (v) => _setRadius(mp, v),
+                  options: [for (final r in const [5.0, 10.0, 25.0]) (r, '${r.toStringAsFixed(0)} km')],
+                ),
               ]),
-            ]),
+            ),
+          ]),
+          if (job != null) ...[
+            YmCaption(l.t('currentJob')),
+            _OrderCard(
+              order: job,
+              title: l.t('st_${job.status.name}'),
+              action: (l.t('open'), () => context.push('/job')),
+            ),
+          ],
+          YmCaption(l.t('incoming'), trailing: ordersAsync.isLoading ? const YmSpinner(size: 14) : null),
+          if (!online)
+            YmEmpty(l.t('offlineInbox'), icon: Icons.power_settings_new_rounded)
+          else if (ordersAsync.hasError)
+            YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(openOrdersProvider))
+          else if (orders.isEmpty)
+            YmEmpty(l.t('noOrdersYet'), subtitle: l.t('noOrdersYetSub'), icon: Icons.inbox_outlined)
+          else
+            for (final o in orders)
+              Padding(
+                padding: const EdgeInsets.only(bottom: YmSpace.md),
+                child: _OrderCard(
+                  order: o,
+                  busy: claiming == o.id,
+                  action: (l.t('accept'), job != null ? null : () => _accept(mp, o)),
+                  secondary: (l.t('skip'), () => setState(() => skipped.add(o.id))),
+                ),
+              ),
+        ],
+      ],
+    );
+  }
+}
+
+class _OrderCard extends ConsumerWidget {
+  final MechOrder order;
+  final String? title;
+  final (String, VoidCallback?) action;
+  final (String, VoidCallback)? secondary;
+  final bool busy;
+  const _OrderCard({required this.order, this.title, required this.action, this.secondary, this.busy = false});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final o = order;
+    return Container(
+      padding: const EdgeInsets.all(YmSpace.lg),
+      decoration: BoxDecoration(color: context.ym.raised, borderRadius: BorderRadius.circular(YmRadii.lg)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Text(title ?? o.allProblems.map(l.problemName).join(', '),
+                style: context.text.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
+          Text('~${o.priceFinal ?? o.priceAzn} ₼', style: context.text.titleMedium),
+        ]),
+        const SizedBox(height: 6),
+        YmMeta([
+          if (o.distKm != null) fmtKm(o.distKm!),
+          l.ago(o.createdAt),
+          o.bikeTitle,
+          if (title != null) o.allProblems.map(l.problemName).join(', '),
+        ]),
+        if (o.comment?.isNotEmpty == true) ...[
+          const SizedBox(height: 8),
+          Text(o.comment!, style: context.text.bodyMedium),
+        ],
+        const SizedBox(height: YmSpace.lg),
+        Row(children: [
+          if (secondary != null) ...[
+            Expanded(child: OutlinedButton(onPressed: secondary!.$2, child: Text(secondary!.$1))),
+            const SizedBox(width: YmSpace.sm),
+          ],
+          Expanded(
+            child: FilledButton(onPressed: busy ? null : action.$2, child: busy ? const YmSpinner() : Text(action.$1)),
+          ),
+        ]),
       ]),
     );
   }
+}
+
+/// Mechanic's accepted order: route, contact, status steps, final price.
+class JobScreen extends ConsumerStatefulWidget {
+  const JobScreen({super.key});
+  @override
+  ConsumerState<JobScreen> createState() => _JobState();
+}
+
+class _JobState extends ConsumerState<JobScreen> {
+  Contact? rider;
+  RouteInfo? route;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final j = ref.read(activeJobProvider);
+    if (j == null) return;
+    final c = await Repo.orderContact(j.id);
+    final me = ref.read(locationProvider);
+    final r = (me != null && j.point != null) ? await fetchRoute(me, j.point!) : null;
+    if (mounted) {
+      setState(() {
+        rider = c;
+        route = r;
+      });
+    }
+  }
+
+  Future<void> _advance(MechOrder j) async {
+    final l = ref.read(l10nProvider);
+    final next = switch (j.status) {
+      OrderStatus.accepted => OrderStatus.onTheWay,
+      OrderStatus.onTheWay => OrderStatus.arrived,
+      OrderStatus.arrived => OrderStatus.inProgress,
+      OrderStatus.inProgress => OrderStatus.completed,
+      _ => null,
+    };
+    if (next == null) return;
+    int? price;
+    if (next == OrderStatus.completed) {
+      final s = await ymPrompt(context, title: l.t('finalPrice'), hint: '25', confirm: l.t('finish'), cancel: l.t('back'), keyboard: TextInputType.number);
+      price = int.tryParse(s ?? '');
+      if (price == null) return;
+    }
+    setState(() => busy = true);
+    final ok = await Backend.setOrderStatus(j.id, next.name, priceFinal: price);
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (!ok) {
+      ymToast(context, l.t('errNetwork'));
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    ref.read(activeJobProvider.notifier).state = j.copyWith(status: next, priceFinal: price);
+  }
+
+  Future<void> _cancel(MechOrder j) async {
+    final l = ref.read(l10nProvider);
+    final reason = await ymPrompt(context, title: l.t('cancelReason'), hint: l.t('cancelReasonHint'), confirm: l.t('cancelOrder'), cancel: l.t('back'));
+    if (reason == null) return;
+    // Mechanic cancellation re-opens the search with priority (§11).
+    await Backend.releaseOrder(j.id, reason);
+    ref.read(activeJobProvider.notifier).state = null;
+    ref.invalidate(openOrdersProvider);
+    if (mounted) context.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final j = ref.watch(activeJobProvider);
+    final me = ref.watch(locationProvider);
+    if (j == null) {
+      return YmScaffold(title: l.t('currentJob'), body: Center(child: YmEmpty(l.t('noActiveJob'), icon: Icons.check_circle_outline_rounded)));
+    }
+    final nextLabel = switch (j.status) {
+      OrderStatus.accepted => l.t('actOnTheWay'),
+      OrderStatus.onTheWay => l.t('actArrived'),
+      OrderStatus.arrived => l.t('actStart'),
+      OrderStatus.inProgress => l.t('actFinish'),
+      _ => null,
+    };
+    return YmScaffold(
+      title: l.t('currentJob'),
+      actions: [
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_horiz_rounded),
+          onSelected: (v) => v == 'cancel' ? _cancel(j) : context.push('/tow-list'),
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'tow', child: Text(l.t('recommendTow'))),
+            if (j.status != OrderStatus.completed)
+              PopupMenuItem(value: 'cancel', child: Text(l.t('cancelOrder'), style: const TextStyle(color: YmColors.sos))),
+          ],
+        ),
+      ],
+      body: ListView(padding: EdgeInsets.zero, children: [
+        if (j.point != null)
+          SizedBox(
+            height: 220,
+            child: YmMap(center: j.point!, zoom: 14, layers: [
+              if (route != null) PolylineLayer(polylines: [Polyline(points: route!.points, strokeWidth: 4, color: YmColors.accent)]),
+              MarkerLayer(markers: [
+                Marker(point: j.point!, width: 44, height: 44, child: const DestPin()),
+                if (me != null) Marker(point: me, width: 48, height: 48, child: const MePuck()),
+              ]),
+            ]),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.xl, YmSpace.page, YmSpace.xl),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(l.t('st_${j.status.name}'), style: context.text.headlineMedium),
+            if (route != null) ...[
+              const SizedBox(height: 4),
+              Text('${fmtKm(route!.km)} · ${l.eta(route!.minutes)}', style: context.text.bodyLarge?.copyWith(color: context.muted)),
+            ],
+            if (j.status == OrderStatus.completed) ...[
+              const SizedBox(height: YmSpace.md),
+              YmNotice(l.t('waitingRiderConfirm'), tone: YmTone.neutral),
+            ],
+            YmSection(children: [
+              YmRow(
+                leading: YmAvatar(rider?.name ?? '?', radius: 20),
+                title: rider?.name ?? l.t('rider'),
+                subtitle: fmtPhone(rider?.phone),
+                trailing: YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(rider?.phone)),
+              ),
+              if (j.point != null) YmRow(icon: Icons.map_outlined, title: 'Google Maps', onTap: () => openNav(j.point!)),
+              if (j.point != null) YmRow(icon: Icons.navigation_outlined, title: 'Waze', onTap: () => openNav(j.point!, waze: true)),
+            ]),
+            YmSection(title: l.t('details'), children: [
+              YmRow(icon: Icons.build_outlined, title: j.allProblems.map(l.problemName).join(', '), subtitle: j.bikeTitle),
+              if (j.landmark?.isNotEmpty == true) YmRow(icon: Icons.place_outlined, title: j.landmark!),
+              if (j.comment?.isNotEmpty == true) YmRow(icon: Icons.notes_rounded, title: j.comment!),
+              YmRow(icon: Icons.payments_outlined, title: j.priceFinal != null ? '${j.priceFinal} ₼' : '~${j.priceAzn} ₼', subtitle: l.t('cashOnly')),
+            ]),
+          ]),
+        ),
+      ]),
+      bottomBar: nextLabel == null
+          ? null
+          : FilledButton(onPressed: busy ? null : () => _advance(j), child: busy ? const YmSpinner() : Text(nextLabel)),
+    );
+  }
+}
+
+/// Mechanic page editor (register or edit) as a full page.
+class MechanicEditScreen extends StatelessWidget {
+  const MechanicEditScreen({super.key});
+  @override
+  Widget build(BuildContext context) => const YmSheetPage(child: MasterForm(asPage: true));
 }

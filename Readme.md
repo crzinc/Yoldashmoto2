@@ -414,3 +414,11 @@ VIP listing	A paid marketplace listing shown at the top
 Inspection	A mechanic's check of a listed bike before purchase
 Project Summary
 YoldashMoto makes sure no rider is left alone on the road. The free core (live map, SOS to nearby riders, automatic crash detection) builds a community, starting with Baku's ~3,000 motorized couriers. On top of it, riders can call a mobile mechanic, find garage mechanics and tow trucks, and buy or sell bikes with a mechanic inspection. Revenue comes from a courier agency dashboard, mechanic and tow operator subscriptions, VIP listings and, later, commissions on services. Admins manage verification, users, listings, complaints and settings from inside the same app.
+
+Developer Setup
+1. Supabase: create a project, enable PostGIS, then run supabase/schema.sql in the SQL editor (idempotent — re-run after every pull). In Auth → Providers → Email turn "Confirm email" OFF (phone + password maps to a synthetic email).
+2. Optional housekeeping: enable pg_cron and schedule `select public.expire_stale();` every 5 minutes (expires stale SOS, unanswered orders and idle mechanics).
+3. Account deletion: `supabase functions deploy delete-user` and set its SUPABASE_SERVICE_ROLE_KEY secret.
+4. First admin: `update profiles set is_admin = true where phone = '+994…';`
+5. Run: `flutter run --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<publishable key>`. Without keys the app starts in a local demo mode with sample data.
+6. Before store release: own map tiles (OpenStreetMap's public tile server is not for production apps — use MapTiler/Stadia/Esri with a key), release signing in android/app/build.gradle.kts, iOS bundle id + signing in Xcode.

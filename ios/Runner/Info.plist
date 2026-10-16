@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Yoldashmoto</string>
+	<string>YoldashMoto</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -53,11 +53,26 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>YoldashMoto uses your location to send SOS to nearby riders, show mechanics around you and detect crashes while riding.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>YoldashMoto uses your location to send SOS to nearby riders, show mechanics around you and detect crashes while riding.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take photos for SOS requests and marketplace listings.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Attach photos to SOS requests, your profile and marketplace listings.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Motion sensors detect a hard impact so YoldashMoto can alert nearby riders after a crash.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>sms</string>
+		<string>waze</string>
+		<string>comgooglemaps</string>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

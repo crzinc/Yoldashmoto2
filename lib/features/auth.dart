@@ -1,180 +1,202 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
+import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/l10n.dart';
 import '../core/models.dart';
-import '../core/notify.dart';
+import '../core/prefs.dart';
+import '../core/repo.dart';
 import '../core/store.dart';
+import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'garage_history_profile.dart' show roleEmoji;
 
+/// AZ · RU · EN switcher.
+class LangSwitch extends ConsumerWidget {
+  final Color? color;
+  final Color? activeColor;
+  const LangSwitch({super.key, this.color, this.activeColor});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lang = ref.watch(settingsProvider).lang;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      for (final lg in L10n.langs)
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => ref.read(settingsProvider.notifier).setLang(lg),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Text(lg.toUpperCase(),
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: lang == lg ? FontWeight.w800 : FontWeight.w500,
+                    color: lang == lg
+                        ? (activeColor ?? context.ym.ink)
+                        : (color ?? context.muted))),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Demo welcome: dark hero, bike art, huge YOLDAŞ / MOTO.
 class WelcomeScreen extends ConsumerWidget {
   const WelcomeScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     return Scaffold(
+      backgroundColor: YmColors.welcomeBg,
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                for (final lang in ['az', 'ru', 'en'])
-                  TextButton(
-                    onPressed: () => ref.read(settingsProvider.notifier).setLang(lang),
-                    child: Text(lang.toUpperCase(),
-                        style: TextStyle(
-                            fontWeight: ref.watch(settingsProvider).lang == lang
-                                ? FontWeight.w900
-                                : FontWeight.w400)),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Align(
+                alignment: Alignment.centerRight,
+                child: LangSwitch(
+                    color: Color(0xFF7A838E),
+                    activeColor: YmColors.welcomeText)),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (ctx, c) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: c.maxWidth,
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 340),
+                            child: SvgPicture.string(
+                                bikeSvg('sport', '#F2B33A', dark: '#7A838E')),
+                          ),
+                          const SizedBox(height: 18),
+                          Text.rich(
+                            const TextSpan(children: [
+                              TextSpan(text: 'YOLDAŞ\n'),
+                              TextSpan(
+                                  text: 'MOTO',
+                                  style:
+                                      TextStyle(color: YmColors.amberBright)),
+                            ]),
+                            style: context.text.displayLarge
+                                ?.copyWith(color: YmColors.welcomeText),
+                          ),
+                          const SizedBox(height: 18),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 300),
+                            child: Text(l.t('welcomeTag'),
+                                style: const TextStyle(
+                                    fontSize: 17,
+                                    height: 1.45,
+                                    color: YmColors.welcomeMuted)),
+                          ),
+                        ]),
                   ),
-              ]),
-              const Spacer(),
-              Container(
-                width: 84, height: 84,
-                decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(28)),
-                alignment: Alignment.center,
-                child: const Icon(Icons.two_wheeler, size: 44, color: Colors.white),
+                ),
               ),
-              const SizedBox(height: 20),
-              const Text('YoldashMoto', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 8),
-              Text(l.t('tagline'), style: Theme.of(context).textTheme.bodyLarge),
-              const Spacer(),
-              FilledButton(onPressed: () => context.push('/role'), child: Text(l.t('signup'))),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                  onPressed: () => context.push('/login'),
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                  child: Text(l.t('login'))),
-            ],
-          ),
+            ),
+            YmBtn(l.t('register'),
+                kind: YmBtnKind.accent,
+                block: true,
+                onTap: () => context.push('/signup')),
+            const SizedBox(height: 16),
+            YmBtn(l.t('login'),
+                kind: YmBtnKind.light,
+                block: true,
+                onTap: () => context.push('/login')),
+          ]),
         ),
       ),
     );
   }
 }
 
-class RoleScreen extends ConsumerStatefulWidget {
-  const RoleScreen({super.key});
-  @override
-  ConsumerState<RoleScreen> createState() => _RoleState();
+/// Shared post-auth bootstrap: profile → providers + prefs + session.
+Future<void> applyProfile(WidgetRef ref,
+    {required Map<String, dynamic>? row,
+    required String phone,
+    String? name,
+    UserRole fallbackRole = UserRole.rider,
+    String? riding}) async {
+  final n = (row?['name'] as String?)?.trim();
+  final finalName =
+      (n != null && n.isNotEmpty && n != phone) ? n : (name ?? n ?? '');
+  ref.read(profileNameProvider.notifier).state = finalName;
+  ref.read(profilePhoneProvider.notifier).state = phone;
+  ref.read(profilePhotoProvider.notifier).state = row?['photo_url'] as String?;
+  final r = (row?['riding_type'] as String?) ?? riding ?? 'personal';
+  ref.read(profileRidingProvider.notifier).state = r;
+  await Prefs.setStr(Prefs.name, finalName);
+  await Prefs.setStr(Prefs.phone, phone);
+  await Prefs.setStr(Prefs.riding, r);
+  ref.read(settingsProvider.notifier).applyServer(
+        radius: (row?['sos_radius_km'] as num?)?.toDouble(),
+        visible: row?['visible_on_map'] as bool?,
+        crash: row?['crash_on'] as bool?,
+      );
+  final role = row == null ? fallbackRole : roleFrom(row['role'] as String?);
+  ref
+      .read(sessionProvider.notifier)
+      .login(role, admin: (row?['is_admin'] as bool?) ?? false);
 }
 
-class _RoleState extends ConsumerState<RoleScreen> {
-  UserRole role = UserRole.rider;
-  final name = TextEditingController();
-  final phone = TextEditingController();
-  final password = TextEditingController();
-  String riding = 'personal';
-  bool agree = false;
-  bool obscure = true;
-  String? error;
-  bool busy = false;
-  // mechanic fields
-  String mechKind = 'mobile';
-  final specs = TextEditingController(text: 'engine, brakes');
-  final area = TextEditingController();
-  // tow fields
-  final company = TextEditingController();
-  final truck = TextEditingController(text: 'moto platform');
-  final prices = TextEditingController(text: 'City: 25–35 ₼');
-
-  Future<void> _signup() async {
-    if (phone.text.trim().length < 7 || password.text.length < 6) {
-      setState(() => error = 'Phone (min 7 digits) + password (min 6)');
-      return;
-    }
-    setState(() { busy = true; error = null; });
-    try {
-      // No email confirmation: sign up then straight in.
-      // Requires "Confirm email" OFF in Supabase Dashboard → Auth → Email.
-      try {
-        await Backend.signUp(phone.text.trim(), password.text);
-      } catch (_) {}
-      await Backend.signIn(phone.text.trim(), password.text);
-      ref.read(profileNameProvider.notifier).state = name.text;
-      ref.read(profilePhoneProvider.notifier).state = phone.text.trim();
-      ref.read(profileRidingProvider.notifier).state = riding;
-      ref.read(sessionProvider.notifier).login(role);
-      await loudPush(ref, 'YoldashMoto', 'Account created');
-      if (mounted) context.go('/map');
-    } catch (e) {
-      setState(() => error = '$e');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
+/// Light page with "← Geri" text button (demo `.auth .in`).
+class _AuthPage extends StatelessWidget {
+  final VoidCallback onBack;
+  final List<Widget> children;
+  const _AuthPage({required this.onBack, required this.children});
   @override
-  Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
-    return YmScaffold(
-      title: l.t('signup'),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Wrap(spacing: 8, children: [
-          for (final r in [(UserRole.rider, '🏍 Rider'), (UserRole.mechanic, '🔧 Mechanic'), (UserRole.tow, '🚛 Tow')])
-            YmChip(label: r.$2, selected: role == r.$1, onTap: () => setState(() => role = r.$1)),
-        ]),
-        const SizedBox(height: 12),
-        YmField(hint: l.t('name'), ctrl: name),
-        const SizedBox(height: 8),
-        YmField(hint: '+994 50 000 00 00', ctrl: phone),
-        const SizedBox(height: 8),
-        TextField(
-          controller: password,
-          obscureText: obscure,
-          decoration: InputDecoration(
-            hintText: 'Password (min 6)',
-            filled: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-            suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => obscure = !obscure)),
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (ctx, c) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: c.maxHeight - 36),
+                child: IntrinsicHeight(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 6),
+                                minimumSize: Size.zero,
+                                foregroundColor: context.muted),
+                            onPressed: onBack,
+                            child: Builder(
+                                builder: (c) => Consumer(
+                                    builder: (_, ref, __) => Text(
+                                        ref.watch(l10nProvider).t('back'),
+                                        style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600)))),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        for (var i = 0; i < children.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 16),
+                          children[i]
+                        ],
+                      ]),
+                ),
+              ),
+            ),
           ),
         ),
-        if (role == UserRole.rider) ...[
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            for (final v in ['personal', 'courier', 'both'])
-              YmChip(label: v, selected: riding == v, onTap: () => setState(() => riding = v)),
-          ]),
-        ],
-        if (role == UserRole.mechanic) ...[
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            for (final v in ['mobile', 'garage', 'both'])
-              YmChip(label: v, selected: mechKind == v, onTap: () => setState(() => mechKind = v)),
-          ]),
-          const SizedBox(height: 8),
-          YmField(hint: 'specs: engine, brakes…', ctrl: specs),
-          const SizedBox(height: 8),
-          YmField(hint: 'area / address', ctrl: area),
-          const SizedBox(height: 8),
-          const Text('Application → admin, hidden until approved.'),
-        ],
-        if (role == UserRole.tow) ...[
-          const SizedBox(height: 8),
-          YmField(hint: 'name / company', ctrl: company),
-          const SizedBox(height: 8),
-          YmField(hint: 'truck type', ctrl: truck),
-          const SizedBox(height: 8),
-          YmField(hint: 'City: 25–35 ₼', ctrl: prices, maxLines: 3),
-        ],
-        CheckboxListTile(
-          value: agree,
-          onChanged: (v) => setState(() => agree = v ?? false),
-          title: Text(l.t('agreeTerms')),
-          subtitle: InkWell(onTap: () => context.push('/terms'), child: Text(l.t('terms'), style: const TextStyle(decoration: TextDecoration.underline))),
-        ),
-        if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
-        FilledButton(
-          onPressed: !agree || busy ? null : _signup,
-          child: Text(busy ? '…' : l.t('signup')),
-        ),
-      ]),
-    );
-  }
+      );
 }
+
+void _back(BuildContext context) =>
+    context.canPop() ? context.pop() : context.go('/welcome');
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -185,19 +207,37 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginState extends ConsumerState<LoginScreen> {
   final phone = TextEditingController();
   final password = TextEditingController();
-  bool obscure = true;
-  String? error;
   bool busy = false;
 
+  @override
+  void dispose() {
+    phone.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
   Future<void> _login() async {
-    setState(() { busy = true; error = null; });
+    final l = ref.read(l10nProvider);
+    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
+    if (password.text.isEmpty) return ymToast(context, l.t('errFillPhonePass'));
+    setState(() => busy = true);
     try {
-      await Backend.signIn(phone.text.trim(), password.text);
-      ref.read(profilePhoneProvider.notifier).state = phone.text.trim();
-      ref.read(sessionProvider.notifier).login(UserRole.rider);
-      if (mounted) context.go('/map');
+      final p = normalizePhone(phone.text);
+      final row = await Backend.signIn(p, password.text);
+      if (row?['blocked'] == true) {
+        await Backend.signOut();
+        if (mounted) ymToast(context, l.t('errBlocked'));
+        return;
+      }
+      await applyProfile(ref,
+          row: row, phone: p, name: hasSupabase ? null : l.t('riderLbl'));
+      if (mounted) {
+        ymToast(context,
+            l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
+        context.go('/map');
+      }
     } catch (e) {
-      setState(() => error = '$e');
+      if (mounted) ymToast(context, l.t(errorCode(e)));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -206,30 +246,350 @@ class _LoginState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    return YmScaffold(
-      title: l.t('login'),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
+    return _AuthPage(onBack: () => _back(context), children: [
+      YmH1(l.t('login')),
+      Text(l.t('loginSub'),
+          style: TextStyle(color: context.muted, fontSize: 15)),
+      AutofillGroup(
         child: Column(children: [
-          YmField(hint: '+994 50 000 00 00', ctrl: phone),
-          const SizedBox(height: 12),
-          TextField(
-            controller: password,
-            obscureText: obscure,
-            decoration: InputDecoration(
-              hintText: 'Password',
-              filled: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-              suffixIcon: IconButton(icon: Icon(obscure ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => obscure = !obscure)),
-            ),
-            onSubmitted: (_) => _login(),
-          ),
+          YmPhoneField(label: l.t('phoneNumber'), ctrl: phone),
           const SizedBox(height: 16),
-          if (error != null) Text(error!, style: const TextStyle(color: Colors.red)),
-          FilledButton(onPressed: busy ? null : _login, child: Text(busy ? '…' : l.t('login'))),
-          TextButton(onPressed: () => context.push('/role'), child: Text(l.t('signup'))),
+          YmField(
+              label: l.t('password'),
+              hint: '••••••',
+              ctrl: password,
+              obscure: true,
+              autofill: const [AutofillHints.password],
+              onSubmitted: (_) => _login()),
         ]),
       ),
-    );
+      YmBtn(l.t('login'),
+          kind: YmBtnKind.accent,
+          block: true,
+          busy: busy,
+          onTap: busy ? null : _login),
+      if (!hasSupabase) YmNote(l.t('demoMode')),
+      const Spacer(),
+      Center(
+        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('${l.t('noAccountQ')} ',
+              style: TextStyle(fontSize: 13, color: context.muted)),
+          GestureDetector(
+            onTap: () => context.pushReplacement('/signup'),
+            child: Text(l.t('registerLink'),
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    decoration: TextDecoration.underline)),
+          ),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// Demo registration: step 1 role cards, step 2 role-specific form.
+class SignupScreen extends ConsumerStatefulWidget {
+  const SignupScreen({super.key});
+  @override
+  ConsumerState<SignupScreen> createState() => _SignupState();
+}
+
+class _SignupState extends ConsumerState<SignupScreen> {
+  int step = 1;
+  UserRole? role;
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final password = TextEditingController();
+  final bike = TextEditingController();
+  final garage = TextEditingController();
+  final area = TextEditingController();
+  final hours = TextEditingController();
+  final p1 = TextEditingController();
+  final p2 = TextEditingController();
+  String riding = 'personal';
+  String truck = 'platform';
+  final Set<String> services = {};
+  bool agree = false, busy = false;
+
+  @override
+  void dispose() {
+    for (final c in [
+      name,
+      phone,
+      password,
+      bike,
+      garage,
+      area,
+      hours,
+      p1,
+      p2
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final l = ref.read(l10nProvider);
+    String? err;
+    if (name.text.trim().length < 2) {
+      err = l.t('errName');
+    } else if (!isValidPhone(phone.text)) {
+      err = l.t('errPhone');
+    } else if (password.text.length < 6) {
+      err = l.t('errWeakPassword');
+    } else if (role != UserRole.rider && garage.text.trim().isEmpty) {
+      err = l.t('errCompany');
+    } else if (role == UserRole.mechanic && services.isEmpty) {
+      err = l.t('needOneService');
+    } else if (role == UserRole.tow &&
+        p1.text.trim().isEmpty &&
+        p2.text.trim().isEmpty) {
+      err = l.t('needOnePrice');
+    } else if (!agree) {
+      err = l.t('errTerms');
+    }
+    if (err != null) return ymToast(context, err);
+    setState(() => busy = true);
+    try {
+      final ph = normalizePhone(phone.text);
+      final n = name.text.trim();
+      await Backend.signUp(ph, password.text,
+          name: n, role: role!.name, riding: riding);
+      final row = await Backend.signIn(ph, password.text);
+      switch (role!) {
+        case UserRole.mechanic:
+          await Repo.saveMechanicProfile(
+            kind: 'garage',
+            displayName: garage.text.trim(),
+            services: [...L10n.serviceIds.where(services.contains)],
+            area: area.text.trim(),
+            hours: hours.text.trim(),
+            phone: ph,
+            addr: ref.read(locationProvider),
+          );
+        case UserRole.tow:
+          await Repo.saveTowProfile(
+            name: garage.text.trim(),
+            truckType: truck,
+            area: area.text.trim(),
+            priceLines: [
+              if (p1.text.trim().isNotEmpty)
+                '${l.t('inCity')}: ${p1.text.trim()}',
+              if (p2.text.trim().isNotEmpty)
+                '${l.t('outCity')}: ${p2.text.trim()}',
+            ],
+            hours: '24/7',
+            phone: ph,
+            at: ref.read(locationProvider),
+          );
+        default:
+          final b = bike.text.trim();
+          if (b.isNotEmpty) {
+            final parts = b.split(RegExp(r'\s+'));
+            await Repo.saveBike(
+                Bike(
+                    id: nid(),
+                    make: parts.first,
+                    model: parts.length > 1 ? parts.sublist(1).join(' ') : '',
+                    year: DateTime.now().year),
+                isNew: true);
+          }
+      }
+      await applyProfile(ref,
+          row: row, phone: ph, name: n, fallbackRole: role!, riding: riding);
+      ref.invalidate(bikesProvider);
+      if (mounted) {
+        ymToast(context, l.f('regDone', {'name': n}));
+        context.go(role == UserRole.mechanic
+            ? '/masters'
+            : role == UserRole.tow
+                ? '/tow'
+                : '/map');
+      }
+    } catch (e) {
+      if (mounted) ymToast(context, l.t(errorCode(e)));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    if (step == 1) {
+      return _AuthPage(onBack: () => _back(context), children: [
+        const YmProgress(total: 2, done: 1),
+        YmH1(l.t('whoJoin')),
+        Text(l.t('laterProfile'),
+            style: TextStyle(color: context.muted, fontSize: 15)),
+        for (final r in [UserRole.rider, UserRole.mechanic, UserRole.tow])
+          YmRoleCard(
+            emoji: roleEmoji[r]!,
+            title: l.t('role_${r.name}_t'),
+            subtitle: l.t('role_${r.name}_d'),
+            selected: role == r,
+            onTap: () => setState(() => role = r),
+          ),
+        const Spacer(),
+        YmBtn(l.t('continue'),
+            kind: YmBtnKind.accent,
+            block: true,
+            onTap: role == null ? null : () => setState(() => step = 2)),
+      ]);
+    }
+    final r = role!;
+    return _AuthPage(onBack: () => setState(() => step = 1), children: [
+      const YmProgress(total: 2, done: 2),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+              color: context.ym.accent,
+              borderRadius: BorderRadius.circular(999)),
+          child: Text('${roleEmoji[r]} ${l.t('role_${r.name}_t')}',
+              style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: context.ym.onAccent)),
+        ),
+      ),
+      YmH1(l.t('yourData')),
+      YmField(
+          label: l.t('fullName'),
+          hint: l.t('fullNameHint'),
+          ctrl: name,
+          maxLength: 40,
+          autofill: const [AutofillHints.name]),
+      YmPhoneField(label: l.t('phoneNumber'), ctrl: phone),
+      YmField(
+          label: l.t('password'),
+          hint: l.t('passwordMin'),
+          ctrl: password,
+          obscure: true,
+          autofill: const [AutofillHints.newPassword]),
+      if (r == UserRole.rider) ...[
+        YmField(
+            label: l.t('bikeLbl'),
+            hint: l.t('bikeHint'),
+            ctrl: bike,
+            maxLength: 40),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('howRideQ')),
+          const SizedBox(height: 6),
+          YmSegmented<String>(
+            value: riding,
+            onChanged: (v) => setState(() => riding = v),
+            options: [
+              for (final x in ['personal', 'courier', 'both'])
+                (x, l.t('riding_$x'))
+            ],
+          ),
+        ]),
+      ],
+      if (r == UserRole.mechanic) ...[
+        YmField(
+            label: l.t('garageName'),
+            hint: l.t('garageHint'),
+            ctrl: garage,
+            maxLength: 40),
+        YmField(
+            label: l.t('area'),
+            hint: l.t('areaHintDemo'),
+            ctrl: area,
+            maxLength: 50),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('services')),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final s in L10n.serviceIds)
+              YmChip(
+                  label: l.problemName(s),
+                  selected: services.contains(s),
+                  onTap: () => setState(() => services.contains(s)
+                      ? services.remove(s)
+                      : services.add(s))),
+          ]),
+        ]),
+        YmField(
+            label: l.t('hours'),
+            hint: l.t('hoursHint'),
+            ctrl: hours,
+            maxLength: 30),
+      ],
+      if (r == UserRole.tow) ...[
+        YmField(
+            label: l.t('nameCompany'),
+            hint: l.t('towNameHint'),
+            ctrl: garage,
+            maxLength: 40),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('truckKind')),
+          const SizedBox(height: 6),
+          YmSegmented<String>(
+            value: truck,
+            onChanged: (v) => setState(() => truck = v),
+            options: [
+              for (final k in ['platform', 'van', 'universal'])
+                (k, l.t('truck_$k'))
+            ],
+          ),
+        ]),
+        YmField(
+            label: l.t('workArea'),
+            hint: l.t('workAreaHint'),
+            ctrl: area,
+            maxLength: 50),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+              child: YmField(
+                  label: l.t('inCity'),
+                  hint: '25–35 ₼',
+                  ctrl: p1,
+                  maxLength: 20)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: YmField(
+                  label: l.t('outCity'),
+                  hint: '1.5 ₼ / km',
+                  ctrl: p2,
+                  maxLength: 20)),
+        ]),
+      ],
+      GestureDetector(
+        onTap: () => setState(() => agree = !agree),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 24,
+              height: 24,
+              child: Checkbox(
+                  value: agree,
+                  onChanged: (v) => setState(() => agree = v ?? false))),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Wrap(children: [
+              Text('${l.t('agreeRules')} ',
+                  style: TextStyle(fontSize: 13, color: context.muted)),
+              GestureDetector(
+                onTap: () => context.push('/terms'),
+                child: Text(l.t('readTerms'),
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        decoration: TextDecoration.underline)),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+      if (!hasSupabase) YmNote(l.t('demoMode')),
+      YmBtn(l.t('finishReg'),
+          kind: YmBtnKind.accent,
+          block: true,
+          busy: busy,
+          onTap: busy ? null : _submit),
+    ]);
   }
 }

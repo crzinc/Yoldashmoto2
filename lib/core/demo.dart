@@ -1,0 +1,140 @@
+import 'package:latlong2/latlong.dart';
+import 'models.dart';
+
+/// In-memory data used ONLY when the app runs without Supabase keys
+/// (local preview). Never shown in a configured build.
+class Demo {
+  static final bikes = <Bike>[
+    const Bike(
+        id: 'b1',
+        make: 'Honda',
+        model: 'CB125F',
+        year: 2022,
+        cc: 125,
+        plate: '10-AB-123'),
+  ];
+
+  static final mechanics = <MechanicInfo>[
+    const MechanicInfo(
+        id: 'm1',
+        name: 'Kamran Usta',
+        rating: 4.9,
+        distKm: 0,
+        kind: 'both',
+        services: ['engine', 'chain', 'brake'],
+        area: 'Nizami',
+        hours: '09:00–21:00',
+        phone: '+994501112233',
+        point: LatLng(40.4170, 49.8590),
+        ordersDone: 214),
+    const MechanicInfo(
+        id: 'm2',
+        name: 'Elvin Moto',
+        rating: 4.7,
+        distKm: 0,
+        kind: 'mobile',
+        services: ['tire', 'battery', 'start'],
+        area: 'Yasamal',
+        phone: '+994554445566',
+        point: LatLng(40.3990, 49.8420),
+        ordersDone: 96),
+    const MechanicInfo(
+        id: 'm3',
+        name: 'Garage 28',
+        rating: 4.8,
+        distKm: 0,
+        kind: 'garage',
+        services: ['engine', 'overheat', 'cable'],
+        online: false,
+        area: '28 May',
+        hours: '10:00–19:00',
+        phone: '+994702223344',
+        point: LatLng(40.3790, 49.8490)),
+  ];
+
+  static final tows = <TowInfo>[
+    const TowInfo(
+        id: 't1',
+        name: 'MotoEvak Baku',
+        distKm: 0,
+        rating: 4.9,
+        truckType: 'platform',
+        priceLines: ['City · 25–35 ₼', 'Night · 40 ₼'],
+        phone: '+994707778899',
+        hours: '24/7',
+        point: LatLng(40.4060, 49.8900)),
+    const TowInfo(
+        id: 't2',
+        name: 'Vusal Van',
+        distKm: 0,
+        rating: 4.6,
+        truckType: 'van',
+        priceLines: ['City · 20–30 ₼'],
+        availableNow: false,
+        phone: '+994502223344',
+        point: LatLng(40.3880, 49.8200)),
+  ];
+
+  static final listings = <Listing>[
+    Listing(
+        id: 'l1',
+        title: 'Honda CB125F',
+        city: 'Baku',
+        priceAzn: 3150,
+        year: 2022,
+        mileage: 9800,
+        cc: 125,
+        type: 'moto',
+        vip: true,
+        inspected: true,
+        phone: '+994501234567',
+        desc: 'One owner, serviced, new chain and tires.',
+        createdAt: DateTime.now().subtract(const Duration(hours: 5))),
+    Listing(
+        id: 'l2',
+        title: 'Yamaha NMAX 155',
+        city: 'Baku',
+        priceAzn: 4150,
+        year: 2023,
+        mileage: 4200,
+        cc: 155,
+        type: 'scooter',
+        inspected: true,
+        phone: '+994551234567',
+        createdAt: DateTime.now().subtract(const Duration(days: 1))),
+    Listing(
+        id: 'l3',
+        title: 'Tufan moped',
+        city: 'Sumgait',
+        priceAzn: 850,
+        year: 2023,
+        mileage: 6100,
+        cc: 50,
+        type: 'moped',
+        phone: '+994701234567',
+        createdAt: DateTime.now().subtract(const Duration(days: 2))),
+  ];
+
+  static final sos = <SosEvent>[
+    SosEvent(
+        id: 's1',
+        problemId: 'tire',
+        problemIds: const ['tire'],
+        point: const LatLng(40.4150, 49.8750),
+        createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
+        comment: 'Flat rear tire near Sahil',
+        responders: 1),
+  ];
+
+  static final openOrders = <MechOrder>[
+    MechOrder(
+        id: 'o1',
+        problemId: 'start',
+        problemIds: const ['start'],
+        status: OrderStatus.searching,
+        createdAt: DateTime.now().subtract(const Duration(seconds: 30)),
+        point: const LatLng(40.4120, 49.8610),
+        bikeTitle: 'Honda CB125F',
+        comment: 'Clicks but won’t start'),
+  ];
+}

@@ -2,9 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/backend.dart';
-import '../core/models.dart';
-import '../core/photos.dart';
 import '../core/store.dart';
+import '../core/theme.dart';
 import '../core/widgets.dart';
 
 class TermsScreen extends ConsumerWidget {
@@ -12,12 +11,24 @@ class TermsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
+    Widget block(String title, String body) => Padding(
+          padding: const EdgeInsets.only(bottom: YmSpace.xl),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: context.text.titleLarge),
+            const SizedBox(height: YmSpace.sm),
+            Text(body, style: context.text.bodyLarge?.copyWith(color: context.muted)),
+          ]),
+        );
     return YmScaffold(
       title: l.t('terms'),
-      body: ListView(padding: const EdgeInsets.all(16), children: const [
-        YmCard(child: Text('Terms of Service: SOS is community help, no guarantee. False SOS → block. Mechanic/tow paid in cash outside app at launch. Prices agreed on spot and confirmed in app. Cancellation free before acceptance.')),
-        YmCard(child: Text('Privacy: location approximate on public map; exact only in active SOS/accepted order and only for its duration. Data deletable with account. Server-side RLS permission checks.')),
-      ]),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xxl),
+        children: [
+          block(l.t('tosTitle'), l.t('tosBody')),
+          block(l.t('privacyTitle'), l.t('privacyBody')),
+          block(l.t('paymentsTitle'), l.t('paymentsBody')),
+        ],
+      ),
     );
   }
 }
@@ -30,57 +41,40 @@ class NotifsScreen extends ConsumerWidget {
     final items = ref.watch(notifProvider);
     return YmScaffold(
       title: l.t('notifs'),
+      actions: [
+        if (items.isNotEmpty)
+          TextButton(onPressed: () => ref.read(notifProvider.notifier).clear(), child: Text(l.t('clear'))),
+      ],
       body: items.isEmpty
-          ? YmEmpty(l.t('notifs'))
-          : ListView(children: [for (final n in items) YmCard(child: ListTile(title: Text(n.title), subtitle: Text(n.body)))]),
+          ? Center(child: YmEmpty(l.t('noNotifs'), icon: Icons.notifications_none_rounded))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xl),
+              children: [
+                YmSection(children: [
+                  for (final n in items)
+                    YmRow(
+                      title: n.title,
+                      subtitle: n.body,
+                      value: l.ago(n.at),
+                      chevron: false,
+                      onTap: n.route == null ? null : () => context.push(n.route!),
+                    ),
+                ]),
+              ],
+            ),
     );
   }
 }
 
-class MechanicRegisterScreen extends ConsumerStatefulWidget {
-  const MechanicRegisterScreen({super.key});
+class NotFoundScreen extends ConsumerWidget {
+  const NotFoundScreen({super.key});
   @override
-  ConsumerState<MechanicRegisterScreen> createState() => _MRState();
-}
-
-class _MRState extends ConsumerState<MechanicRegisterScreen> {
-  String kind = 'mobile';
-  final specs = TextEditingController(text: 'engine, brakes');
-  final area = TextEditingController(text: 'Nizami');
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
-    return YmScaffold(
-      title: l.t('becomeMechanic'),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Wrap(spacing: 8, children: [
-          for (final v in ['mobile', 'garage', 'both']) YmChip(label: v, selected: kind == v, onTap: () => setState(() => kind = v)),
-        ]),
-        const SizedBox(height: 8),
-        YmField(hint: 'specs + custom services', ctrl: specs),
-        const SizedBox(height: 8),
-        YmField(hint: 'garage name / area / pin', ctrl: area),
-        const SizedBox(height: 8),
-        OutlinedButton(
-          onPressed: () => pickAndUpload('docs'),
-          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-          child: const Text('Upload ID document'),
-        ),
-        const SizedBox(height: 12),
-        FilledButton(
-          onPressed: () {
-            ref.read(mechanicsProvider.notifier).state = [
-              ...ref.read(mechanicsProvider),
-              MechanicInfo(id: nid(), name: ref.read(profileNameProvider), rating: 5.0, distKm: 0.8,
-                services: specs.text.split(',').map((e) => e.trim()).toList(), online: false, verified: false, area: area.text),
-            ];
-            ref.read(sessionProvider.notifier).setRole(UserRole.mechanic);
-            context.pop();
-          },
-          child: const Text('Submit → Under review'),
-        ),
-        const Text('Until approval: not shown, no orders. Statuses: review/approved/rejected/suspended.', textAlign: TextAlign.center),
-      ]),
+    return Scaffold(
+      body: Center(
+        child: YmEmpty(l.t('notFound'), icon: Icons.explore_off_outlined, actionLabel: l.t('toMap'), onAction: () => context.go('/map')),
+      ),
     );
   }
 }

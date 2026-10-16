@@ -1,0 +1,973 @@
+import 'package:latlong2/latlong.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'backend.dart';
+import 'demo.dart';
+import 'geo.dart';
+import 'models.dart';
+
+/// Read/write repository. Supabase when configured, in-memory [Demo]
+/// otherwise. Every method is safe to call offline: reads throw (so the
+/// UI can show an error state), writes return false.
+class Repo {
+  static List<String> _strs(dynamic v) =>
+      ((v as List?) ?? const []).map((e) => '$e').toList();
+  static double _d(dynamic v, [double def = 0]) =>
+      v is num ? v.toDouble() : (double.tryParse('$v') ?? def);
+  static DateTime _t(dynamic v) =>
+      DateTime.tryParse('$v')?.toLocal() ?? DateTime.now();
+
+  // ───────────────────────── Directory ─────────────────────────
+
+  static MechanicInfo _mech(Map<String, dynamic> r, LatLng me) {
+    final online = r['online'] == true;
+    final cur = rowPoint(r, lat: 'cur_lat', lng: 'cur_lng', geom: '_');
+    final addr = rowPoint(r, lat: 'addr_lat', lng: 'addr_lng', geom: '_');
+    final p = (online ? cur : null) ?? addr ?? cur;
+    return MechanicInfo(
+      id: r['id'] as String,
+      ownerId: r['owner'] as String?,
+      name: (r['display_name'] as String?)?.trim().isNotEmpty == true
+          ? r['display_name'] as String
+          : 'Mechanic',
+      rating: _d(r['rating'], 5),
+      distKm: p == null ? 99 : kmBetween(me, p),
+      services: {..._strs(r['services']), ..._strs(r['specs'])}.toList(),
+      online: online,
+      availableNow: r['available_now'] != false,
+      verified: r['status'] == 'approved',
+      kind: (r['kind'] as String?) ?? 'garage',
+      area: r['area'] as String?,
+      phone: r['phone'] as String?,
+      hours: r['hours'] as String?,
+      photoUrl: r['photo_url'] as String?,
+      note: r['note'] as String?,
+      point: p,
+      ordersDone: (r['orders_done'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  static Future<List<MechanicInfo>> mechanics(LatLng me) async {
+    if (!hasSupabase) {
+      return [
+        for (final m in Demo.mechanics)
+          MechanicInfo(
+              id: m.id,
+              name: m.name,
+              rating: m.rating,
+              distKm: m.point == null ? 99 : kmBetween(me, m.point!),
+              services: m.services,
+              online: m.online,
+              kind: m.kind,
+              area: m.area,
+              phone: m.phone,
+              hours: m.hours,
+              point: m.point,
+              ordersDone: m.ordersDone)
+      ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+    }
+    final rows = await sb
+        .from('mechanic_profiles')
+        .select()
+        .eq('status', 'approved')
+        .limit(300);
+    return rows.map((r) => _mech(r, me)).toList()
+      ..sort((a, b) => a.distKm.compareTo(b.distKm));
+  }
+
+  static TowInfo _tow(Map<String, dynamic> r, LatLng me) {
+    final p = rowPoint(r, lat: 'cur_lat', lng: 'cur_lng', geom: '_');
+    return TowInfo(
+      id: r['id'] as String,
+      ownerId: r['owner'] as String?,
+      name: (r['name'] as String?) ?? '—',
+      distKm: p == null ? 99 : kmBetween(me, p),
+      rating: _d(r['rating'], 5),
+      priceLines: _strs(r['price_lines']),
+      availableNow: r['available_now'] != false,
+      verified: r['verified'] == true,
+      phone: r['phone'] as String?,
+      area: r['area'] as String?,
+      truckType: r['truck_type'] as String?,
+      hours: r['hours'] as String?,
+      point: p,
+    );
+  }
+
+  static Future<List<TowInfo>> tows(LatLng me) async {
+    if (!hasSupabase) {
+      return [
+        for (final t in Demo.tows)
+          TowInfo(
+              id: t.id,
+              name: t.name,
+              distKm: t.point == null ? 99 : kmBetween(me, t.point!),
+              rating: t.rating,
+              priceLines: t.priceLines,
+              availableNow: t.availableNow,
+              phone: t.phone,
+              truckType: t.truckType,
+              hours: t.hours,
+              point: t.point)
+      ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+    }
+    final rows =
+        await sb.from('tow_profiles').select().eq('verified', true).limit(300);
+    final list = rows.map((r) => _tow(r, me)).toList();
+    list.sort((a, b) {
+      if (a.availableNow != b.availableNow) return a.availableNow ? -1 : 1;
+      return a.distKm.compareTo(b.distKm);
+    });
+    return list;
+  }
+
+  static Future<List<Map<String, dynamic>>> reviewsFor(
+      {String? mechanicId, String? towId}) async {
+    if (!hasSupabase) return const [];
+    try {
+      var q = sb.from('reviews').select('stars,text,tags,created_at');
+      if (mechanicId != null) q = q.eq('target_mechanic', mechanicId);
+      if (towId != null) q = q.eq('target_tow', towId);
+      final rows = await q.order('created_at', ascending: false).limit(20);
+      return List<Map<String, dynamic>>.from(rows);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ───────────────────────── SOS feed ─────────────────────────
+
+  static SosEvent _sos(Map<String, dynamic> r, LatLng me) {
+    final p = rowPoint(r) ?? bakuCenter;
+    return SosEvent(
+      id: r['id'] as String,
+      senderId: r['sender'] as String?,
+      problemId: (r['problem_id'] as String?) ?? 'other',
+      problemIds: _strs(r['problem_ids']),
+      point: p,
+      createdAt: _t(r['created_at']),
+      comment: r['comment'] as String?,
+      landmark: r['landmark'] as String?,
+      canMove: r['can_move'] != false,
+      status: parseSosStatus(r['status'] as String?),
+      responders: (r['responders'] as num?)?.toInt() ?? 0,
+      distKm: r['dist_km'] is num
+          ? (r['dist_km'] as num).toDouble()
+          : kmBetween(me, p),
+      photos: _strs(r['photos']),
+    );
+  }
+
+  static SosEvent sosFromRow(Map<String, dynamic> r, LatLng me) => _sos(r, me);
+
+  /// Open SOS within [km] (server-side PostGIS filter).
+  static Future<List<SosEvent>> nearbySos(LatLng me, double km) async {
+    if (!hasSupabase) {
+      return [
+        for (final s in Demo.sos)
+          if (s.open) s.copyWith(distKm: kmBetween(me, s.point))
+      ];
+    }
+    final rows = await sb.rpc('nearby_sos', params: {
+      'lat': me.latitude,
+      'lng': me.longitude,
+      'km': km,
+    }) as List;
+    return rows
+        .map((r) => _sos(Map<String, dynamic>.from(r as Map), me))
+        .toList();
+  }
+
+  /// My own open SOS (restores state after restart).
+  static Future<SosEvent?> myOpenSos(LatLng me) async {
+    final uid = myUid;
+    if (uid == null) return null;
+    final r = await sb
+        .from('sos_events')
+        .select()
+        .eq('sender', uid)
+        .inFilter('status', ['active', 'responded', 'escalated'])
+        .order('created_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    if (r == null) return null;
+    final n = await sb.from('sos_responders').count().eq('sos', r['id']);
+    return _sos({...r, 'responders': n}, me);
+  }
+
+  static Future<List<Contact>> sosResponders(String sosId) async {
+    if (!hasSupabase) return const [Contact('Ramil', '+994501110000')];
+    try {
+      final rows =
+          await sb.rpc('sos_responders_list', params: {'s': sosId}) as List;
+      return [
+        for (final r in rows)
+          Contact('${(r as Map)['name'] ?? '—'}', r['phone'] as String?)
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<Contact?> sosSender(String sosId) async {
+    if (!hasSupabase) return const Contact('Rider', '+994500000000');
+    try {
+      final rows = await sb.rpc('sos_contact', params: {'s': sosId}) as List;
+      if (rows.isEmpty) return null;
+      final r = rows.first as Map;
+      return Contact('${r['name'] ?? '—'}', r['phone'] as String?);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ───────────────────────── Orders ─────────────────────────
+
+  static MechOrder _order(Map<String, dynamic> r, {LatLng? me}) {
+    final p = rowPoint(r);
+    return MechOrder(
+      id: r['id'] as String,
+      problemId: (r['problem_id'] as String?) ?? 'other',
+      problemIds: _strs(r['problem_ids']),
+      status: OrderStatusX.parse(r['status'] as String?),
+      createdAt: _t(r['created_at']),
+      mechanicId: r['mechanic'] as String?,
+      riderId: r['rider'] as String?,
+      priceAzn: (r['price_approx'] as num?)?.toInt() ?? 15,
+      priceFinal: (r['price_final'] as num?)?.toInt(),
+      point: p,
+      radiusKm: _d(r['radius_km'], 10),
+      comment: r['comment'] as String?,
+      landmark: r['landmark'] as String?,
+      bikeTitle: r['bike_title'] as String?,
+      cancelReason: r['cancel_reason'] as String?,
+      distKm: r['dist_km'] is num
+          ? (r['dist_km'] as num).toDouble()
+          : (me != null && p != null ? kmBetween(me, p) : null),
+    );
+  }
+
+  static MechOrder orderFromRow(Map<String, dynamic> r) => _order(r);
+
+  static Future<MechanicInfo?> mechanicById(String id, LatLng me) async {
+    if (!hasSupabase) {
+      return Demo.mechanics.where((m) => m.id == id).firstOrNull;
+    }
+    final r = await sb
+        .from('mechanic_profiles')
+        .select()
+        .eq('id', id)
+        .maybeSingle();
+    return r == null ? null : _mech(r, me);
+  }
+
+  /// Rider's live order (restores after restart), with mechanic attached.
+  static Future<MechOrder?> myLiveOrder(LatLng me) async {
+    final uid = myUid;
+    if (uid == null) return null;
+    final r = await sb
+        .from('mechanic_orders')
+        .select()
+        .eq('rider', uid)
+        .inFilter('status', [
+          'searching',
+          'accepted',
+          'onTheWay',
+          'arrived',
+          'inProgress',
+          'completed'
+        ])
+        .order('created_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    if (r == null) return null;
+    var o = _order(r);
+    if (o.mechanicId != null) {
+      final m = await mechanicById(o.mechanicId!, me);
+      if (m != null) o = o.copyWith(mechanic: m);
+    }
+    return o;
+  }
+
+  static Future<MechOrder?> orderById(String id) async {
+    if (!hasSupabase) return null;
+    final r =
+        await sb.from('mechanic_orders').select().eq('id', id).maybeSingle();
+    return r == null ? null : _order(r);
+  }
+
+  /// Other party's name/phone for an order I'm involved in.
+  static Future<Contact?> orderContact(String orderId) async {
+    if (!hasSupabase) return const Contact('Rider', '+994500000000');
+    try {
+      final rows =
+          await sb.rpc('order_contact', params: {'o': orderId}) as List;
+      if (rows.isEmpty) return null;
+      final r = rows.first as Map;
+      return Contact('${r['name'] ?? '—'}', r['phone'] as String?);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ───────────────────────── Mechanic workspace ─────────────────────────
+
+  static MechProfile _mp(Map<String, dynamic> r) => MechProfile(
+        id: r['id'] as String,
+        status: (r['status'] as String?) ?? 'review',
+        statusReason: r['status_reason'] as String?,
+        kind: (r['kind'] as String?) ?? 'mobile',
+        displayName: (r['display_name'] as String?) ?? '',
+        services: {..._strs(r['services']), ..._strs(r['specs'])}.toList(),
+        area: r['area'] as String?,
+        hours: r['hours'] as String?,
+        phone: r['phone'] as String?,
+        note: r['note'] as String?,
+        online: r['online'] == true,
+        radiusKm: _d(r['radius_km'], 10),
+      );
+
+  static MechProfile? _demoMech;
+
+  static Future<MechProfile?> myMechanicProfile() async {
+    if (!hasSupabase) return _demoMech;
+    final uid = myUid;
+    if (uid == null) return null;
+    final r = await sb
+        .from('mechanic_profiles')
+        .select()
+        .eq('owner', uid)
+        .limit(1)
+        .maybeSingle();
+    return r == null ? null : _mp(r);
+  }
+
+  static Future<bool> saveMechanicProfile({
+    String? id,
+    required String kind,
+    required String displayName,
+    required List<String> services,
+    String? area,
+    String? hours,
+    String? phone,
+    String? note,
+    LatLng? addr,
+  }) async {
+    if (!hasSupabase) {
+      _demoMech = MechProfile(
+          id: id ?? 'me',
+          status: 'approved',
+          kind: kind,
+          displayName: displayName,
+          services: services,
+          area: area,
+          hours: hours,
+          phone: phone,
+          note: note);
+      return true;
+    }
+    final uid = myUid;
+    if (uid == null) return false;
+    try {
+      final row = {
+        'owner': uid,
+        'kind': kind,
+        'display_name': displayName,
+        'services': services,
+        'area': area,
+        'hours': hours,
+        'phone': phone,
+        'note': note,
+        if (addr != null) 'addr_lat': addr.latitude,
+        if (addr != null) 'addr_lng': addr.longitude,
+      };
+      if (id == null) {
+        await sb.from('mechanic_profiles').insert(row);
+      } else {
+        await sb.from('mechanic_profiles').update(row).eq('id', id);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setMechanicOnline(String id, bool online,
+      {LatLng? at, double? radiusKm}) async {
+    if (!hasSupabase) {
+      final m = _demoMech;
+      if (m != null) {
+        _demoMech = MechProfile(
+            id: m.id,
+            status: m.status,
+            kind: m.kind,
+            displayName: m.displayName,
+            services: m.services,
+            area: m.area,
+            phone: m.phone,
+            online: online,
+            radiusKm: radiusKm ?? m.radiusKm);
+      }
+      return true;
+    }
+    try {
+      await sb.from('mechanic_profiles').update({
+        'online': online,
+        if (at != null) 'cur_lat': at.latitude,
+        if (at != null) 'cur_lng': at.longitude,
+        if (at != null) 'cur_at': DateTime.now().toUtc().toIso8601String(),
+        if (radiusKm != null) 'radius_km': radiusKm,
+      }).eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> pushMechanicLocation(String id, LatLng at) async {
+    if (!hasSupabase) return;
+    try {
+      await sb.from('mechanic_profiles').update({
+        'cur_lat': at.latitude,
+        'cur_lng': at.longitude,
+        'cur_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', id);
+    } catch (_) {}
+  }
+
+  /// Searching orders near me that I can take (approved mechanics only).
+  static Future<List<MechOrder>> openOrders(LatLng me, double km) async {
+    if (!hasSupabase) {
+      return [
+        for (final o in Demo.openOrders)
+          if (o.status == OrderStatus.searching)
+            o.copyWith(distKm: kmBetween(me, o.point!))
+      ];
+    }
+    final rows = await sb.rpc('open_orders_near', params: {
+      'lat': me.latitude,
+      'lng': me.longitude,
+      'km': km,
+    }) as List;
+    return rows
+        .map((r) => _order(Map<String, dynamic>.from(r as Map), me: me))
+        .toList();
+  }
+
+  /// Job I accepted that is still in progress.
+  static Future<MechOrder?> myActiveJob(String mechId, LatLng me) async {
+    if (!hasSupabase) return null;
+    final r = await sb
+        .from('mechanic_orders')
+        .select()
+        .eq('mechanic', mechId)
+        .inFilter('status',
+            ['accepted', 'onTheWay', 'arrived', 'inProgress', 'completed'])
+        .order('created_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    return r == null ? null : _order(r, me: me);
+  }
+
+  static Future<List<MechOrder>> myJobsHistory(String mechId) async {
+    if (!hasSupabase) return const [];
+    final rows = await sb
+        .from('mechanic_orders')
+        .select()
+        .eq('mechanic', mechId)
+        .inFilter('status', ['closed', 'completed', 'cancelled'])
+        .order('created_at', ascending: false)
+        .limit(50);
+    return rows.map((r) => _order(r)).toList();
+  }
+
+  // ───────────────────────── Tow page ─────────────────────────
+
+  static TowInfo? _demoTow;
+
+  static Future<TowInfo?> myTowProfile() async {
+    if (!hasSupabase) return _demoTow;
+    final uid = myUid;
+    if (uid == null) return null;
+    final r = await sb
+        .from('tow_profiles')
+        .select()
+        .eq('owner', uid)
+        .limit(1)
+        .maybeSingle();
+    return r == null ? null : _tow(r, bakuCenter);
+  }
+
+  static Future<bool> saveTowProfile({
+    String? id,
+    required String name,
+    String? truckType,
+    String? area,
+    required List<String> priceLines,
+    String? hours,
+    String? phone,
+    bool available = true,
+    LatLng? at,
+  }) async {
+    if (!hasSupabase) {
+      _demoTow = TowInfo(
+          id: id ?? 'me',
+          name: name,
+          distKm: 0,
+          rating: 5,
+          priceLines: priceLines,
+          availableNow: available,
+          verified: true,
+          phone: phone,
+          area: area,
+          truckType: truckType,
+          hours: hours);
+      return true;
+    }
+    final uid = myUid;
+    if (uid == null) return false;
+    try {
+      final row = {
+        'owner': uid,
+        'name': name,
+        'truck_type': truckType,
+        'area': area,
+        'price_lines': priceLines,
+        'hours': hours,
+        'phone': phone,
+        'available_now': available,
+        if (at != null) 'cur_lat': at.latitude,
+        if (at != null) 'cur_lng': at.longitude,
+      };
+      if (id == null) {
+        await sb.from('tow_profiles').insert(row);
+      } else {
+        await sb.from('tow_profiles').update(row).eq('id', id);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setTowAvailable(String id, bool v, {LatLng? at}) async {
+    if (!hasSupabase) {
+      final t = _demoTow;
+      if (t != null) {
+        _demoTow = TowInfo(
+            id: t.id,
+            name: t.name,
+            distKm: 0,
+            rating: t.rating,
+            priceLines: t.priceLines,
+            availableNow: v,
+            phone: t.phone,
+            area: t.area,
+            truckType: t.truckType,
+            hours: t.hours);
+      }
+      return true;
+    }
+    try {
+      await sb.from('tow_profiles').update({
+        'available_now': v,
+        if (at != null) 'cur_lat': at.latitude,
+        if (at != null) 'cur_lng': at.longitude,
+      }).eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ───────────────────────── Garage (bikes) ─────────────────────────
+
+  static Future<List<Bike>> bikes() async {
+    if (!hasSupabase) return List.of(Demo.bikes);
+    final uid = myUid;
+    if (uid == null) return const [];
+    final rows = await sb
+        .from('bikes')
+        .select()
+        .eq('owner', uid)
+        .order('created_at');
+    return [
+      for (final r in rows)
+        Bike(
+          id: r['id'] as String,
+          make: (r['make'] as String?) ?? '',
+          model: (r['model'] as String?) ?? '',
+          year: (r['year'] as num?)?.toInt() ?? 0,
+          cc: (r['cc'] as num?)?.toInt(),
+          plate: r['plate'] as String?,
+          color: r['color'] as String?,
+        )
+    ];
+  }
+
+  static Future<bool> saveBike(Bike b, {bool isNew = false}) async {
+    if (!hasSupabase) {
+      Demo.bikes.removeWhere((x) => x.id == b.id);
+      Demo.bikes.add(b);
+      return true;
+    }
+    try {
+      final row = {
+        'owner': myUid,
+        'make': b.make,
+        'model': b.model,
+        'year': b.year,
+        'cc': b.cc,
+        'plate': b.plate,
+        'color': b.color,
+      };
+      if (isNew) {
+        await sb.from('bikes').insert(row);
+      } else {
+        await sb.from('bikes').update(row).eq('id', b.id);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> deleteBike(String id) async {
+    if (!hasSupabase) {
+      Demo.bikes.removeWhere((x) => x.id == id);
+      return true;
+    }
+    try {
+      await sb.from('bikes').delete().eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ───────────────────────── Marketplace ─────────────────────────
+
+  static Listing _listing(Map<String, dynamic> r) => Listing(
+        id: r['id'] as String,
+        sellerId: r['seller'] as String?,
+        title: (r['title'] as String?) ?? '',
+        city: (r['city'] as String?) ?? '',
+        priceAzn: (r['price_azn'] as num?)?.toInt() ?? 0,
+        year: (r['year'] as num?)?.toInt() ?? 0,
+        mileage: (r['mileage'] as num?)?.toInt() ?? 0,
+        cc: (r['cc'] as num?)?.toInt(),
+        type: (r['type'] as String?) ?? 'moto',
+        vip: r['vip'] == true,
+        inspected: r['inspected'] == true,
+        desc: r['description'] as String?,
+        phone: r['phone'] as String?,
+        color: r['color'] as String?,
+        photos: _strs(r['photos']),
+        createdAt: _t(r['created_at']),
+      );
+
+  static Future<List<Listing>> listings() async {
+    if (!hasSupabase) return List.of(Demo.listings);
+    final rows = await sb
+        .from('listings')
+        .select()
+        .eq('blocked', false)
+        .order('created_at', ascending: false)
+        .limit(300);
+    return rows.map(_listing).toList();
+  }
+
+  static Future<bool> saveListing(Listing l, {bool isNew = false}) async {
+    if (!hasSupabase) {
+      Demo.listings.removeWhere((x) => x.id == l.id);
+      Demo.listings.insert(0, l);
+      return true;
+    }
+    try {
+      final row = {
+        'seller': myUid,
+        'title': l.title,
+        'type': l.type,
+        'year': l.year,
+        'mileage': l.mileage,
+        'cc': l.cc,
+        'price_azn': l.priceAzn,
+        'city': l.city,
+        'description': l.desc,
+        'phone': l.phone,
+        'color': l.color,
+        'photos': l.photos,
+      };
+      if (isNew) {
+        await sb.from('listings').insert(row);
+      } else {
+        await sb.from('listings').update(row).eq('id', l.id);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> deleteListing(String id) async {
+    if (!hasSupabase) {
+      Demo.listings.removeWhere((x) => x.id == id);
+      return true;
+    }
+    try {
+      await sb.from('listings').delete().eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Set<String>> favorites() async {
+    final uid = myUid;
+    if (uid == null) return {};
+    final rows =
+        await sb.from('favorites').select('listing').eq('user_id', uid);
+    return {for (final r in rows) r['listing'] as String};
+  }
+
+  static Future<void> setFavorite(String listingId, bool on) async {
+    final uid = myUid;
+    if (uid == null) return;
+    try {
+      if (on) {
+        await sb
+            .from('favorites')
+            .upsert({'listing': listingId, 'user_id': uid});
+      } else {
+        await sb
+            .from('favorites')
+            .delete()
+            .eq('listing', listingId)
+            .eq('user_id', uid);
+      }
+    } catch (_) {}
+  }
+
+  // ───────────────────────── Activity ─────────────────────────
+
+  static Future<List<ActivityItem>> activity() async {
+    final uid = myUid;
+    if (uid == null) return const [];
+    final sos = await sb
+        .from('sos_events')
+        .select('id,problem_id,problem_ids,status,created_at')
+        .eq('sender', uid)
+        .order('created_at', ascending: false)
+        .limit(50);
+    final orders = await sb
+        .from('mechanic_orders')
+        .select(
+            'id,problem_id,problem_ids,status,created_at,price_final,price_approx')
+        .eq('rider', uid)
+        .order('created_at', ascending: false)
+        .limit(50);
+    List<String> probs(Map r) {
+      final l = _strs(r['problem_ids']);
+      return l.isEmpty ? ['${r['problem_id'] ?? 'other'}'] : l;
+    }
+
+    final items = [
+      for (final r in sos)
+        ActivityItem(
+            id: r['id'] as String,
+            kind: 'sos',
+            problems: probs(r),
+            status: '${r['status']}',
+            at: _t(r['created_at'])),
+      for (final r in orders)
+        ActivityItem(
+            id: r['id'] as String,
+            kind: 'order',
+            problems: probs(r),
+            status: '${r['status']}',
+            at: _t(r['created_at']),
+            price: (r['price_final'] as num?)?.toInt()),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    return items;
+  }
+
+  // ───────────────────────── Admin ─────────────────────────
+
+  static Future<Map<String, int>> adminStats() async {
+    if (!hasSupabase) {
+      return {'users': 0, 'sos24': 0, 'orders24': 0, 'online': 0, 'queue': 0, 'complaints': 0};
+    }
+    final res = await sb.rpc('admin_stats');
+    final m = Map<String, dynamic>.from(res as Map);
+    return m.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0));
+  }
+
+  static Future<List<Map<String, dynamic>>> pendingMechanics() async {
+    if (!hasSupabase) return const [];
+    final rows = await sb
+        .from('mechanic_profiles')
+        .select()
+        .eq('status', 'review')
+        .order('created_at');
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  static Future<List<Map<String, dynamic>>> pendingTows() async {
+    if (!hasSupabase) return const [];
+    final rows = await sb
+        .from('tow_profiles')
+        .select()
+        .eq('verified', false)
+        .order('created_at');
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  static Future<bool> _log(String action, String ref) async {
+    try {
+      await sb
+          .from('admin_logs')
+          .insert({'admin': myUid, 'action': action, 'ref': ref});
+    } catch (_) {}
+    return true;
+  }
+
+  static Future<bool> setMechanicStatus(String id, String status,
+      {String? reason}) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('mechanic_profiles').update({
+        'status': status,
+        'status_reason': reason,
+        if (status != 'approved') 'online': false,
+      }).eq('id', id);
+      return await _log('mechanic_$status', id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> setTowVerified(String id, bool v) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('tow_profiles').update({'verified': v}).eq('id', id);
+      return await _log(v ? 'tow_verify' : 'tow_unverify', id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<AppUser>> users(String q) async {
+    if (!hasSupabase) return const [];
+    var query = sb.from('profiles').select();
+    final s = q.trim().replaceAll(RegExp(r'[,()%]'), '');
+    if (s.isNotEmpty) {
+      query = query.or('name.ilike.%$s%,phone.ilike.%$s%');
+    }
+    final rows = await query.order('created_at', ascending: false).limit(100);
+    return [
+      for (final r in rows)
+        AppUser(
+          id: r['id'] as String,
+          name: (r['name'] as String?) ?? '',
+          phone: (r['phone'] as String?) ?? '',
+          role: (r['role'] as String?) ?? 'rider',
+          blocked: r['blocked'] == true,
+          isAdmin: r['is_admin'] == true,
+          createdAt: _t(r['created_at']),
+        )
+    ];
+  }
+
+  static Future<bool> setBlocked(String userId, bool v) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('profiles').update({'blocked': v}).eq('id', userId);
+      return await _log(v ? 'block' : 'unblock', userId);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Listing>> adminListings() async {
+    if (!hasSupabase) return List.of(Demo.listings);
+    final rows = await sb
+        .from('listings')
+        .select()
+        .order('created_at', ascending: false)
+        .limit(200);
+    return rows.map(_listing).toList();
+  }
+
+  static Future<bool> moderateListing(String id, {bool? blocked, bool? vip, bool? inspected}) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('listings').update({
+        if (blocked != null) 'blocked': blocked,
+        if (vip != null) 'vip': vip,
+        if (inspected != null) 'inspected': inspected,
+      }).eq('id', id);
+      return await _log('listing_moderate', id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Complaint>> complaints() async {
+    if (!hasSupabase) return const [];
+    final rows = await sb
+        .from('complaints')
+        .select()
+        .eq('status', 'open')
+        .order('created_at', ascending: false)
+        .limit(100);
+    return [
+      for (final r in rows)
+        Complaint(
+          id: r['id'] as String,
+          refType: (r['ref_type'] as String?) ?? '',
+          refId: (r['ref_id'] as String?) ?? '',
+          text: (r['text'] as String?) ?? '',
+          status: (r['status'] as String?) ?? 'open',
+          at: _t(r['created_at']),
+        )
+    ];
+  }
+
+  static Future<bool> resolveComplaint(String id) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('complaints').update({'status': 'closed'}).eq('id', id);
+      return await _log('complaint_close', id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> appSetting(String key) async {
+    if (!hasSupabase) return {};
+    try {
+      final r = await sb
+          .from('app_settings')
+          .select('value')
+          .eq('key', key)
+          .maybeSingle();
+      final v = r?['value'];
+      return v is Map ? Map<String, dynamic>.from(v) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<bool> saveAppSetting(String key, Map<String, dynamic> v) async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.from('app_settings').upsert({'key': key, 'value': v});
+      return await _log('settings_$key', key);
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// Is the PostgREST error a "function not found" (schema not migrated)?
+bool isMissingRpc(Object e) =>
+    e is PostgrestException && (e.code == 'PGRST202' || e.code == '42883');

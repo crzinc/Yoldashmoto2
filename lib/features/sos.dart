@@ -1,205 +1,628 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:vibration/vibration.dart';
 import '../core/backend.dart';
+import '../core/geo.dart';
 import '../core/l10n.dart';
+import '../core/map_view.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
-import '../core/photos.dart';
+import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'directory_tow.dart' show servicesFilterProvider, showTowListSheet;
 
-class SosFormScreen extends ConsumerStatefulWidget {
+// ═════════════════════════ Entry points ═════════════════════════
+
+Future<void> showSosForm(BuildContext context) => showYmSheet(context, const SosFormSheet());
+Future<void> showMySos(BuildContext context) => showYmSheet(context, const MySosSheet());
+Future<void> showOtherSos(BuildContext context, String id) => showYmSheet(context, OtherSosSheet(id: id));
+
+class SosFormScreen extends StatelessWidget {
   const SosFormScreen({super.key});
   @override
-  ConsumerState<SosFormScreen> createState() => _SosFormState();
+  Widget build(BuildContext context) => const YmSheetPage(child: SosFormSheet(asPage: true));
 }
 
-class _SosFormState extends ConsumerState<SosFormScreen> {
-  final Set<String> problems = {'tire'};
+class SosTrackScreen extends StatelessWidget {
+  const SosTrackScreen({super.key});
+  @override
+  Widget build(BuildContext context) => const YmSheetPage(child: MySosSheet(asPage: true));
+}
+
+class SosViewScreen extends StatelessWidget {
+  final String id;
+  const SosViewScreen({super.key, required this.id});
+  @override
+  Widget build(BuildContext context) => YmSheetPage(child: OtherSosSheet(id: id, asPage: true));
+}
+
+void _closeSheet(BuildContext context, bool asPage) {
+  if (asPage) {
+    context.canPop() ? context.pop() : context.go('/map');
+  } else {
+    Navigator.of(context).pop();
+  }
+}
+
+// ═════════════════════════ Pin picker ═════════════════════════
+
+/// Pan the map under a fixed pin to correct an inaccurate GPS fix.
+class PinPicker extends StatefulWidget {
+  final LatLng initial;
+  final ValueChanged<LatLng> onChanged;
+  final double height;
+  const PinPicker({super.key, required this.initial, required this.onChanged, this.height = 170});
+  @override
+  State<PinPicker> createState() => _PinPickerState();
+}
+
+class _PinPickerState extends State<PinPicker> {
+  final ctl = MapController();
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: widget.height,
+          child: Stack(alignment: Alignment.center, children: [
+            Listener(
+              onPointerUp: (_) => widget.onChanged(ctl.camera.center),
+              child: YmMap(controller: ctl, center: widget.initial, zoom: 16),
+            ),
+            const IgnorePointer(child: Padding(padding: EdgeInsets.only(bottom: 36), child: DestPin())),
+          ]),
+        ),
+      );
+}
+
+// ═════════════════════════ SOS form ═════════════════════════
+
+/// Demo `sosForm()`: type grid, note, phone, red "send" + ghost cancel.
+class SosFormSheet extends ConsumerStatefulWidget {
+  final bool asPage;
+  const SosFormSheet({super.key, this.asPage = false});
+  @override
+  ConsumerState<SosFormSheet> createState() => _SosFormState();
+}
+
+class _SosFormState extends ConsumerState<SosFormSheet> {
+  String? type;
   bool canMove = true;
-  final comment = TextEditingController();
-  final landmark = TextEditingController();
-  List<String> photos = [];
+  bool showPin = false;
+  LatLng? pin;
+  final note = TextEditingController();
+  late final phone = TextEditingController(text: fmtPhone(ref.read(profilePhoneProvider)));
   bool sending = false;
+
+  @override
+  void dispose() {
+    note.dispose();
+    phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final l = ref.read(l10nProvider);
+    if (type == null) {
+      ymToast(context, l.t('pickType'));
+      return;
+    }
+    HapticFeedback.heavyImpact();
+    setState(() => sending = true);
+    final point = pin ?? ref.read(locationProvider) ?? bakuCenter;
+    final ids = [type!];
+    final text = note.text.trim();
+    final moves = canMove && type != 'accident';
+    String? id;
+    try {
+      id = await Backend.insertSos(problemIds: ids, point: point, comment: text, canMove: moves);
+    } catch (_) {}
+    final queued = id == null && hasSupabase;
+    if (queued) {
+      ref.read(offlineQueueProvider.notifier).enqueue(Backend.encodeSosOp(problemId: type!, point: point, comment: text));
+    }
+    ref.read(mySosProvider.notifier).state = SosEvent(
+      id: id ?? nid(),
+      senderId: myUid,
+      problemId: type!,
+      problemIds: ids,
+      point: point,
+      createdAt: DateTime.now(),
+      comment: text,
+      canMove: moves,
+    );
+    await loudPush(ref, l.t('sosSent'), queued ? l.t('sosQueued') : l.sosType(type!), route: '/sos/track');
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    _closeSheet(context, widget.asPage);
+    messenger.showSnackBar(SnackBar(content: Text(queued ? l.t('sosQueued') : l.t('signalSent'))));
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    return YmScaffold(
-      title: 'SOS',
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Wrap(spacing: 8, children: [
-          for (final p in L10n.problems)
-            YmChip(
-              label: p.$2[l.lang] ?? p.$2['en']!,
-              selected: problems.contains(p.$1),
-              onTap: () => setState(() => problems.contains(p.$1) ? problems.remove(p.$1) : problems.add(p.$1)),
+    final p = context.ym;
+    final radius = ref.watch(settingsProvider.select((s) => s.sosRadiusKm));
+    final here = ref.watch(locationProvider);
+    return YmSheetBody(children: [
+      Text(l.t('callHelp'), style: context.text.headlineSmall),
+      Text(l.f('radiusNotice', {'km': radius.toStringAsFixed(0)}), style: TextStyle(fontSize: 13, color: p.muted)),
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 3.1,
+        children: [
+          for (final id in L10n.problemIds)
+            _TypeTile(
+              emoji: L10n.sosEmoji(id),
+              label: l.sosType(id),
+              selected: type == id,
+              onTap: () => setState(() => type = id),
             ),
+        ],
+      ),
+      if (type == 'accident')
+        YmBtn(l.t('callAmbulance'), kind: YmBtnKind.ghost, block: true, emoji: '🚑', onTap: () => callPhone('103'))
+      else
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('bikeMovesQ')),
+          const SizedBox(height: 6),
+          YmSegmented<bool>(
+            value: canMove,
+            onChanged: (v) => setState(() => canMove = v),
+            options: [(true, l.t('yes')), (false, l.t('noTow'))],
+          ),
         ]),
-        const SizedBox(height: 12),
-        YmField(hint: l.t('comment'), ctrl: comment, maxLines: 2),
-        const SizedBox(height: 8),
-        YmField(hint: 'landmark', ctrl: landmark),
-        SwitchListTile(value: canMove, onChanged: (v) => setState(() => canMove = v), title: Text(l.t('canMove'))),
-        OutlinedButton(
-          onPressed: () async {
-            final urls = await pickAndUpload('sos-photos');
-            setState(() => photos = [...photos, ...urls, if (urls.isEmpty) 'local-photo']);
-          },
-          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          child: Text('${l.t('addPhoto')} (${photos.length})'),
-        ),
-        const SizedBox(height: 12),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: YmColors.sos),
-          onPressed: sending || problems.isEmpty ? null : () async {
-            setState(() => sending = true);
-            Position? pos;
-            try { pos = await currentPos(); } catch (_) {}
-            final ev = SosEvent(
-              id: nid(), problemId: problems.first, point: baku(pos?.latitude ?? 40.4093, pos?.longitude ?? 49.8671),
-              createdAt: DateTime.now(), comment: comment.text, landmark: landmark.text,
-              canMove: canMove, status: SosStatus.active,
-            );
-            ref.read(mySosProvider.notifier).state = ev;
-            ref.read(sosFeedProvider.notifier).state = [ev, ...ref.read(sosFeedProvider)];
-            await Backend.insertSos(problemId: ev.problemId, point: ev.point, comment: comment.text, landmark: landmark.text, canMove: canMove);
-            await loudPush(ref, 'SOS sent', l.problemName(ev.problemId));
-            if (context.mounted) context.go('/sos/track');
-          },
-          child: Text(l.t('sendSos')),
-        ),
-      ]),
-    );
-  }
-}
-
-class SosTrackScreen extends ConsumerWidget {
-  const SosTrackScreen({super.key});
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = ref.watch(l10nProvider);
-    final feed = ref.watch(sosFeedProvider);
-    if (feed.isEmpty) return YmScaffold(title: 'SOS', body: YmEmpty(l.t('noOneNearby')));
-    final sos = ref.watch(mySosProvider) ?? feed.first;
-    return YmScaffold(
-      title: 'SOS · ${l.problemName(sos.problemId)} · ${sos.status.name}',
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        YmCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${sos.responders} responders · ${sos.distKm ?? 1.2} km', style: const TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            const Text('Kamran is on the way · 1.2 km'),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(child: OutlinedButton(onPressed: () => launchUrl(Uri.parse(mapsUrl(sos.point))), child: Text(l.t('navigate')))),
-              const SizedBox(width: 8),
-              Expanded(child: OutlinedButton(onPressed: () => launchUrl(Uri.parse('tel:+994501112233')), child: Text(l.t('call')))),
+      YmField(label: l.t('sosNoteLbl'), hint: l.t('sosNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
+      YmField(label: l.t('phone'), hint: '+994', ctrl: phone, keyboard: TextInputType.phone, enabled: false),
+      if (showPin)
+        PinPicker(initial: pin ?? here ?? bakuCenter, onChanged: (v) => pin = v)
+      else
+        GestureDetector(
+          onTap: () => setState(() => showPin = true),
+          child: InputDecorator(
+            decoration: const InputDecoration(),
+            child: Row(children: [
+              Expanded(child: Text(l.t('currentPlaceUsed'), style: const TextStyle(fontSize: 14.5))),
+              Text(l.t('adjustPin').replaceAll('📍 ', ''),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accent)),
             ]),
-            TextButton(
-              onPressed: () async {
-                ref.read(sessionProvider.notifier);
-                await loudPush(ref, 'SOS', 'I’m coming — 1 responder');
-                final upd = SosEvent(id: sos.id, problemId: sos.problemId, point: sos.point, createdAt: sos.createdAt, comment: sos.comment, status: SosStatus.responded, responders: sos.responders + 1, distKm: sos.distKm);
-                if (ref.read(mySosProvider) != null) ref.read(mySosProvider.notifier).state = upd;
-              },
-              child: Text(l.t('imComing')),
-            ),
-          ]),
+          ),
         ),
-        YmCard(
-          child: Column(children: [
-            ListTile(dense: true, title: Text(l.t('callMechanic')), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/call/new')),
-            ListTile(dense: true, title: Text(l.t('tow')), trailing: const Icon(Icons.chevron_right), onTap: () => context.go('/tow')),
-            ListTile(dense: true, title: Text(l.t('emergency')), trailing: const Icon(Icons.call),
-              onTap: () => launchUrl(Uri.parse('tel:112'))),
-          ]),
+      YmBtn(l.t('sendSignal'), kind: YmBtnKind.sos, block: true, busy: sending, onTap: sending ? null : _send),
+      YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
+    ]);
+  }
+}
+
+/// Demo `.type` tile: emoji + label, red border when selected.
+class _TypeTile extends StatelessWidget {
+  final String emoji, label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _TypeTile({required this.emoji, required this.label, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? Color.alphaBlend(p.sos.withValues(alpha: .10), p.soft) : p.soft,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: selected ? p.sos : p.line, width: 2),
         ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: YmColors.ok),
-          onPressed: () {
-            ref.read(mySosProvider.notifier).state = null;
-            ref.read(sosFeedProvider.notifier).state = ref.read(sosFeedProvider).where((e) => e.id != sos.id).toList();
-            context.go('/map');
-          },
-          child: Text(l.t('problemSolved')),
-        ),
-        TextButton(
-          onPressed: () {
-            ref.read(mySosProvider.notifier).state = null;
-            loudPush(ref, 'SOS', 'False alarm — responders notified');
-            context.go('/map');
-          },
-          child: Text(l.t('falseAlarm')),
-        ),
-      ]),
+        child: Row(children: [
+          Text(emoji, style: const TextStyle(fontSize: 18)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.2)),
+          ),
+        ]),
+      ),
     );
   }
 }
 
+// ═════════════════════════ My SOS ═════════════════════════
+
+/// Demo `mySosSheet()`: details, responders, tow/masters, close signal.
+class MySosSheet extends ConsumerStatefulWidget {
+  final bool asPage;
+  const MySosSheet({super.key, this.asPage = false});
+  @override
+  ConsumerState<MySosSheet> createState() => _MySosState();
+}
+
+class _MySosState extends ConsumerState<MySosSheet> {
+  List<Contact> responders = const [];
+  Timer? _poll;
+  bool closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _poll = Timer.periodic(const Duration(seconds: 20), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final s = ref.read(mySosProvider);
+    if (s == null) return;
+    final r = await Repo.sosResponders(s.id);
+    if (mounted) setState(() => responders = r);
+  }
+
+  Future<void> _close(SosEvent s, {required bool resolved}) async {
+    final l = ref.read(l10nProvider);
+    setState(() => closing = true);
+    await Backend.closeSos(s.id, resolved: resolved);
+    ref.read(mySosProvider.notifier).state = null;
+    ref.read(sosFeedProvider.notifier).remove(s.id);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    _closeSheet(context, widget.asPage);
+    messenger.showSnackBar(SnackBar(content: Text(l.t('signalClosed'))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final s = ref.watch(mySosProvider);
+    ref.listen(mySosProvider.select((e) => e?.responders), (_, __) => _load());
+    if (s == null) {
+      return YmSheetBody(children: [
+        Text(l.t('noActiveSos'), style: context.text.headlineSmall),
+        YmBtn(l.t('close'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
+      ]);
+    }
+    final contacts = ref.watch(emergencyContactsProvider);
+    final svc = L10n.sosService(s.problemId);
+    final names = responders.map((e) => e.name).join(', ');
+    return YmSheetBody(children: [
+      Text('${L10n.sosEmoji(s.problemId)} ${l.sosType(s.problemId)}',
+          style: context.text.headlineSmall?.copyWith(color: p.sos)),
+      YmKv([
+        (
+          l.t('place'),
+          s.landmark?.isNotEmpty == true
+              ? s.landmark
+              : '${s.point.latitude.toStringAsFixed(4)}, ${s.point.longitude.toStringAsFixed(4)}'
+        ),
+        (l.t('note'), s.comment),
+        (l.t('time'), l.ago(s.createdAt)),
+        (
+          l.t('comingList'),
+          names.isNotEmpty ? names : (s.responders > 0 ? l.n('respondersComing', s.responders) : l.t('awaiting'))
+        ),
+      ]),
+      for (final r in responders.where((e) => e.phone != null))
+        YmCard(padding: const EdgeInsets.fromLTRB(14, 8, 8, 8), children: [
+          Row(children: [
+            Expanded(child: Text(r.name, style: const TextStyle(fontWeight: FontWeight.w700))),
+            YmBtn(l.t('call'), small: true, onTap: () => callPhone(r.phone)),
+          ]),
+        ]),
+      YmBtn(l.t('nearTows'), kind: YmBtnKind.blue, block: true, onTap: () {
+        _closeSheet(context, widget.asPage);
+        showTowListSheet(context);
+      }),
+      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.problemName(svc)}' : ''), kind: YmBtnKind.ghost, block: true,
+          onTap: () {
+        ref.read(servicesFilterProvider.notifier).state = svc;
+        _closeSheet(context, widget.asPage);
+        context.go('/masters');
+      }),
+      if (ref.watch(sessionProvider).role == UserRole.rider && ref.watch(myOrderProvider) == null)
+        YmBtn(l.t('callMasterNow'), kind: YmBtnKind.ghost, block: true, onTap: () {
+          _closeSheet(context, widget.asPage);
+          context.push('/call/new');
+        }),
+      YmBtn(l.t('shareLoc'), kind: YmBtnKind.ghost, block: true, onTap: () {
+        final msg = '${l.t('shareSosText')} ${shareLocationUrl(s.point)}';
+        contacts.isNotEmpty ? smsMany(contacts, msg) : Share.share(msg);
+      }),
+      YmBtn(l.t('closeSignal'),
+          kind: YmBtnKind.sos, block: true, busy: closing, onTap: closing ? null : () => _close(s, resolved: true)),
+      Center(
+        child: TextButton(
+          onPressed: closing ? null : () => _close(s, resolved: false),
+          child: Text(l.t('falseAlarm'), style: TextStyle(color: p.muted, fontSize: 14)),
+        ),
+      ),
+    ]);
+  }
+}
+
+// ═════════════════════════ Someone else's SOS ═════════════════════════
+
+/// Demo `sosSheet()`: who, where, I'm coming / can't come, navigate, call.
+class OtherSosSheet extends ConsumerStatefulWidget {
+  final String id;
+  final bool asPage;
+  const OtherSosSheet({super.key, required this.id, this.asPage = false});
+  @override
+  ConsumerState<OtherSosSheet> createState() => _OtherSosState();
+}
+
+class _OtherSosState extends ConsumerState<OtherSosSheet> {
+  Contact? sender;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (ref.read(respondedSosProvider).contains(widget.id)) _loadSender();
+  }
+
+  Future<void> _loadSender() async {
+    final c = await Repo.sosSender(widget.id);
+    if (mounted) setState(() => sender = c);
+  }
+
+  Future<void> _go(SosEvent s) async {
+    final l = ref.read(l10nProvider);
+    setState(() => busy = true);
+    final ok = await Backend.respondToSos(s.id);
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (!ok) {
+      ymToast(context, l.t('errNetwork'));
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    ref.read(respondedSosProvider.notifier).state = {...ref.read(respondedSosProvider), s.id};
+    ref.read(sosFeedProvider.notifier).bumpResponders(s.id);
+    await _loadSender();
+    if (mounted) ymToast(context, l.t('youAreComingToast'));
+  }
+
+  Future<void> _cancel(SosEvent s) async {
+    setState(() => busy = true);
+    await Backend.unrespondSos(s.id);
+    if (!mounted) return;
+    ref.read(respondedSosProvider.notifier).state = {...ref.read(respondedSosProvider)}..remove(s.id);
+    ref.read(sosFeedProvider.notifier).upsert(s.copyWith(responders: (s.responders - 1).clamp(0, 999)));
+    setState(() {
+      busy = false;
+      sender = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final s = ref.watch(sosFeedProvider).where((e) => e.id == widget.id).firstOrNull;
+    if (s == null) {
+      return YmSheetBody(children: [
+        Text(l.t('sosClosed'), style: context.text.headlineSmall),
+        Text(l.t('sosClosedBody'), style: TextStyle(color: p.muted)),
+        YmBtn(l.t('close'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
+      ]);
+    }
+    final iGo = ref.watch(respondedSosProvider).contains(s.id);
+    final svc = L10n.sosService(s.problemId);
+    return YmSheetBody(children: [
+      Text('${L10n.sosEmoji(s.problemId)} ${l.sosType(s.problemId)}',
+          style: context.text.headlineSmall?.copyWith(color: p.sos)),
+      YmKv([
+        (l.t('riderLbl'), sender?.name),
+        (l.t('distance'), fmtKm(s.distKm ?? 0)),
+        (l.t('time'), l.ago(s.createdAt)),
+        (l.t('phone'), iGo ? fmtPhone(sender?.phone) : null),
+        (l.t('note'), [s.landmark, s.comment].whereType<String>().where((e) => e.isNotEmpty).join(' · ')),
+        (l.t('bikeLbl'), s.canMove ? l.t('bikeMoves') : l.t('bikeNoMove')),
+        (l.t('comingList'), s.responders > 0 ? l.f('nComing', {'n': '${s.responders}'}) : l.t('nobodyYet')),
+      ]),
+      if (s.photos.isNotEmpty)
+        SizedBox(
+          height: 90,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final u in s.photos)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(u, width: 90, height: 90, fit: BoxFit.cover)),
+              ),
+          ]),
+        ),
+      iGo
+          ? YmBtn(l.t('cantCome'), kind: YmBtnKind.ghost, block: true, busy: busy, onTap: busy ? null : () => _cancel(s))
+          : YmBtn(l.t('canHelp'), kind: YmBtnKind.accent, block: true, busy: busy, onTap: busy ? null : () => _go(s)),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, small: true, onTap: () => openNav(s.point, waze: true)),
+        YmBtn('Google Maps', kind: YmBtnKind.ghost, small: true, onTap: () => openNav(s.point)),
+        if (iGo && sender?.phone != null) YmBtn(l.t('call'), small: true, onTap: () => callPhone(sender!.phone)),
+      ]),
+      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.problemName(svc)}' : ''), kind: YmBtnKind.ghost, block: true,
+          onTap: () {
+        ref.read(servicesFilterProvider.notifier).state = svc;
+        _closeSheet(context, widget.asPage);
+        context.go('/masters');
+      }),
+      Center(
+        child: TextButton(
+          onPressed: () async {
+            final r = await ymPrompt(context,
+                title: l.t('reportSos'), hint: l.t('reportHint'), confirm: l.t('send'), cancel: l.t('cancel'));
+            if (r != null) {
+              await Backend.report('sos', s.id, r);
+              if (context.mounted) ymToast(context, l.t('reportSent'));
+            }
+          },
+          child: Text(l.t('report'), style: TextStyle(color: p.muted, fontSize: 13)),
+        ),
+      ),
+    ]);
+  }
+}
+
+// ═════════════════════════ Crash countdown ═════════════════════════
+
+/// Demo `.crash`: full red screen, huge countdown, white "I'M OK".
+/// [test] = triggered manually; never sends a real SOS.
 class CrashScreen extends ConsumerStatefulWidget {
-  const CrashScreen({super.key});
+  final bool test;
+  const CrashScreen({super.key, this.test = false});
   @override
   ConsumerState<CrashScreen> createState() => _CrashState();
 }
 
 class _CrashState extends ConsumerState<CrashScreen> {
-  int sec = 15;
+  late int sec = ref.read(crashServiceProvider).countdownSec;
   Timer? t;
+  bool sent = false;
+
   @override
   void initState() {
     super.initState();
-    Vibration.vibrate(pattern: [0, 400, 200, 400]);
-    t = Timer.periodic(const Duration(seconds: 1), (x) async {
+    _buzz();
+    t = Timer.periodic(Duration(milliseconds: widget.test ? 400 : 1000), (x) {
       if (sec <= 1) {
         x.cancel();
-        ref.read(mySosProvider.notifier).state = SosEvent(id: nid(), problemId: 'accident', point: baku(), createdAt: DateTime.now());
-        await loudPush(ref, 'CRASH auto-SOS', 'Accident SOS sent to nearby riders');
-        // Stage 2: SMS to emergency contacts with location link
-        for (final c in ref.read(emergencyContactsProvider)) {
-          launchUrl(Uri.parse('sms:$c?body=YoldashMoto CRASH https://maps.google.com/?q=40.4093,49.8671'));
-        }
-        if (mounted) context.go('/sos/track');
+        _fire();
       } else {
         setState(() => sec--);
+        _buzz();
       }
     });
   }
 
+  Future<void> _buzz() async {
+    HapticFeedback.heavyImpact();
+    if (widget.test) return;
+    try {
+      if (await Vibration.hasVibrator()) Vibration.vibrate(duration: 400);
+    } catch (_) {}
+  }
+
+  void _leave(String msg) {
+    final messenger = ScaffoldMessenger.of(context);
+    context.canPop() ? context.pop() : context.go('/map');
+    messenger.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _fire() async {
+    if (sent) return;
+    final l = ref.read(l10nProvider);
+    if (widget.test) {
+      _leave(l.t('testOk'));
+      return;
+    }
+    setState(() => sent = true);
+    final pos = await currentPos();
+    final point = pos != null ? LatLng(pos.latitude, pos.longitude) : (ref.read(locationProvider) ?? bakuCenter);
+    String? id;
+    try {
+      id = await Backend.insertSos(
+          problemIds: const ['accident'], point: point, comment: l.t('crashAutoComment'), canMove: false);
+    } catch (_) {
+      if (hasSupabase) {
+        ref
+            .read(offlineQueueProvider.notifier)
+            .enqueue(Backend.encodeSosOp(problemId: 'accident', point: point, comment: l.t('crashAutoComment')));
+      }
+    }
+    ref.read(mySosProvider.notifier).state = SosEvent(
+        id: id ?? nid(),
+        senderId: myUid,
+        problemId: 'accident',
+        problemIds: const ['accident'],
+        point: point,
+        canMove: false,
+        createdAt: DateTime.now());
+    await loudPush(ref, l.t('crashSent'), l.t('crashSentBody'), route: '/sos/track');
+    final contacts = ref.read(emergencyContactsProvider);
+    if (contacts.isNotEmpty) {
+      try {
+        await smsMany(contacts, '${l.t('crashSms')} ${shareLocationUrl(point)}');
+      } catch (_) {}
+    }
+    if (mounted) context.go('/sos/track');
+  }
+
   @override
-  void dispose() { t?.cancel(); super.dispose(); }
+  void dispose() {
+    t?.cancel();
+    try {
+      Vibration.cancel();
+    } catch (_) {}
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    return Scaffold(
-      backgroundColor: YmColors.sos,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(l.t('crashTitle'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900)),
-            Text('$sec', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 84, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white), minimumSize: const Size.fromHeight(50)),
-              onPressed: () => launchUrl(Uri.parse('tel:112')),
-              child: Text(l.t('emergency')),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
-              onPressed: () { t?.cancel(); context.go('/map'); },
-              child: Text(l.t('imOk'), style: const TextStyle(fontSize: 20)),
-            ),
-          ]),
+    final p = context.ym;
+    return PopScope(
+      canPop: widget.test,
+      child: Scaffold(
+        backgroundColor: p.sos,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              YmH1(l.t('crashQ'), color: p.onSos),
+              const SizedBox(height: 16),
+              sent
+                  ? SizedBox(height: 128, child: Center(child: YmSpinner(color: p.onSos, size: 48)))
+                  : Text('$sec', style: ymDisplay(context, 128, color: p.onSos)),
+              const SizedBox(height: 16),
+              Text(l.t('crashText'),
+                  textAlign: TextAlign.center, style: TextStyle(color: p.onSos, fontSize: 15, height: 1.4)),
+              const SizedBox(height: 24),
+              Material(
+                color: p.onSos,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: sent
+                      ? null
+                      : () {
+                          t?.cancel();
+                          _leave(l.t('notSent'));
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 18),
+                    child: Text(l.t('imOkCaps'),
+                        style: TextStyle(color: p.sos, fontSize: 22, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ),
+              if (widget.test) ...[
+                const SizedBox(height: 16),
+                Text(l.t('crashTestNote'), style: TextStyle(color: p.onSos.withValues(alpha: .85), fontSize: 13)),
+              ],
+            ]),
+          ),
         ),
       ),
     );

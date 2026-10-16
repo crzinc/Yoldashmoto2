@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
+import 'backend.dart';
+import 'geo.dart';
 import 'l10n.dart';
 import 'models.dart';
+import 'prefs.dart';
+import 'repo.dart';
 
-// ---------- Settings (lang / theme / radius / crash) ----------
+// ───────────────────────── Settings ─────────────────────────
+
 class Settings {
   final String lang;
   final ThemeMode themeMode;
@@ -12,7 +17,7 @@ class Settings {
   final bool visibleOnMap, crashOn;
   const Settings({
     this.lang = 'az',
-    this.themeMode = ThemeMode.dark,
+    this.themeMode = ThemeMode.system,
     this.sosRadiusKm = 5,
     this.visibleOnMap = true,
     this.crashOn = true,
@@ -33,101 +38,233 @@ class Settings {
       );
 }
 
+/// Local-first settings, mirrored to the profile row when signed in.
 class SettingsN extends StateNotifier<Settings> {
-  SettingsN() : super(const Settings());
-  void setLang(String v) => state = state.copyWith(lang: v);
-  void setTheme(ThemeMode v) => state = state.copyWith(themeMode: v);
-  void setRadius(double v) => state = state.copyWith(sosRadiusKm: v);
-  void toggleVisible(bool v) => state = state.copyWith(visibleOnMap: v);
-  void toggleCrash(bool v) => state = state.copyWith(crashOn: v);
+  SettingsN([super.init = const Settings()]);
+
+  void setLang(String v) {
+    state = state.copyWith(lang: v);
+    Prefs.setStr(Prefs.lang, v);
+    Backend.updateProfile({'lang': v});
+  }
+
+  void setTheme(ThemeMode v) {
+    state = state.copyWith(themeMode: v);
+    Prefs.setStr(Prefs.theme, v.name);
+  }
+
+  void setRadius(double v) {
+    state = state.copyWith(sosRadiusKm: v);
+    Prefs.setDouble(Prefs.radius, v);
+    Backend.updateProfile({'sos_radius_km': v.round()});
+  }
+
+  void toggleVisible(bool v) {
+    state = state.copyWith(visibleOnMap: v);
+    Prefs.setBool(Prefs.visible, v);
+    Backend.updateProfile({'visible_on_map': v});
+  }
+
+  /// Server profile values after login on a new device (no write-back).
+  void applyServer({double? radius, bool? visible, bool? crash}) {
+    state = state.copyWith(sosRadiusKm: radius, visibleOnMap: visible, crashOn: crash);
+    if (radius != null) Prefs.setDouble(Prefs.radius, radius);
+    if (visible != null) Prefs.setBool(Prefs.visible, visible);
+    if (crash != null) Prefs.setBool(Prefs.crashOn, crash);
+  }
+
+  void toggleCrash(bool v) {
+    state = state.copyWith(crashOn: v);
+    Prefs.setBool(Prefs.crashOn, v);
+    Backend.updateProfile({'crash_on': v});
+  }
 }
 
 final settingsProvider =
     StateNotifierProvider<SettingsN, Settings>((_) => SettingsN());
-final l10nProvider = Provider<L10n>((ref) => L10n(ref.watch(settingsProvider).lang));
+final l10nProvider =
+    Provider<L10n>((ref) => L10n(ref.watch(settingsProvider).lang));
 
-// ---------- Session / role ----------
+const sosRadii = [2.0, 5.0, 10.0, 25.0];
+
+// ───────────────────────── Session ─────────────────────────
+
 class Session {
   final bool loggedIn;
   final UserRole role;
   final bool isAdmin;
-  final bool mechanicOnline;
   const Session(
-      {this.loggedIn = false,
-      this.role = UserRole.rider,
-      this.isAdmin = true, // demo: admin visible
-      this.mechanicOnline = false});
-  Session copyWith(
-          {bool? loggedIn,
-          UserRole? role,
-          bool? isAdmin,
-          bool? mechanicOnline}) =>
-      Session(
+      {this.loggedIn = false, this.role = UserRole.rider, this.isAdmin = false});
+  Session copyWith({bool? loggedIn, UserRole? role, bool? isAdmin}) => Session(
         loggedIn: loggedIn ?? this.loggedIn,
         role: role ?? this.role,
         isAdmin: isAdmin ?? this.isAdmin,
-        mechanicOnline: mechanicOnline ?? this.mechanicOnline,
       );
+  bool get isProvider => role == UserRole.mechanic || role == UserRole.tow;
 }
 
 class SessionN extends StateNotifier<Session> {
-  SessionN() : super(const Session());
-  void login(UserRole r) => state = state.copyWith(loggedIn: true, role: r);
-  void logout() => state = const Session();
-  void setRole(UserRole r) => state = state.copyWith(role: r);
-  void setOnline(bool v) => state = state.copyWith(mechanicOnline: v);
+  SessionN([super.init = const Session()]);
+  void login(UserRole r, {bool admin = false}) {
+    state = state.copyWith(loggedIn: true, role: r, isAdmin: admin);
+    Prefs.setBool(Prefs.loggedIn, true);
+    Prefs.setStr(Prefs.role, r.name);
+  }
+
+  void logout() {
+    state = const Session();
+    Prefs.setBool(Prefs.loggedIn, false);
+  }
+
+  void setRole(UserRole r) {
+    state = state.copyWith(role: r);
+    Prefs.setStr(Prefs.role, r.name);
+    Backend.updateProfile({'role': r.name});
+  }
 }
 
 final sessionProvider =
     StateNotifierProvider<SessionN, Session>((_) => SessionN());
 
-// ---------- Demo data (Baku), Supabase-ready repository shape ----------
-LatLng baku([double lat = 40.4093, double lng = 49.8671]) => LatLng(lat, lng);
+UserRole roleFrom(String? v) => UserRole.values.firstWhere(
+    (e) => e.name == v && e != UserRole.admin,
+    orElse: () => UserRole.rider);
 
-final myBikesProvider = StateProvider<List<Bike>>((_) => const [
-      Bike(id: 'b1', make: 'Honda', model: 'CB125F', year: 2022, cc: 125, plate: '10-AB-123'),
-      Bike(id: 'b2', make: 'Yamaha', model: 'NMAX', year: 2023, cc: 155),
-    ]);
+// ───────────────────────── Profile ─────────────────────────
 
-final mySosProvider = StateProvider<SosEvent?>((_) => null);
-final sosFeedProvider = StateProvider<List<SosEvent>>((_) => [
-      SosEvent(
-          id: 's1',
-          problemId: 'tire',
-          point: LatLng(40.415, 49.875),
-          createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
-          comment: 'Flat rear tire near Sahil',
-          responders: 2,
-          distKm: 1.2),
-      SosEvent(
-          id: 's2',
-          problemId: 'fuel',
-          point: LatLng(40.398, 49.852),
-          createdAt: DateTime.now().subtract(const Duration(minutes: 18)),
-          responders: 0,
-          distKm: 2.4),
-    ]);
-
-final mechanicsProvider = StateProvider<List<MechanicInfo>>((_) => const [
-      MechanicInfo(id: 'm1', name: 'Kamran Usta', rating: 4.9, distKm: 1.1, services: ['engine', 'chain', 'brake'], area: 'Nizami', phone: '+994 50 111 22 33'),
-      MechanicInfo(id: 'm2', name: 'Elvin Moto', rating: 4.7, distKm: 2.8, services: ['tire', 'battery', 'electrical'], area: 'Yasamal', phone: '+994 55 444 55 66'),
-      MechanicInfo(id: 'm3', name: 'Garage 28', rating: 4.8, distKm: 3.5, services: ['diagnostics', 'engine'], online: false, area: '28 May'),
-    ]);
-
-final towProvider = StateProvider<List<TowInfo>>((_) => const [
-      TowInfo(id: 't1', name: 'MotoEvak Baku', distKm: 2.2, rating: 4.9, priceLines: ['City: 25–35 ₼', 'Night: 40 ₼'], phone: '+994 70 777 88 99'),
-      TowInfo(id: 't2', name: 'Vusal Van', distKm: 4.7, rating: 4.6, priceLines: ['City: 20–30 ₼'], availableNow: false, phone: '+994 50 222 33 44'),
-    ]);
-
-final listingsProvider = StateProvider<List<Listing>>((_) => const [
-      Listing(id: 'l1', title: 'Honda CB125F 2022', city: 'Baku', priceAzn: 3150, year: 2022, mileage: 9800, type: 'moto', vip: true, inspected: true),
-      Listing(id: 'l2', title: 'Yamaha NMAX 2023', city: 'Baku', priceAzn: 4150, year: 2023, mileage: 4200, type: 'scooter', inspected: true),
-      Listing(id: 'l3', title: 'Moped Tufan 2023', city: 'Sumgait', priceAzn: 850, year: 2023, mileage: 6100, type: 'moped'),
-      Listing(id: 'l4', title: 'Electro Citycoco', city: 'Baku', priceAzn: 1200, year: 2024, mileage: 900, type: 'electro'),
-    ]);
-
-final myOrderProvider = StateProvider<MechOrder?>((_) => null);
-final crashAlertProvider = StateProvider<bool>((_) => false);
-final profileNameProvider = StateProvider<String>((_) => 'Rider');
+final profileNameProvider = StateProvider<String>((_) => '');
 final profilePhoneProvider = StateProvider<String>((_) => '');
 final profileRidingProvider = StateProvider<String>((_) => 'personal');
+final profilePhotoProvider = StateProvider<String?>((_) => null);
+
+// ───────────────────────── Location ─────────────────────────
+
+/// Precise device location (null until first fix / no permission).
+final locationProvider = StateProvider<LatLng?>((_) => null);
+
+/// Whether location permission is granted (drives map hints).
+final locationDeniedProvider = StateProvider<bool>((_) => false);
+
+/// ~1 km grid snapping so list providers don't refetch on every GPS tick.
+final coarseLocationProvider = Provider<LatLng>((ref) {
+  final p = ref.watch(locationProvider);
+  if (p == null) return bakuCenter;
+  double r(double v) => (v * 100).roundToDouble() / 100;
+  return LatLng(r(p.latitude), r(p.longitude));
+});
+
+/// Best-known location right now (precise if available).
+LatLng hereOf(WidgetRef ref) =>
+    ref.read(locationProvider) ?? ref.read(coarseLocationProvider);
+
+// ───────────────────────── Directory / market ─────────────────────────
+
+final mechanicsProvider = FutureProvider<List<MechanicInfo>>(
+    (ref) => Repo.mechanics(ref.watch(coarseLocationProvider)));
+
+final towProvider = FutureProvider<List<TowInfo>>(
+    (ref) => Repo.tows(ref.watch(coarseLocationProvider)));
+
+final listingsProvider =
+    FutureProvider<List<Listing>>((ref) => Repo.listings());
+
+final bikesProvider = FutureProvider<List<Bike>>((ref) {
+  ref.watch(sessionProvider.select((s) => s.loggedIn));
+  return Repo.bikes();
+});
+
+final selectedBikeProvider = StateProvider<String?>((_) => null);
+
+final activityProvider =
+    FutureProvider.autoDispose<List<ActivityItem>>((ref) => Repo.activity());
+
+// ───────────────────────── SOS ─────────────────────────
+
+/// Open SOS events within my radius; realtime inserts are merged in.
+class SosFeedN extends StateNotifier<List<SosEvent>> {
+  final Ref ref;
+  SosFeedN(this.ref) : super(const []);
+  bool loading = false;
+
+  Future<void> load() async {
+    if (loading) return;
+    loading = true;
+    try {
+      final me = ref.read(coarseLocationProvider);
+      final km = ref.read(settingsProvider).sosRadiusKm;
+      state = await Repo.nearbySos(me, km);
+    } catch (_) {
+      // keep last known list
+    } finally {
+      loading = false;
+    }
+  }
+
+  void upsert(SosEvent e) {
+    final i = state.indexWhere((x) => x.id == e.id);
+    if (!e.open) {
+      state = state.where((x) => x.id != e.id).toList();
+    } else if (i < 0) {
+      state = [e, ...state].take(100).toList();
+    } else {
+      state = [...state]..[i] = e;
+    }
+  }
+
+  void bumpResponders(String sosId) {
+    state = [
+      for (final e in state)
+        if (e.id == sosId)
+          e.copyWith(
+              responders: e.responders + 1, status: SosStatus.responded)
+        else
+          e
+    ];
+  }
+
+  void remove(String id) => state = state.where((e) => e.id != id).toList();
+}
+
+final sosFeedProvider =
+    StateNotifierProvider<SosFeedN, List<SosEvent>>((ref) => SosFeedN(ref));
+
+/// The SOS I sent (open), restored from server on start.
+final mySosProvider = StateProvider<SosEvent?>((_) => null);
+
+/// SOS ids I've responded to ("I'm coming").
+final respondedSosProvider = StateProvider<Set<String>>((_) => {});
+
+// ───────────────────────── Orders ─────────────────────────
+
+/// Rider's live mechanic order.
+final myOrderProvider = StateProvider<MechOrder?>((_) => null);
+
+/// Mechanic: own profile (any status).
+final myMechProvider = FutureProvider<MechProfile?>((ref) {
+  ref.watch(sessionProvider.select((s) => (s.loggedIn, s.role)));
+  return Repo.myMechanicProfile();
+});
+
+/// Mechanic: online toggle (mirrors server `online`).
+final mechOnlineProvider = StateProvider<bool>((_) => false);
+
+/// Mechanic: incoming searching orders near me.
+final openOrdersProvider = FutureProvider.autoDispose<List<MechOrder>>((ref) async {
+  final mp = await ref.watch(myMechProvider.future);
+  if (mp == null || !mp.approved) return const [];
+  if (!ref.watch(mechOnlineProvider)) return const [];
+  return Repo.openOrders(ref.watch(coarseLocationProvider), mp.radiusKm);
+});
+
+/// Mechanic: job in progress.
+final activeJobProvider = StateProvider<MechOrder?>((_) => null);
+
+/// Tow operator: own page.
+final myTowProvider = FutureProvider<TowInfo?>((ref) {
+  ref.watch(sessionProvider.select((s) => (s.loggedIn, s.role)));
+  return Repo.myTowProfile();
+});
+
+// ───────────────────────── Crash ─────────────────────────
+
+final crashAlertProvider = StateProvider<bool>((_) => false);

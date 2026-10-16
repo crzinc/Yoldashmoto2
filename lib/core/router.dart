@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../features/admin.dart';
@@ -10,73 +11,194 @@ import '../features/marketplace.dart';
 import '../features/mechanic.dart';
 import '../features/misc.dart';
 import '../features/sos.dart';
+import 'art.dart';
+import 'models.dart';
+import 'notify.dart';
+import 'realtime.dart';
 import 'store.dart';
+import 'theme.dart';
 
-GoRouter buildRouter(WidgetRef ref) {
-  final session = ref.watch(sessionProvider);
+/// Notifies GoRouter of session changes without rebuilding the router.
+class SessionRefresh extends ValueNotifier<Session> {
+  SessionRefresh(super.value);
+}
+
+const _publicRoutes = ['/welcome', '/login', '/signup', '/terms'];
+const tabRoutes = ['/map', '/masters', '/tow', '/market', '/profile'];
+
+final rootNavKey = GlobalKey<NavigatorState>();
+
+GoRouter buildRouter(SessionRefresh refresh) {
   return GoRouter(
-    initialLocation: session.loggedIn ? '/map' : '/welcome',
+    navigatorKey: rootNavKey,
+    initialLocation: refresh.value.loggedIn ? '/map' : '/welcome',
+    refreshListenable: refresh,
     redirect: (ctx, state) {
-      final logged = session.loggedIn;
-      final loc = state.matchedLocation;
-      if (!logged && !['/welcome', '/login', '/role', '/terms'].contains(loc)) return '/welcome';
-      if (logged && ['/welcome', '/login'].contains(loc)) return '/map';
+      final s = refresh.value;
+      final loc = state.uri.path;
+      if (!s.loggedIn && !_publicRoutes.contains(loc)) return '/welcome';
+      if (s.loggedIn && ['/welcome', '/login', '/signup'].contains(loc)) return '/map';
+      // Client-side convenience only — RLS is the real guard.
+      if (loc.startsWith('/admin') && !s.isAdmin) return '/map';
+      if ((loc == '/work' || loc == '/job') && s.role != UserRole.mechanic) return '/map';
       return null;
     },
+    errorBuilder: (ctx, state) => const NotFoundScreen(),
     routes: [
       GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
-      GoRoute(path: '/role', builder: (_, __) => const RoleScreen()),
+      GoRoute(path: '/signup', builder: (_, __) => const SignupScreen()),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
-      ShellRoute(
-        builder: (ctx, state, child) => AppShell(child: child),
-        routes: [
-          GoRoute(path: '/map', builder: (_, __) => const MapScreen()),
-          GoRoute(path: '/mechanics', builder: (_, __) => const DirectoryScreen()),
-          GoRoute(path: '/tow', builder: (_, __) => const TowScreen()),
-          GoRoute(path: '/market', builder: (_, __) => const MarketScreen()),
-          GoRoute(path: '/history', builder: (_, __) => const HistoryScreen()),
-          GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen()),
+      StatefulShellRoute.indexedStack(
+        builder: (ctx, state, shell) => AppShell(shell: shell),
+        branches: [
+          StatefulShellBranch(routes: [GoRoute(path: '/map', builder: (_, __) => const MapScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/masters', builder: (_, __) => const MastersScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/tow', builder: (_, __) => const TowScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/market', builder: (_, __) => const MarketScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen())]),
         ],
       ),
       GoRoute(path: '/sos/new', builder: (_, __) => const SosFormScreen()),
       GoRoute(path: '/sos/track', builder: (_, __) => const SosTrackScreen()),
-      GoRoute(path: '/crash', builder: (_, __) => const CrashScreen()),
+      GoRoute(path: '/sos/view/:id', builder: (_, st) => SosViewScreen(id: st.pathParameters['id']!)),
+      GoRoute(path: '/crash', builder: (_, st) => CrashScreen(test: st.uri.queryParameters['test'] == '1')),
       GoRoute(path: '/call/new', builder: (_, __) => const CallMechanicScreen()),
       GoRoute(path: '/call/track', builder: (_, __) => const OrderTrackScreen()),
-      GoRoute(path: '/mechanic/inbox', builder: (_, __) => const MechanicInboxScreen()),
-      GoRoute(path: '/mechanic/register', builder: (_, __) => const MechanicRegisterScreen()),
+      GoRoute(path: '/work', builder: (_, __) => const WorkScreen()),
+      GoRoute(path: '/job', builder: (_, __) => const JobScreen()),
+      GoRoute(path: '/mechanic/edit', builder: (_, __) => const MechanicEditScreen()),
       GoRoute(path: '/tow/edit', builder: (_, __) => const TowEditScreen()),
+      GoRoute(path: '/tow-list', builder: (_, __) => const TowListScreen()),
       GoRoute(path: '/garage', builder: (_, __) => const GarageScreen()),
+      GoRoute(path: '/activity', builder: (_, __) => const ActivityScreen()),
       GoRoute(path: '/notifs', builder: (_, __) => const NotifsScreen()),
+      GoRoute(path: '/contacts', builder: (_, __) => const ContactsScreen()),
+      GoRoute(path: '/my-listings', builder: (_, __) => const MyListingsScreen()),
+      GoRoute(path: '/listing/new', builder: (_, __) => const ListingEditScreen()),
+      GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),
+      GoRoute(path: '/listing/:id', builder: (_, st) => ListingDetailScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
-      GoRoute(path: '/garage-page/:id', builder: (ctx, st) => GaragePageScreen(id: st.pathParameters['id']!)),
-      GoRoute(path: '/listing/:id', builder: (ctx, st) => ListingDetailScreen(id: st.pathParameters['id']!)),
+      GoRoute(path: '/mechanic/:id', builder: (_, st) => MechanicDetailScreen(id: st.pathParameters['id']!)),
+      GoRoute(path: '/tow/:id', builder: (_, st) => TowDetailScreen(id: st.pathParameters['id']!)),
     ],
   );
 }
 
-class AppShell extends ConsumerWidget {
-  final Widget child;
-  const AppShell({super.key, required this.child});
+/// Bottom tab bar (demo `nav.tabs`): 5 tabs, line icons, amber indicator,
+/// red badge with nearby SOS count on the map tab.
+class AppShell extends ConsumerStatefulWidget {
+  final StatefulNavigationShell shell;
+  const AppShell({super.key, required this.shell});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(() => ref.read(liveSyncProvider).start());
+    notifRoute.addListener(_onNotifRoute);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onNotifRoute());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    notifRoute.removeListener(_onNotifRoute);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ref.read(liveSyncProvider).refreshAll();
+  }
+
+  void _onNotifRoute() {
+    final r = notifRoute.value;
+    if (r == null || !mounted) return;
+    notifRoute.value = null;
+    tabRoutes.contains(r) ? context.go(r) : context.push(r);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final loc = GoRouterState.of(context).matchedLocation;
-    final tabs = [
-      ('/map', Icons.map_outlined, l.t('map')),
-      ('/mechanics', Icons.build_outlined, l.t('mechanics')),
-      ('/tow', Icons.local_shipping_outlined, l.t('tow')),
-      ('/market', Icons.storefront_outlined, l.t('market')),
-      ('/profile', Icons.person_outline, l.t('profile')),
-    ];
-    final idx = tabs.indexWhere((t) => loc.startsWith(t.$1));
+    final sosCount = ref.watch(sosFeedProvider).length;
+    ref.listen<bool>(crashAlertProvider, (prev, next) {
+      if (next) {
+        ref.read(crashAlertProvider.notifier).state = false;
+        context.push('/crash');
+      }
+    });
+    const tabs = [('map', 'tab_map'), ('wrench', 'tab_masters'), ('truck', 'tab_tow'), ('tag', 'tab_market'), ('user', 'tab_me')];
+    final cur = widget.shell.currentIndex;
+    final p = context.ym;
     return Scaffold(
-      body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: idx < 0 ? 0 : idx,
-        onDestinationSelected: (i) => context.go(tabs[i].$1),
-        destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.$2), label: t.$3)],
+      body: widget.shell,
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(color: p.surface, border: Border(top: BorderSide(color: p.line))),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            for (var i = 0; i < tabs.length; i++)
+              Expanded(
+                child: Semantics(
+                  selected: cur == i,
+                  button: true,
+                  label: l.t(tabs[i].$2),
+                  child: InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.shell.goBranch(i, initialLocation: i == cur);
+                    },
+                    child: Stack(clipBehavior: Clip.none, alignment: Alignment.topCenter, children: [
+                      if (cur == i)
+                        FractionallySizedBox(
+                          widthFactor: .44,
+                          child: Container(
+                            height: 3,
+                            decoration: BoxDecoration(
+                                color: p.accent, borderRadius: const BorderRadius.vertical(bottom: Radius.circular(3))),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(2, 9, 2, 10),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          YmGlyph(tabs[i].$1, size: 24, color: cur == i ? p.ink : p.muted),
+                          const SizedBox(height: 3),
+                          Text(l.t(tabs[i].$2),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .3, color: cur == i ? p.ink : p.muted)),
+                        ]),
+                      ),
+                      if (i == 0 && sosCount > 0)
+                        Positioned(
+                          top: 5,
+                          left: 0,
+                          right: 0,
+                          child: Align(
+                            alignment: const Alignment(.35, 0),
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(color: p.sos, borderRadius: BorderRadius.circular(9)),
+                              child: Text('$sosCount',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: p.onSos, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                        ),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        ),
       ),
     );
   }

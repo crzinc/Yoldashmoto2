@@ -1,164 +1,664 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/geo.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/repo.dart';
+import '../core/services.dart';
 import '../core/store.dart';
+import '../core/theme.dart';
 import '../core/widgets.dart';
 
-class DirectoryScreen extends ConsumerStatefulWidget {
-  const DirectoryScreen({super.key});
-  @override
-  ConsumerState<DirectoryScreen> createState() => _DState();
+/// Selected service filter on the Masters tab (set from SOS sheets).
+final servicesFilterProvider = StateProvider<String?>((_) => null);
+
+Future<void> _copyPhone(BuildContext context, L10n l, String? phone) async {
+  if (phone == null) return;
+  await Clipboard.setData(ClipboardData(text: phone));
+  if (context.mounted) ymToast(context, '${l.t('copied')}: ${fmtPhone(phone)}');
 }
 
-class _DState extends ConsumerState<DirectoryScreen> {
-  String? filter;
-  @override
-  Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
-    final mechs = [...ref.watch(mechanicsProvider)]..sort((a, b) => a.distKm.compareTo(b.distKm));
-    final list = filter == null ? mechs : mechs.where((m) => m.services.contains(filter)).toList();
-    return YmScaffold(
-      title: l.t('mechanics'),
-      actions: [IconButton(icon: const Icon(Icons.add_business_outlined), onPressed: () => context.push('/mechanic/register'), tooltip: l.t('becomeMechanic'))],
-      body: Column(children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal, padding: const EdgeInsets.all(12),
-          child: Row(children: [
-            for (final p in L10n.problems)
-              Padding(padding: const EdgeInsets.only(right: 8),
-                child: YmChip(label: p.$2[l.lang] ?? p.$2['en']!, selected: filter == p.$1, onTap: () => setState(() => filter = filter == p.$1 ? null : p.$1))),
-          ]),
-        ),
-        Expanded(
-          child: ListView(children: [
-            for (final m in list)
-              YmCard(
-                onTap: () => context.push('/garage-page/${m.id}'),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Expanded(child: Text('${m.verified ? '✓ ' : ''}${m.name}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-                    Stars(m.rating),
-                  ]),
-                  Text('${m.distKm} km · ${m.area ?? ''} · ${m.online ? l.t('online') : l.t('offline')} · ${m.availableNow ? l.t('availableNow') : 'Busy'}'),
-                  Text(m.services.join(' · ')),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)), onPressed: () => launchUrl(Uri.parse('tel:${m.phone}')), child: Text(l.t('call')))),
-                    const SizedBox(width: 8),
-                    Expanded(child: OutlinedButton(onPressed: () {}, child: Text(l.t('navigate')))),
-                  ]),
-                ]),
-              ),
-          ]),
-        ),
-      ]),
-    );
-  }
-}
+// ═════════════════════════ Masters tab ═════════════════════════
 
-class GaragePageScreen extends ConsumerWidget {
-  final String id;
-  const GaragePageScreen({super.key, required this.id});
+class MastersScreen extends ConsumerWidget {
+  const MastersScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
-    final mechs = ref.watch(mechanicsProvider);
-    final m = mechs.firstWhere((e) => e.id == id, orElse: () => mechs.first);
-    return YmScaffold(
-      title: m.name,
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        YmCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [Expanded(child: Text(m.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900))), Stars(m.rating)]),
-          Text('${m.area} · 09:00–21:00 · ${l.t('availableNow')}'),
-          Text('Services: ${m.services.join(', ')}'),
-          const Text('Reviews: ★★★★★ “Fast, fair price” (only recorded calls/orders can rate)'),
-        ])),
-        FilledButton(onPressed: () => launchUrl(Uri.parse('tel:${m.phone}')), child: Text(l.t('call'))),
+    final filter = ref.watch(servicesFilterProvider);
+    final async = ref.watch(mechanicsProvider);
+    final role = ref.watch(sessionProvider.select((s) => s.role));
+    final all = async.valueOrNull ?? const <MechanicInfo>[];
+    final list = all.where((m) => filter == null || m.services.contains(filter)).toList();
+    final svcs = {...L10n.serviceIds, ...all.expand((m) => m.services)}.toList();
+
+    return YmPage(
+      title: l.t('mastersTitle'),
+      subtitle: l.t('mastersSub'),
+      onRefresh: () async => ref.invalidate(mechanicsProvider),
+      header: YmChipBar(chips: [
+        YmChip(label: l.t('all'), selected: filter == null, onTap: () => ref.read(servicesFilterProvider.notifier).state = null),
+        for (final s in svcs)
+          YmChip(label: l.problemName(s), selected: filter == s, onTap: () => ref.read(servicesFilterProvider.notifier).state = s),
       ]),
-    );
-  }
-}
-
-class TowScreen extends ConsumerStatefulWidget {
-  const TowScreen({super.key});
-  @override
-  ConsumerState<TowScreen> createState() => _TowState();
-}
-
-class _TowState extends ConsumerState<TowScreen> {
-  @override
-  Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
-    final tows = [...ref.watch(towProvider)]..sort((a, b) => a.distKm.compareTo(b.distKm));
-    return YmScaffold(
-      title: l.t('tow'),
-      actions: [IconButton(icon: const Icon(Icons.add), onPressed: () => context.push('/tow/edit'), tooltip: l.t('becomeTow'))],
-      body: ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
-        for (final t in tows)
-          YmCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [Expanded(child: Text('${t.verified ? '✓ ' : ''}${t.name}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))), Stars(t.rating)]),
-              Text('${t.distKm} km · ${t.availableNow ? l.t('availableNow') : 'Busy'}'),
-              for (final p in t.priceLines) Text('• $p'),
-              const SizedBox(height: 8),
+      children: [
+        if (role == UserRole.mechanic)
+          YmCta(text: l.t('workCtaText'), button: l.t('workCtaBtn'), onTap: () => context.push('/work'))
+        else ...[
+          YmCta(text: l.t('callCtaText'), button: l.t('callCtaBtn'), onTap: () => context.push('/call/new')),
+          if (role == UserRole.rider)
+            YmCard(children: [
               Row(children: [
-                Expanded(child: FilledButton(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)), onPressed: () => launchUrl(Uri.parse('tel:${t.phone}')), child: Text(l.t('call')))),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton(onPressed: () => context.push('/tow/edit'), child: Text(l.t('save')))),
+                Expanded(child: Text(l.t('joinCta'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
+                const SizedBox(width: 12),
+                YmBtn(l.t('joinAsMaster'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterForm(context)),
               ]),
             ]),
-          ),
-        Padding(padding: const EdgeInsets.all(16), child: Text(l.t('tow') + ': paid directly, outside the app.', textAlign: TextAlign.center)),
-      ]),
+        ],
+        if (async.isLoading && !async.hasValue)
+          for (var i = 0; i < 3; i++) const YmSkeleton(height: 150)
+        else if (async.hasError && !async.hasValue)
+          YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(mechanicsProvider))
+        else if (list.isEmpty)
+          YmEmptyBox(l.t('noMasterSvc'))
+        else
+          for (final m in list) MasterCard(m: m),
+      ],
     );
   }
 }
 
-class TowEditScreen extends ConsumerStatefulWidget {
-  const TowEditScreen({super.key});
+/// Demo masters `article.card`.
+class MasterCard extends ConsumerWidget {
+  final MechanicInfo m;
+  const MasterCard({super.key, required this.m});
   @override
-  ConsumerState<TowEditScreen> createState() => _TEState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final mine = m.ownerId != null && m.ownerId == myUid;
+    return YmCard(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: m.name),
+            if (mine) const WidgetSpan(child: SizedBox(width: 6)),
+            if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
+          ]), style: context.text.titleLarge),
+        ),
+        Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
+      ]),
+      YmMeta([m.area, m.hours, '★ ${m.rating.toStringAsFixed(1)}', if (m.online) l.t('online')]),
+      Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        YmBtn(l.t('call'), small: true, onTap: () => callPhone(m.phone)),
+        YmBtn(l.t('findTow'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowListSheet(context)),
+        YmBtn(l.t('more'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m)),
+      ]),
+    ]);
+  }
 }
 
-class _TEState extends ConsumerState<TowEditScreen> {
-  final name = TextEditingController(text: 'My MotoEvak');
-  final truck = TextEditingController(text: 'moto platform');
-  final area = TextEditingController(text: 'Baku');
-  final prices = TextEditingController(text: 'City: 25–35 ₼\nNight: 40 ₼');
-  final hours = TextEditingController(text: '00:00–24:00');
-  bool avail = true;
+Future<void> showMasterSheet(BuildContext context, MechanicInfo m) => showYmSheet(context, MasterSheet(m: m));
+
+/// Demo `masterSheet()`.
+class MasterSheet extends ConsumerWidget {
+  final MechanicInfo m;
+  const MasterSheet({super.key, required this.m});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    return YmSheetBody(children: [
+      Text(m.name, style: context.text.headlineSmall),
+      YmKv([
+        (l.t('area'), m.area),
+        (l.t('distance'), fmtKm(m.distKm)),
+        (l.t('hours'), m.hours),
+        (l.t('rating'), '★ ${m.rating.toStringAsFixed(1)}${m.ordersDone > 0 ? ' · ${l.n('ordersDone', m.ordersDone)}' : ''}'),
+        (l.t('phone'), fmtPhone(m.phone)),
+      ]),
+      Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
+      if (m.note?.isNotEmpty == true) Text(m.note!, style: context.text.bodyLarge),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        YmBtn(l.t('call'), onTap: () => callPhone(m.phone)),
+        if (m.point != null) YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, onTap: () => openNav(m.point!, waze: true)),
+        YmBtn(l.t('findTow'), kind: YmBtnKind.ghost, onTap: () {
+          Navigator.of(context).maybePop();
+          showTowListSheet(context);
+        }),
+      ]),
+      _Reviews(mechanicId: m.id),
+    ]);
+  }
+}
+
+class MechanicDetailScreen extends ConsumerWidget {
+  final String id;
+  const MechanicDetailScreen({super.key, required this.id});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(mechanicsProvider);
+    final m = async.valueOrNull?.where((e) => e.id == id).firstOrNull;
+    return YmSheetPage(
+      child: m == null
+          ? Center(child: async.isLoading ? const YmSpinner() : YmEmpty(l.t('notFound')))
+          : MasterSheet(m: m),
+    );
+  }
+}
+
+class _Reviews extends ConsumerWidget {
+  final String? mechanicId, towId;
+  const _Reviews({this.mechanicId, this.towId});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: Repo.reviewsFor(mechanicId: mechanicId, towId: towId),
+      builder: (_, snap) {
+        final list = snap.data ?? const [];
+        if (list.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          YmLbl(l.t('reviews')),
+          const SizedBox(height: 8),
+          for (final r in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: YmCard(gap: 4, children: [
+                Text('★' * ((r['stars'] as num?)?.toInt() ?? 5), style: TextStyle(color: context.ym.accent)),
+                if ((r['text'] as String?)?.isNotEmpty == true) Text(r['text'] as String),
+              ]),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+// ═════════════════════════ Tow tab ═════════════════════════
+
+class TowScreen extends ConsumerWidget {
+  const TowScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(towProvider);
+    final mine = ref.watch(myTowProvider).valueOrNull;
+    final list = async.valueOrNull ?? const <TowInfo>[];
+    return YmPage(
+      title: l.t('towTitle'),
+      subtitle: l.t('towSub'),
+      onRefresh: () async {
+        ref.invalidate(towProvider);
+        ref.invalidate(myTowProvider);
+      },
+      children: [
+        YmCta(
+          text: mine == null ? l.t('towCtaNew') : (mine.verified ? l.t('towCtaMine') : l.t('towCtaReview')),
+          button: mine == null ? l.t('openPage') : l.t('editMyPage'),
+          onTap: () => showTowForm(context),
+        ),
+        YmLbl(l.t('nearTowsLbl')),
+        if (async.isLoading && !async.hasValue)
+          for (var i = 0; i < 3; i++) const YmSkeleton(height: 140)
+        else if (async.hasError && !async.hasValue)
+          YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(towProvider))
+        else if (list.isEmpty)
+          YmEmptyBox(l.t('noTows'))
+        else
+          for (final t in list) TowCard(t: t),
+        YmNote(l.t('towPayNote')),
+      ],
+    );
+  }
+}
+
+/// Demo `towCard()`.
+class TowCard extends ConsumerWidget {
+  final TowInfo t;
+  const TowCard({super.key, required this.t});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final mine = t.ownerId != null && t.ownerId == myUid;
+    return YmCard(children: [
+      Row(children: [
+        const TruckTile(),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text.rich(TextSpan(children: [
+              TextSpan(text: t.name),
+              if (mine) const WidgetSpan(child: SizedBox(width: 6)),
+              if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
+            ]), style: context.text.titleLarge),
+            YmMeta([if (t.truckType != null) l.t('truck_${t.truckType}'), t.area]),
+          ]),
+        ),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(fmtKm(t.distKm), style: ymDisplay(context, 21)),
+          const SizedBox(height: 4),
+          YmStatusPill(t.availableNow ? l.t('availableNow') : l.t('busy'), kind: t.availableNow ? YmPillKind.free : YmPillKind.busy),
+        ]),
+      ]),
+      if (t.priceLines.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [for (final p in t.priceLines) YmTag(p)]),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        YmBtn(fmtPhone(t.phone), emoji: '📞', small: true, kind: YmBtnKind.accent, onTap: () => callPhone(t.phone)),
+        YmBtn(l.t('pageBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowSheet(context, t)),
+      ]),
+    ]);
+  }
+}
+
+Future<void> showTowSheet(BuildContext context, TowInfo t) => showYmSheet(context, TowSheet(t: t));
+
+/// Demo `towSheet()`: prices, details, big phone, call/copy.
+class TowSheet extends ConsumerWidget {
+  final TowInfo t;
+  const TowSheet({super.key, required this.t});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final mine = t.ownerId != null && t.ownerId == myUid;
+    return YmSheetBody(children: [
+      Row(children: [
+        const TruckTile(),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t.name, style: context.text.headlineSmall),
+            const SizedBox(height: 4),
+            YmStatusPill(t.availableNow ? l.t('availableNow') : l.t('busy'), kind: t.availableNow ? YmPillKind.free : YmPillKind.busy),
+          ]),
+        ),
+      ]),
+      if (t.priceLines.isNotEmpty)
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          YmLbl(l.t('prices')),
+          const SizedBox(height: 6),
+          YmCard(gap: 6, children: [
+            for (final p in t.priceLines) Text(p, style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+          ]),
+        ]),
+      YmKv([
+        (l.t('truck'), t.truckType == null ? null : l.t('truck_${t.truckType}')),
+        (l.t('area'), t.area),
+        (l.t('hours'), t.hours),
+        (l.t('distance'), fmtKm(t.distKm)),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('phone')),
+        const SizedBox(height: 4),
+        SelectableText(fmtPhone(t.phone), style: ymDisplay(context, 30)),
+      ]),
+      Row(children: [
+        Expanded(child: YmBtn(l.t('call'), emoji: '📞', kind: YmBtnKind.accent, block: true, onTap: () => callPhone(t.phone))),
+        const SizedBox(width: 8),
+        YmBtn(l.t('copy'), kind: YmBtnKind.ghost, onTap: () => _copyPhone(context, l, t.phone)),
+        if (mine) ...[
+          const SizedBox(width: 8),
+          YmBtn(l.t('edit'), kind: YmBtnKind.ghost, onTap: () {
+            Navigator.of(context).maybePop();
+            showTowForm(context);
+          }),
+        ],
+      ]),
+      Text(l.t('agreeDirect'), style: TextStyle(fontSize: 13, color: context.muted)),
+      _Reviews(towId: t.id),
+    ]);
+  }
+}
+
+class TowDetailScreen extends ConsumerWidget {
+  final String id;
+  const TowDetailScreen({super.key, required this.id});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(towProvider);
+    final t = async.valueOrNull?.where((e) => e.id == id).firstOrNull;
+    return YmSheetPage(
+      child: t == null ? Center(child: async.isLoading ? const YmSpinner() : YmEmpty(l.t('notFound'))) : TowSheet(t: t),
+    );
+  }
+}
+
+Future<void> showTowListSheet(BuildContext context) => showYmSheet(context, const TowListSheet());
+
+/// Demo `towListSheet()`.
+class TowListSheet extends ConsumerWidget {
+  const TowListSheet({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(towProvider);
+    final list = async.valueOrNull ?? const <TowInfo>[];
+    return YmSheetBody(children: [
+      Text(l.t('nearTowsLbl'), style: context.text.headlineSmall),
+      Text(l.t('nearTowsSub'), style: TextStyle(fontSize: 13, color: context.muted)),
+      if (async.isLoading && !async.hasValue)
+        const Center(child: YmSpinner())
+      else if (list.isEmpty)
+        YmEmptyBox(l.t('noTows'))
+      else
+        for (final t in list) TowCard(t: t),
+    ]);
+  }
+}
+
+class TowListScreen extends StatelessWidget {
+  const TowListScreen({super.key});
+  @override
+  Widget build(BuildContext context) => const YmSheetPage(child: TowListSheet());
+}
+
+// ═════════════════════════ Tow page form ═════════════════════════
+
+Future<void> showTowForm(BuildContext context) => showYmSheet(context, const TowForm());
+
+class TowEditScreen extends StatelessWidget {
+  const TowEditScreen({super.key});
+  @override
+  Widget build(BuildContext context) => const YmSheetPage(child: TowForm(asPage: true));
+}
+
+/// Demo `towForm()`: name, phone, truck chips, area, editable price lines,
+/// hours, note, availability.
+class TowForm extends ConsumerStatefulWidget {
+  final bool asPage;
+  const TowForm({super.key, this.asPage = false});
+  @override
+  ConsumerState<TowForm> createState() => _TowFormState();
+}
+
+class _TowFormState extends ConsumerState<TowForm> {
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final area = TextEditingController();
+  final hours = TextEditingController();
+  final List<TextEditingController> prices = [];
+  String truck = 'platform';
+  bool free = true;
+  String? id;
+  bool loaded = false, saving = false;
+
+  @override
+  void dispose() {
+    for (final c in [name, phone, area, hours, ...prices]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _fill(TowInfo? t, L10n l) {
+    if (loaded) return;
+    loaded = true;
+    if (t == null) {
+      phone.text = fmtPhone(ref.read(profilePhoneProvider));
+      prices.addAll([TextEditingController(text: '${l.t('inCity')}: '), TextEditingController(text: '${l.t('outCity')}: ')]);
+      return;
+    }
+    id = t.id;
+    name.text = t.name;
+    phone.text = fmtPhone(t.phone);
+    area.text = t.area ?? '';
+    hours.text = t.hours ?? '';
+    truck = t.truckType ?? 'platform';
+    free = t.availableNow;
+    prices.addAll(t.priceLines.map((e) => TextEditingController(text: e)));
+    if (prices.isEmpty) prices.add(TextEditingController());
+  }
+
+  void _close() => widget.asPage ? (context.canPop() ? context.pop() : context.go('/tow')) : Navigator.of(context).pop();
+
+  Future<void> _save() async {
+    final l = ref.read(l10nProvider);
+    final clean = prices.map((c) => c.text.trim()).where((p) => p.isNotEmpty && !RegExp(r':\s*$').hasMatch(p)).toList();
+    if (name.text.trim().isEmpty) return ymToast(context, l.t('errCompany'));
+    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
+    if (clean.isEmpty) return ymToast(context, l.t('needOnePrice'));
+    setState(() => saving = true);
+    final ok = await Repo.saveTowProfile(
+      id: id,
+      name: name.text.trim(),
+      truckType: truck,
+      area: area.text.trim(),
+      priceLines: clean,
+      hours: hours.text.trim(),
+      phone: normalizePhone(phone.text),
+      available: free,
+      at: ref.read(locationProvider),
+    );
+    if (!mounted) return;
+    setState(() => saving = false);
+    if (!ok) return ymToast(context, l.t('errGeneric'));
+    if (ref.read(sessionProvider).role != UserRole.tow) ref.read(sessionProvider.notifier).setRole(UserRole.tow);
+    ref.invalidate(myTowProvider);
+    ref.invalidate(towProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    _close();
+    messenger.showSnackBar(SnackBar(content: Text(l.t(id == null ? 'pageOpened' : 'pageUpdated'))));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    return YmScaffold(
-      title: l.t('becomeTow'),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        YmField(hint: 'name / company', ctrl: name),
-        const SizedBox(height: 8),
-        YmField(hint: 'truck type', ctrl: truck),
-        const SizedBox(height: 8),
-        YmField(hint: 'area', ctrl: area),
-        const SizedBox(height: 8),
-        YmField(hint: l.t('priceLines'), ctrl: prices, maxLines: 3),
-        const SizedBox(height: 8),
-        YmField(hint: l.t('workingHours'), ctrl: hours),
-        SwitchListTile(value: avail, onChanged: (v) => setState(() => avail = v), title: Text(l.t('availableNow'))),
-        FilledButton(
-          onPressed: () {
-            ref.read(towProvider.notifier).state = [
-              ...ref.read(towProvider),
-              TowInfo(id: nid(), name: name.text, distKm: 0.5, rating: 5.0, priceLines: prices.text.split('\n'), availableNow: avail, verified: false, phone: '+994 50 000 00 00', area: area.text),
-            ];
-            context.pop();
-          },
-          child: Text(l.t('save')),
+    final async = ref.watch(myTowProvider);
+    if (async.isLoading && !loaded) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
+    _fill(async.valueOrNull, l);
+    return YmSheetBody(children: [
+      Text(id == null ? l.t('towFormTitleNew') : l.t('towFormTitleEdit'), style: context.text.headlineSmall),
+      Text(l.t('towFormSub'), style: TextStyle(fontSize: 13, color: context.muted)),
+      if (async.valueOrNull case final t? when !t.verified) YmNotice(l.t('towUnderReview'), tone: YmTone.warn),
+      YmField(label: l.t('nameCompany'), hint: l.t('towNameHint'), ctrl: name, maxLength: 40),
+      YmField(label: l.t('phone'), hint: '+994 50 000 00 00', ctrl: phone, keyboard: TextInputType.phone, maxLength: 20),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('truckKind')),
+        const SizedBox(height: 6),
+        YmSegmented<String>(
+          value: truck,
+          onChanged: (v) => setState(() => truck = v),
+          options: [for (final k in ['platform', 'van', 'universal']) (k, l.t('truck_$k'))],
         ),
-        const Text('Verification by admin (truck docs) before going public.', textAlign: TextAlign.center),
       ]),
+      YmField(label: l.t('workArea'), hint: l.t('workAreaHint'), ctrl: area, maxLength: 50),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        YmLbl(l.t('pricesAny')),
+        const SizedBox(height: 6),
+        for (var i = 0; i < prices.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Expanded(child: YmField(hint: l.t('priceLineHint'), ctrl: prices[i], maxLength: 50)),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(44, 44)),
+                  onPressed: () => setState(() => prices.removeAt(i).dispose()),
+                  child: Text('×', style: TextStyle(fontSize: 18, color: context.muted)),
+                ),
+              ),
+            ]),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: YmBtn(l.t('addPriceLine'), kind: YmBtnKind.ghost, small: true, onTap: () => setState(() => prices.add(TextEditingController()))),
+        ),
+      ]),
+      YmField(label: l.t('hours'), hint: '24/7', ctrl: hours, maxLength: 30),
+      YmCard(children: [
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.t('freeSwitch'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(l.t('freeSwitchSub'), style: TextStyle(fontSize: 13, color: context.muted)),
+            ]),
+          ),
+          Switch(value: free, onChanged: (v) => setState(() => free = v)),
+        ]),
+      ]),
+      YmBtn(id == null ? l.t('openPage') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
+      YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
+    ]);
+  }
+}
+
+// ═════════════════════════ Master page form ═════════════════════════
+
+Future<void> showMasterForm(BuildContext context) => showYmSheet(context, const MasterForm());
+
+/// Demo `ustaEdit()`: name, phone, area, hours, service chips incl. custom
+/// ones with ×, note. Also used for joining as a mechanic.
+class MasterForm extends ConsumerStatefulWidget {
+  final bool asPage;
+  const MasterForm({super.key, this.asPage = false});
+  @override
+  ConsumerState<MasterForm> createState() => _MasterFormState();
+}
+
+class _MasterFormState extends ConsumerState<MasterForm> {
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final area = TextEditingController();
+  final hours = TextEditingController();
+  final note = TextEditingController();
+  final newSvc = TextEditingController();
+  final Set<String> sel = {};
+  final List<String> custom = [];
+  String kind = 'garage';
+  String? id;
+  bool loaded = false, saving = false;
+
+  @override
+  void dispose() {
+    for (final c in [name, phone, area, hours, note, newSvc]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _fill(MechProfile? mp) {
+    if (loaded) return;
+    loaded = true;
+    if (mp == null) {
+      name.text = ref.read(profileNameProvider);
+      phone.text = fmtPhone(ref.read(profilePhoneProvider));
+      return;
+    }
+    id = mp.id;
+    kind = mp.kind;
+    name.text = mp.displayName;
+    phone.text = fmtPhone(mp.phone);
+    area.text = mp.area ?? '';
+    hours.text = mp.hours ?? '';
+    note.text = mp.note ?? '';
+    sel.addAll(mp.services);
+    custom.addAll(mp.services.where((s) => !L10n.serviceIds.contains(s)));
+  }
+
+  void _addNew(L10n l) {
+    final v = newSvc.text.trim();
+    if (v.isEmpty) return;
+    final exists = [...L10n.serviceIds, ...custom].where((s) => l.problemName(s).toLowerCase() == v.toLowerCase()).firstOrNull;
+    setState(() {
+      if (exists != null) {
+        sel.add(exists);
+      } else {
+        custom.add(v);
+        sel.add(v);
+      }
+      newSvc.clear();
+    });
+  }
+
+  void _close() => widget.asPage ? (context.canPop() ? context.pop() : context.go('/masters')) : Navigator.of(context).pop();
+
+  Future<void> _save() async {
+    final l = ref.read(l10nProvider);
+    if (name.text.trim().isEmpty) return ymToast(context, l.t('errName'));
+    if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
+    if (sel.isEmpty) return ymToast(context, l.t('needOneService'));
+    setState(() => saving = true);
+    final order = [...L10n.serviceIds, ...custom].where(sel.contains).toList();
+    final ok = await Repo.saveMechanicProfile(
+      id: id,
+      kind: kind,
+      displayName: name.text.trim(),
+      services: order,
+      area: area.text.trim(),
+      hours: hours.text.trim(),
+      phone: normalizePhone(phone.text),
+      note: note.text.trim(),
+      addr: kind == 'mobile' ? null : ref.read(locationProvider),
     );
+    if (!mounted) return;
+    setState(() => saving = false);
+    if (!ok) return ymToast(context, l.t('errGeneric'));
+    if (ref.read(sessionProvider).role != UserRole.mechanic) ref.read(sessionProvider.notifier).setRole(UserRole.mechanic);
+    ref.invalidate(myMechProvider);
+    ref.invalidate(mechanicsProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    _close();
+    messenger.showSnackBar(SnackBar(content: Text(l.t(id == null ? 'sentForReview' : 'masterUpdated'))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(myMechProvider);
+    if (async.isLoading && !loaded) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
+    _fill(async.valueOrNull);
+    return YmSheetBody(children: [
+      Text(id == null ? l.t('joinAsMaster') : l.t('myMasterPage'), style: context.text.headlineSmall),
+      if (async.valueOrNull case final mp? when !mp.approved)
+        YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: YmTone.warn),
+      YmField(label: l.t('garageName'), hint: l.t('garageHint'), ctrl: name, maxLength: 40),
+      YmField(label: l.t('phone'), hint: '+994 50 000 00 00', ctrl: phone, keyboard: TextInputType.phone, maxLength: 20),
+      YmField(label: l.t('area'), hint: l.t('areaHintDemo'), ctrl: area, maxLength: 50),
+      YmField(label: l.t('hours'), hint: l.t('hoursHint'), ctrl: hours, maxLength: 30),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('mechKind')),
+        const SizedBox(height: 6),
+        YmSegmented<String>(
+          value: kind,
+          onChanged: (v) => setState(() => kind = v),
+          options: [for (final k in ['garage', 'mobile', 'both']) (k, l.t('kind_$k'))],
+        ),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        YmLbl(l.t('servicesPick')),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final s in L10n.serviceIds)
+            YmChip(label: l.problemName(s), selected: sel.contains(s), onTap: () => setState(() => sel.contains(s) ? sel.remove(s) : sel.add(s))),
+          for (final s in custom)
+            YmChip(
+              label: s,
+              selected: sel.contains(s),
+              onTap: () => setState(() => sel.contains(s) ? sel.remove(s) : sel.add(s)),
+              onRemove: () => setState(() {
+                custom.remove(s);
+                sel.remove(s);
+              }),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: YmField(hint: l.t('newServiceHint'), ctrl: newSvc, maxLength: 30, onSubmitted: (_) => _addNew(l))),
+          const SizedBox(width: 8),
+          YmBtn(l.t('add'), onTap: () => _addNew(l)),
+        ]),
+      ]),
+      YmField(label: l.t('note'), hint: l.t('masterNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
+      if (id == null) YmNote(l.t('reviewNotice')),
+      YmBtn(id == null ? l.t('submitReview') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
+      YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
+    ]);
   }
 }

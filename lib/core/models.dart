@@ -18,6 +18,41 @@ enum OrderStatus {
   dispute,
 }
 
+extension OrderStatusX on OrderStatus {
+  /// Order still needs attention from rider or mechanic.
+  bool get isLive => const {
+        OrderStatus.created,
+        OrderStatus.searching,
+        OrderStatus.accepted,
+        OrderStatus.onTheWay,
+        OrderStatus.arrived,
+        OrderStatus.inProgress,
+        OrderStatus.completed,
+      }.contains(this);
+
+  bool get hasMechanic => const {
+        OrderStatus.accepted,
+        OrderStatus.onTheWay,
+        OrderStatus.arrived,
+        OrderStatus.inProgress,
+        OrderStatus.completed,
+      }.contains(this);
+
+  static OrderStatus parse(String? s) {
+    for (final v in OrderStatus.values) {
+      if (v.name == s) return v;
+    }
+    return OrderStatus.searching;
+  }
+}
+
+SosStatus parseSosStatus(String? s) {
+  for (final v in SosStatus.values) {
+    if (v.name == s) return v;
+  }
+  return SosStatus.active;
+}
+
 class Bike {
   final String id, make, model;
   final int year;
@@ -31,11 +66,19 @@ class Bike {
       this.cc,
       this.plate,
       this.color});
-  String get title => '$make $model · $year';
+  String get title => '$make $model';
+  String get subtitle => [
+        '$year',
+        if (cc != null) '$cc cc',
+        if (plate != null && plate!.isNotEmpty) plate,
+        if (color != null && color!.isNotEmpty) color,
+      ].join(' · ');
 }
 
 class SosEvent {
   final String id, problemId;
+  final String? senderId;
+  final List<String> problemIds;
   final String? comment, landmark;
   final bool canMove;
   final LatLng point;
@@ -43,9 +86,12 @@ class SosEvent {
   final SosStatus status;
   final int responders;
   final double? distKm;
+  final List<String> photos;
   const SosEvent({
     required this.id,
     required this.problemId,
+    this.senderId,
+    this.problemIds = const [],
     required this.point,
     required this.createdAt,
     this.comment,
@@ -54,39 +100,105 @@ class SosEvent {
     this.status = SosStatus.active,
     this.responders = 0,
     this.distKm,
+    this.photos = const [],
   });
+
+  /// All selected problems (fallback to legacy single problemId).
+  List<String> get allProblems =>
+      problemIds.isEmpty ? [problemId] : problemIds;
+
+  bool get open =>
+      status == SosStatus.active || status == SosStatus.responded;
+
+  SosEvent copyWith({SosStatus? status, int? responders, double? distKm}) =>
+      SosEvent(
+        id: id,
+        problemId: problemId,
+        senderId: senderId,
+        problemIds: problemIds,
+        point: point,
+        createdAt: createdAt,
+        comment: comment,
+        landmark: landmark,
+        canMove: canMove,
+        status: status ?? this.status,
+        responders: responders ?? this.responders,
+        distKm: distKm ?? this.distKm,
+        photos: photos,
+      );
 }
 
 class MechanicInfo {
   final String id, name;
+  final String? ownerId;
   final double rating;
   final double distKm;
   final List<String> services;
   final bool online, availableNow, verified;
-  final String? area, phone;
+  final String kind; // mobile | garage | both
+  final String? area, phone, hours, photoUrl, note;
+  final LatLng? point;
+  final int ordersDone;
   const MechanicInfo({
     required this.id,
     required this.name,
+    this.ownerId,
     required this.rating,
     required this.distKm,
     required this.services,
     this.online = true,
     this.availableNow = true,
     this.verified = true,
+    this.kind = 'garage',
     this.area,
     this.phone,
+    this.hours,
+    this.photoUrl,
+    this.note,
+    this.point,
+    this.ordersDone = 0,
   });
+}
+
+/// Mechanic's own profile (any status), for the mechanic workspace.
+class MechProfile {
+  final String id;
+  final String status; // review|approved|rejected|suspended
+  final String? statusReason;
+  final String kind, displayName;
+  final List<String> services;
+  final String? area, hours, phone, note;
+  final bool online;
+  final double radiusKm;
+  const MechProfile({
+    required this.id,
+    required this.status,
+    this.statusReason,
+    required this.kind,
+    required this.displayName,
+    required this.services,
+    this.area,
+    this.hours,
+    this.phone,
+    this.note,
+    this.online = false,
+    this.radiusKm = 10,
+  });
+  bool get approved => status == 'approved';
 }
 
 class TowInfo {
   final String id, name;
+  final String? ownerId;
   final double distKm, rating;
   final List<String> priceLines;
   final bool availableNow, verified;
-  final String? phone, area;
+  final String? phone, area, truckType, hours;
+  final LatLng? point;
   const TowInfo({
     required this.id,
     required this.name,
+    this.ownerId,
     required this.distKm,
     required this.rating,
     required this.priceLines,
@@ -94,42 +206,152 @@ class TowInfo {
     this.verified = true,
     this.phone,
     this.area,
+    this.truckType,
+    this.hours,
+    this.point,
   });
 }
 
 class Listing {
   final String id, title, city;
+  final String? sellerId;
   final int priceAzn, year, mileage;
+  final int? cc;
   final String type; // moto | moped | scooter | electro
-  final bool vip, inspected, favorite;
-  final String? desc;
+  final bool vip, inspected;
+  final String? desc, phone, color;
+  final List<String> photos;
+  final DateTime? createdAt;
   const Listing({
     required this.id,
     required this.title,
     required this.city,
+    this.sellerId,
     required this.priceAzn,
     required this.year,
     required this.mileage,
     required this.type,
+    this.cc,
     this.vip = false,
     this.inspected = false,
-    this.favorite = false,
     this.desc,
+    this.phone,
+    this.color,
+    this.photos = const [],
+    this.createdAt,
   });
 }
 
 class MechOrder {
   final String id, problemId;
+  final List<String> problemIds;
   final OrderStatus status;
   final MechanicInfo? mechanic;
+  final String? mechanicId, riderId;
   final DateTime createdAt;
   final int priceAzn;
+  final int? priceFinal;
+  final LatLng? point;
+  final double radiusKm;
+  final String? comment, landmark, bikeTitle, cancelReason;
+  final double? distKm;
   const MechOrder({
     required this.id,
     required this.problemId,
+    this.problemIds = const [],
     required this.status,
     required this.createdAt,
     this.mechanic,
+    this.mechanicId,
+    this.riderId,
     this.priceAzn = 15,
+    this.priceFinal,
+    this.point,
+    this.radiusKm = 10,
+    this.comment,
+    this.landmark,
+    this.bikeTitle,
+    this.cancelReason,
+    this.distKm,
   });
+
+  List<String> get allProblems =>
+      problemIds.isEmpty ? [problemId] : problemIds;
+
+  MechOrder copyWith({
+    OrderStatus? status,
+    MechanicInfo? mechanic,
+    String? mechanicId,
+    int? priceFinal,
+    double? radiusKm,
+    double? distKm,
+  }) =>
+      MechOrder(
+        id: id,
+        problemId: problemId,
+        problemIds: problemIds,
+        status: status ?? this.status,
+        createdAt: createdAt,
+        mechanic: mechanic ?? this.mechanic,
+        mechanicId: mechanicId ?? this.mechanicId,
+        riderId: riderId,
+        priceAzn: priceAzn,
+        priceFinal: priceFinal ?? this.priceFinal,
+        point: point,
+        radiusKm: radiusKm ?? this.radiusKm,
+        comment: comment,
+        landmark: landmark,
+        bikeTitle: bikeTitle,
+        cancelReason: cancelReason,
+        distKm: distKm ?? this.distKm,
+      );
+}
+
+/// Name + phone of the other party in an SOS / order (server RPC).
+class Contact {
+  final String name;
+  final String? phone;
+  const Contact(this.name, this.phone);
+}
+
+/// History entry (SOS or order) for the Activity screen.
+class ActivityItem {
+  final String id, kind; // sos | order
+  final List<String> problems;
+  final String status;
+  final DateTime at;
+  final int? price;
+  const ActivityItem(
+      {required this.id,
+      required this.kind,
+      required this.problems,
+      required this.status,
+      required this.at,
+      this.price});
+}
+
+class AppUser {
+  final String id, name, phone, role;
+  final bool blocked, isAdmin;
+  final DateTime? createdAt;
+  const AppUser(
+      {required this.id,
+      required this.name,
+      required this.phone,
+      required this.role,
+      this.blocked = false,
+      this.isAdmin = false,
+      this.createdAt});
+}
+
+class Complaint {
+  final String id, refType, refId, text, status;
+  final DateTime at;
+  const Complaint(
+      {required this.id,
+      required this.refType,
+      required this.refId,
+      required this.text,
+      required this.status,
+      required this.at});
 }

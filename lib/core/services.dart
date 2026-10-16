@@ -1,55 +1,229 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'backend.dart';
+import 'repo.dart';
 import 'store.dart';
 
-/// Crash detection per README §5B: speed >15 km/h in last 10s + impact >3.5g.
-/// Thresholds come from admin/app_settings (Supabase), defaults below.
-class CrashService {
-  final Ref ref;
-  StreamSubscription? _sub;
-  final List<(DateTime, double)> _speeds = []; // (at, km/h)
-  CrashService(this.ref);
+// ───────────────────────── Location ─────────────────────────
 
-  void start() {
-    if (_sub != null) return;
-    // speed sampling
-    Timer.periodic(const Duration(seconds: 2), (t) async {
+/// Single app-wide GPS stream → [locationProvider].
+/// Also pushes the mechanic's position to the server while online
+/// (throttled), so riders see live movement and ETA.
+class LocationService {
+  final Ref ref;
+  StreamSubscription<Position>? _sub;
+  DateTime _lastPush = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _started = false;
+
+  LocationService(this.ref);
+
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    if (!kIsWeb) {
       try {
-        final p = await Geolocator.getCurrentPosition();
-        _speeds.add((DateTime.now(), (p.speed) * 3.6));
-        _speeds.removeWhere((e) => DateTime.now().difference(e.$1).inSeconds > 10);
+        await Permission.notification.request();
       } catch (_) {}
-    });
-    _sub = userAccelerometerEventStream().listen((e) {
-      final g = sqrt(e.x * e.x + e.y * e.y + e.z * e.z) / 9.81;
-      final riding = _speeds.any((s) => s.$2 > 15);
-      if (g > 3.5 && riding && ref.read(settingsProvider).crashOn) {
-        ref.read(crashAlertProvider.notifier).state = true;
-      }
-    });
+    }
+    final ok = await ensureLocationPermission();
+    ref.read(locationDeniedProvider.notifier).state = !ok;
+    if (!ok) {
+      _started = false;
+      return;
+    }
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null) _set(last);
+    } catch (_) {}
+    try {
+      final p = await Geolocator.getCurrentPosition(
+          locationSettings:
+              const LocationSettings(accuracy: LocationAccuracy.high))
+          .timeout(const Duration(seconds: 12));
+      _set(p);
+    } catch (_) {}
+    _sub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high, distanceFilter: 8),
+    ).listen(_set, onError: (_) {});
   }
 
-  void stop() {
-    _sub?.cancel();
+  void _set(Position p) {
+    final ll = LatLng(p.latitude, p.longitude);
+    ref.read(locationProvider.notifier).state = ll;
+    ref.read(headingProvider.notifier).state = p.heading;
+    // Mechanic live position (online or on a job), ≤ 1 push / 15 s.
+    final online = ref.read(mechOnlineProvider) ||
+        ref.read(activeJobProvider) != null;
+    if (online && DateTime.now().difference(_lastPush).inSeconds >= 15) {
+      final mp = ref.read(myMechProvider).valueOrNull;
+      if (mp != null) {
+        _lastPush = DateTime.now();
+        unawaited(Repo.pushMechanicLocation(mp.id, ll));
+      }
+    }
+  }
+
+  Future<void> stop() async {
+    await _sub?.cancel();
     _sub = null;
+    _started = false;
+  }
+}
+
+final headingProvider = StateProvider<double>((_) => 0);
+
+final locationServiceProvider = Provider<LocationService>((ref) {
+  final s = LocationService(ref);
+  ref.onDispose(() => unawaited(s.stop()));
+  return s;
+});
+
+Future<bool> ensureLocationPermission() async {
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) return false;
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied) {
+      p = await Geolocator.requestPermission();
+    }
+    return p == LocationPermission.always ||
+        p == LocationPermission.whileInUse;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Fresh fix with a timeout; null when unavailable.
+Future<Position?> currentPos() async {
+  if (!await ensureLocationPermission()) return null;
+  try {
+    return await Geolocator.getCurrentPosition(
+            locationSettings:
+                const LocationSettings(accuracy: LocationAccuracy.high))
+        .timeout(const Duration(seconds: 10));
+  } catch (_) {
+    return Geolocator.getLastKnownPosition();
+  }
+}
+
+// ───────────────────────── Crash detection ─────────────────────────
+
+/// README §5B: speed > ~15 km/h in the last 10 s + impact > ~3.5 g.
+/// Thresholds come from app_settings('crash'); defaults below.
+class CrashService {
+  final Ref ref;
+  StreamSubscription? _accelSub;
+  StreamSubscription<Position>? _posSub;
+  final List<(DateTime, double)> _speeds = []; // (at, km/h)
+  bool _running = false;
+  DateTime? _lastAlert;
+
+  double speedThresholdKmh;
+  double gThreshold;
+  int countdownSec;
+  Duration cooldown;
+
+  CrashService(this.ref,
+      {this.speedThresholdKmh = 15,
+      this.gThreshold = 3.5,
+      this.countdownSec = 15,
+      this.cooldown = const Duration(seconds: 120)});
+
+  bool get running => _running;
+
+  void start() {
+    if (_running || kIsWeb) return;
+    _running = true;
+    unawaited(_loadRemoteConfig());
+    _posSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium, distanceFilter: 10),
+    ).listen((p) {
+      final now = DateTime.now();
+      _speeds.add((now, max(0, p.speed) * 3.6));
+      _speeds.removeWhere((e) => now.difference(e.$1).inSeconds > 10);
+      if (_speeds.length > 64) _speeds.removeRange(0, _speeds.length - 64);
+    }, onError: (_) {}, cancelOnError: false);
+    _accelSub = userAccelerometerEventStream().listen((e) {
+      if (e.x.isNaN || e.y.isNaN || e.z.isNaN) return;
+      final g = sqrt(e.x * e.x + e.y * e.y + e.z * e.z) / 9.81;
+      onImpact(g);
+    }, onError: (_) {}, cancelOnError: false);
+  }
+
+  /// Exposed for tests: feeds one impact sample.
+  @visibleForTesting
+  void onImpact(double g) {
+    try {
+      if (g.isNaN || g <= gThreshold) return;
+      final riding = _speeds.any((s) => s.$2 > speedThresholdKmh);
+      if (!riding) return;
+      final now = DateTime.now();
+      if (_lastAlert != null && now.difference(_lastAlert!) < cooldown) {
+        return;
+      }
+      _lastAlert = now;
+      if (!_running || !ref.read(settingsProvider).crashOn) return;
+      if (ref.read(crashAlertProvider) != true) {
+        ref.read(crashAlertProvider.notifier).state = true;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> stop() async {
+    _running = false;
+    try {
+      await _accelSub?.cancel();
+    } catch (_) {}
+    try {
+      await _posSub?.cancel();
+    } catch (_) {}
+    _accelSub = null;
+    _posSub = null;
+    _speeds.clear();
+  }
+
+  @visibleForTesting
+  void seedSpeedForTest(double kmh) {
+    _running = true;
+    _speeds.add((DateTime.now(), kmh));
+  }
+
+  Future<void> _loadRemoteConfig() async {
+    final cfg = await Repo.appSetting('crash');
+    if (cfg.isEmpty || !_running) return;
+    final kmh = (cfg['speed_kmh'] as num?)?.toDouble();
+    final g = (cfg['g'] as num?)?.toDouble();
+    final cd = (cfg['cooldown_sec'] as num?)?.toInt();
+    final cs = (cfg['countdown_sec'] as num?)?.toInt();
+    if (kmh != null && kmh > 0) speedThresholdKmh = kmh;
+    if (g != null && g > 0) gThreshold = g;
+    if (cd != null && cd > 0) cooldown = Duration(seconds: cd);
+    if (cs != null && cs >= 5) countdownSec = cs;
   }
 }
 
 final crashServiceProvider = Provider<CrashService>((ref) {
   final s = CrashService(ref);
-  ref.onDispose(s.stop);
+  ref.onDispose(() => unawaited(s.stop()));
   return s;
 });
 
-/// Broadcast matching (MVP §12): first to accept wins (atomic rpc claim_order).
-/// No-mechanic → widen once → directory + SOS fallback (UI flow).
+// ───────────────────────── Matching ─────────────────────────
+
+/// Broadcast matching (MVP §12): first to accept wins (claim_order RPC).
+/// No mechanic in [searchTimeoutSec] → widen once → directory / SOS.
 class MatchingService {
   static const searchTimeoutSec = 60;
   static const widenKm = 10;
+  static const baseRadiusKm = 10.0;
 
   /// Pure helper (unit-tested): eligible mechanics filter.
   static List<Map<String, dynamic>> eligible(
@@ -67,16 +241,41 @@ class MatchingService {
   }
 }
 
-Future<Position?> currentPos() async {
-  var p = await Geolocator.checkPermission();
-  if (p == LocationPermission.denied) {
-    p = await Geolocator.requestPermission();
-  }
-  if (p == LocationPermission.denied || p == LocationPermission.deniedForever) {
-    return null;
-  }
-  return Geolocator.getCurrentPosition();
+// ───────────────────────── External intents ─────────────────────────
+
+String mapsUrl(LatLng p) =>
+    'https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}';
+String wazeUrl(LatLng p) =>
+    'https://waze.com/ul?ll=${p.latitude},${p.longitude}&navigate=yes';
+String shareLocationUrl(LatLng p) =>
+    'https://maps.google.com/?q=${p.latitude},${p.longitude}';
+
+Future<void> callPhone(String? phone) async {
+  if (phone == null || phone.trim().isEmpty) return;
+  final p = phone.replaceAll(RegExp(r'[^\d+]'), '');
+  await launchUrl(Uri.parse('tel:$p'));
 }
 
-String mapsUrl(LatLng p) => 'https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}';
-String wazeUrl(LatLng p) => 'https://waze.com/ul?ll=${p.latitude},${p.longitude}&navigate=yes';
+Future<void> openNav(LatLng p, {bool waze = false}) async {
+  await launchUrl(Uri.parse(waze ? wazeUrl(p) : mapsUrl(p)),
+      mode: LaunchMode.externalApplication);
+}
+
+/// One SMS composer with all recipients (not N separate intents).
+Future<void> smsMany(List<String> phones, String body) async {
+  if (phones.isEmpty) return;
+  final to = phones.map((e) => e.replaceAll(RegExp(r'[^\d+]'), '')).join(',');
+  await launchUrl(Uri.parse('sms:$to?body=${Uri.encodeComponent(body)}'));
+}
+
+String fmtPhone(String? p) {
+  if (p == null) return '';
+  final d = p.replaceAll(RegExp(r'\D'), '');
+  if (d.length == 12 && d.startsWith('994')) {
+    return '+994 ${d.substring(3, 5)} ${d.substring(5, 8)} ${d.substring(8, 10)} ${d.substring(10)}';
+  }
+  return p;
+}
+
+/// Whether the app runs against a real backend (vs local preview).
+bool get isLive => hasSupabase;
