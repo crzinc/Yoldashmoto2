@@ -12,3 +12,9 @@ build/
 # Build configs with keys (only the example is committed)
 config/*.json
 !config/*.example.json
+
+# Firebase service account keys (secrets)
+*firebase-adminsdk*.json
+firebase-service-account.json
+google-services.json
+GoogleService-Info.plist
