@@ -54,6 +54,14 @@ class LiveSync {
     });
   }
 
+  /// Restart GPS (and crash detection) if it isn't running — e.g. the user
+  /// granted permission in Settings or switched GPS on, then came back.
+  Future<void> ensureLocation() async {
+    if (!_running) return;
+    if (ref.read(locationServiceProvider).running) return;
+    await _startSensors();
+  }
+
   Future<void> stop() async {
     _detach();
     try {

@@ -27,6 +27,9 @@ class LocationService {
 
   LocationService(this.ref);
 
+  /// GPS stream is live (false after a denial or when GPS was switched off).
+  bool get running => _sub != null;
+
   Future<void> start() async {
     if (_started) return;
     _started = true;
@@ -55,7 +58,16 @@ class LocationService {
     _sub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high, distanceFilter: 8),
-    ).listen(_set, onError: (_) {});
+    ).listen(_set, onError: (_) => _onStreamError(), onDone: _onStreamError);
+  }
+
+  /// GPS switched off / permission revoked while running: drop the stream
+  /// so the next resume (or the ◎ button) starts it again.
+  void _onStreamError() {
+    unawaited(_sub?.cancel());
+    _sub = null;
+    _started = false;
+    ref.read(locationDeniedProvider.notifier).state = true;
   }
 
   void _set(Position p) {
@@ -95,6 +107,20 @@ final locationServiceProvider = Provider<LocationService>((ref) {
   ref.onDispose(() => unawaited(s.stop()));
   return s;
 });
+
+/// The ◎ button / "location off" banner: opens the screen that can fix it
+/// (GPS switch, or app permissions when the user chose "never ask").
+Future<void> openLocationFix() async {
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      await Geolocator.openLocationSettings();
+      return;
+    }
+    if (await Geolocator.checkPermission() == LocationPermission.deniedForever) {
+      await Geolocator.openAppSettings();
+    }
+  } catch (_) {}
+}
 
 Future<bool> ensureLocationPermission() async {
   try {

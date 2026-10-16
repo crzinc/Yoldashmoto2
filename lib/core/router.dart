@@ -113,7 +113,10 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) ref.read(liveSyncProvider).refreshAll();
+    if (state == AppLifecycleState.resumed) {
+      ref.read(liveSyncProvider).ensureLocation();
+      ref.read(liveSyncProvider).refreshAll();
+    }
   }
 
   void _onNotifRoute() {

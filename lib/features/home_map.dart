@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/backend.dart';
@@ -9,6 +8,7 @@ import '../core/geo.dart';
 import '../core/l10n.dart';
 import '../core/map_view.dart';
 import '../core/models.dart';
+import '../core/realtime.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
@@ -34,8 +34,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final l = ref.read(l10nProvider);
     final p = ref.read(locationProvider);
     if (p == null) {
-      ref.read(locationServiceProvider).start();
-      if (ref.read(locationDeniedProvider)) Geolocator.openAppSettings();
+      // Ask again (shows the system dialog if still allowed), otherwise
+      // open the GPS switch / app permissions; resume restarts tracking.
+      ref.read(liveSyncProvider).ensureLocation();
+      if (ref.read(locationDeniedProvider)) openLocationFix();
       return;
     }
     ctl.move(p, 15);
