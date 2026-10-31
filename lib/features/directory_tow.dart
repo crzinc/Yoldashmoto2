@@ -503,6 +503,12 @@ class _TowFormState extends ConsumerState<TowForm> {
     final l = ref.watch(l10nProvider);
     final async = ref.watch(myTowProvider);
     if (async.isLoading && !loaded) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
+    // Unknown whether a page exists: an empty form would look like a new one.
+    if (async.hasError && !loaded) {
+      return Padding(
+          padding: const EdgeInsets.all(24),
+          child: YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(myTowProvider)));
+    }
     _fill(async.valueOrNull, l);
     return YmSheetBody(children: [
       Text(id == null ? l.t('towFormTitleNew') : l.t('towFormTitleEdit'), style: context.text.headlineSmall),
@@ -703,6 +709,11 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     final l = ref.watch(l10nProvider);
     final async = ref.watch(myMechProvider);
     if (async.isLoading && !loaded) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
+    if (async.hasError && !loaded) {
+      return Padding(
+          padding: const EdgeInsets.all(24),
+          child: YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(myMechProvider)));
+    }
     _fill(async.valueOrNull);
     return YmSheetBody(children: [
       Text(id == null ? l.t('joinAsMaster') : l.t('myMasterPage'), style: context.text.headlineSmall),

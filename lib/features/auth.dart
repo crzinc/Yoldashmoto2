@@ -152,6 +152,12 @@ Future<void> applyProfile(WidgetRef ref,
   await Prefs.setStr(Prefs.phone, ph);
   await Prefs.setStr(Prefs.username, (row?['username'] as String?) ?? '');
   await Prefs.setStr(Prefs.riding, r);
+  // Emergency contacts belong to the account (server copy), not the device.
+  if (row != null) {
+    final contacts = (row['emergency_contacts'] as List?)?.cast<String>() ?? const <String>[];
+    ref.read(emergencyContactsProvider.notifier).state = contacts;
+    await Prefs.setList(Prefs.contacts, contacts);
+  }
   ref.read(settingsProvider.notifier).applyServer(
         radius: (row?['sos_radius_km'] as num?)?.toDouble(),
         visible: row?['visible_on_map'] as bool?,

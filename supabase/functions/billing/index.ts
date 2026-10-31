@@ -96,7 +96,7 @@ async function product(db: SupabaseClient, token: string, productId: string, cal
   const p = await play(`purchases/products/${enc(productId)}/tokens/${enc(token)}`);
   // 0 purchased · 1 canceled · 2 pending (cash / slow card: RTDN brings it later)
   if (p.purchaseState === 2) return { ok: true, status: 'pending' };
-  if (p.purchaseState !== 0) return { ok: true, status: 'canceled' };
+  if (p.purchaseState !== 0) return { error: 'not_purchased' };
 
   const owner = (p.obfuscatedExternalAccountId as string | undefined) ?? caller;
   if (!owner || !UUID.test(owner) || (caller && owner !== caller)) return { error: 'wrong_account' };
@@ -214,15 +214,14 @@ async function syncOwner(db: SupabaseClient, owner: string) {
 /** Hourly: subscriptions about to lapse are re-read (a missed RTDN must not hide a paid page). */
 async function refresh(db: SupabaseClient) {
   const soon = new Date(Date.now() + 2 * 3600e3).toISOString();
+  // Legacy rows (no Play token) cannot be re-read: they would fill the batch forever.
   const { data, error } = await db.from('subscriptions').select('owner,purchase_token,product_id')
-    .in('status', LIVE).lte('paid_until', soon).limit(300);
+    .in('status', LIVE).lte('paid_until', soon).not('purchase_token', 'is', null).limit(300);
   if (error) throw error;
   let checked = 0, failed = 0;
   for (const r of data ?? []) {
     try {
-      if (r.purchase_token) {
-        await subscription(db, r.purchase_token as string, r.product_id as string, null);
-      }
+      await subscription(db, r.purchase_token as string, r.product_id as string, null);
       checked++;
     } catch (e) {
       failed++;

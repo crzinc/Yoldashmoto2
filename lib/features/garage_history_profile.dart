@@ -16,7 +16,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
-import 'billing.dart' show PageTopCard, SubscriptionTile;
+import 'billing.dart' show PageTopCard, SubscriptionTile, openPlaySubscriptions;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 
 const appVersion = '1.0.0';
@@ -184,6 +184,24 @@ class ProfileScreen extends ConsumerWidget {
 
   Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
     final l = ref.read(l10nProvider);
+    // Deleting the account does not stop a Google Play subscription.
+    final renewing = <Subscription>[];
+    for (final kind in const ['mechanic', 'tow']) {
+      try {
+        final s = await Repo.mySubscription(kind);
+        if (s.live && s.autoRenew && s.productId != null) renewing.add(s);
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    if (renewing.isNotEmpty) {
+      final manage = await ymConfirm(context,
+          title: l.t('deleteSubQ'), body: l.t('deleteSubBody'), confirm: l.t('deleteSubManage'), cancel: l.t('deleteSubContinue'));
+      if (manage) {
+        await openPlaySubscriptions(renewing.first.productId!);
+        return;
+      }
+      if (!context.mounted) return;
+    }
     final ok = await ymConfirm(context,
         title: l.t('deleteAccountQ'), body: l.t('deleteAccountBody'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
     if (!ok) return;
@@ -220,8 +238,11 @@ Future<void> endSession(WidgetRef ref) async {
   // The next account on this device must not inherit these.
   ref.read(favoritesProvider.notifier).state = {};
   ref.read(selectedBikeProvider.notifier).state = null;
+  // Crash SMS must never reach the previous account's family.
+  ref.read(emergencyContactsProvider.notifier).state = const [];
   await Prefs.remove(Prefs.favs);
   await Prefs.remove(Prefs.bike);
+  await Prefs.remove(Prefs.contacts);
   ref.invalidate(liveSyncProvider);
   ref.read(sessionProvider.notifier).logout();
 }

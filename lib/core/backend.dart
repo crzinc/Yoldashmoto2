@@ -35,8 +35,12 @@ String phoneToEmail(String phone) {
 
 String normalizeUsername(String raw) => raw.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
 
-/// 3–24 chars: latin letters, digits, "_" and ".".
-bool isValidUsername(String raw) => RegExp(r'^[a-z0-9_.]{3,24}$').hasMatch(normalizeUsername(raw));
+/// 3–24 chars: latin letters, digits, "_" and "." — with at least one
+/// letter, so a username can never be mistaken for a phone number at login.
+bool isValidUsername(String raw) {
+  final u = normalizeUsername(raw);
+  return RegExp(r'^[a-z0-9_.]{3,24}$').hasMatch(u) && RegExp(r'[a-z]').hasMatch(u);
+}
 
 /// Normalizes Azerbaijani numbers to E.164 (+994XXXXXXXXX).
 String normalizePhone(String raw) {
@@ -107,9 +111,19 @@ class Backend {
   static Future<Map<String, dynamic>?> signIn(String login, String password) async {
     if (!hasSupabase) return null;
     final looksLikePhone = RegExp(r'^[+\d\s()-]{7,}$').hasMatch(login.trim()) && isValidPhone(login);
-    final email = looksLikePhone ? phoneToEmail(normalizePhone(login)) : usernameToEmail(login);
-    final res = await sb.auth.signInWithPassword(email: email, password: password);
-    return ensureProfileRow(userId: res.user?.id, username: looksLikePhone ? null : normalizeUsername(login));
+    if (looksLikePhone) {
+      try {
+        final res = await sb.auth.signInWithPassword(email: phoneToEmail(normalizePhone(login)), password: password);
+        return await ensureProfileRow(userId: res.user?.id);
+      } on AuthException catch (e) {
+        // Digits-only usernames (allowed before) look like phone numbers.
+        if (errorCode(e) != 'errBadCredentials' || !RegExp(r'^[a-z0-9_.]{3,24}$').hasMatch(normalizeUsername(login))) {
+          rethrow;
+        }
+      }
+    }
+    final res = await sb.auth.signInWithPassword(email: usernameToEmail(login), password: password);
+    return ensureProfileRow(userId: res.user?.id, username: normalizeUsername(login));
   }
 
   static Future<bool> usernameAvailable(String username) async {
@@ -267,8 +281,9 @@ class Backend {
           'sender': myUid,
           'problem_id': problemIds.first,
           'problem_ids': problemIds,
-          'comment': (comment?.isEmpty ?? true) ? null : comment,
-          'landmark': (landmark?.isEmpty ?? true) ? null : landmark,
+          // Limits of sos_text_chk: a long geocoder address must not sink an SOS.
+          'comment': (comment?.isEmpty ?? true) ? null : _cut(comment!, 500),
+          'landmark': (landmark?.isEmpty ?? true) ? null : _cut(landmark!, 200),
           'can_move': canMove,
           'photos': photos.where((u) => u.startsWith('http')).toList(),
           'geom': ewkt(point),
@@ -279,6 +294,8 @@ class Backend {
     }
     return id;
   }
+
+  static String _cut(String s, int max) => s.length <= max ? s : s.substring(0, max);
 
   /// "I'm coming" on someone else's SOS — atomic + idempotent server-side.
   /// true = joined, false = SOS no longer open, null = network error.
@@ -377,11 +394,11 @@ class Backend {
   }
 
   /// Mechanic drops an accepted order: back to `searching` for others.
+  /// False when the server refused (e.g. the repair already started).
   static Future<bool> releaseOrder(String id, String reason) async {
     if (!hasSupabase) return true;
     try {
-      await sb.rpc('release_order', params: {'o': id, 'reason': reason});
-      return true;
+      return await sb.rpc('release_order', params: {'o': id, 'reason': reason}) == true;
     } catch (_) {
       return false;
     }
@@ -459,6 +476,8 @@ class Backend {
     required List<String> problemIds,
     required LatLng point,
     String? comment,
+    String? landmark,
+    bool canMove = true,
     bool auto = false,
     DateTime? at,
   }) =>
@@ -470,6 +489,8 @@ class Backend {
         'lat': point.latitude,
         'lng': point.longitude,
         'c': comment ?? '',
+        if (landmark != null && landmark.isNotEmpty) 'lm': landmark,
+        'mv': canMove,
         'auto': auto,
       });
 
@@ -485,6 +506,9 @@ class Backend {
           problemIds: (m['p'] as List).cast<String>(),
           point: LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble()),
           comment: m['c'] as String? ?? '',
+          landmark: m['lm'] as String?,
+          // Entries written before 'mv' existed: a crash SOS means "can't move".
+          canMove: m['mv'] as bool? ?? m['auto'] != true,
           auto: m['auto'] == true,
         );
       }
@@ -520,7 +544,8 @@ class Backend {
           problemIds: op.problemIds,
           point: op.point,
           comment: op.comment,
-          canMove: !op.auto,
+          landmark: op.landmark,
+          canMove: op.canMove,
           auto: op.auto,
         );
         queue.remove(raw);
@@ -546,6 +571,8 @@ class SosOp {
   final List<String> problemIds;
   final LatLng point;
   final String comment;
+  final String? landmark;
+  final bool canMove;
   final bool auto;
   const SosOp({
     required this.id,
@@ -553,6 +580,8 @@ class SosOp {
     required this.problemIds,
     required this.point,
     this.comment = '',
+    this.landmark,
+    this.canMove = true,
     this.auto = false,
   });
 }

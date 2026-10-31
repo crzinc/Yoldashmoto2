@@ -337,7 +337,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       } catch (_) {
         queued = true;
         ref.read(offlineQueueProvider.notifier).enqueue(
-            Backend.encodeSosOp(id: id, problemIds: ids, point: point, comment: text));
+            Backend.encodeSosOp(id: id, problemIds: ids, point: point, comment: text, landmark: address, canMove: moves));
       }
     }
     if (!mounted) return;
@@ -588,10 +588,25 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
   Contact? sender;
   bool busy = false;
 
+  /// Opened from a push: the feed may not have this SOS yet (no GPS fix,
+  /// first load still running), so it is fetched by id.
+  bool fetching = false;
+
   @override
   void initState() {
     super.initState();
     if (ref.read(respondedSosProvider).contains(widget.id)) _loadSender();
+    if (!ref.read(sosFeedProvider).any((e) => e.id == widget.id)) _fetch();
+  }
+
+  Future<void> _fetch() async {
+    setState(() => fetching = true);
+    try {
+      final s = await Repo.sosById(widget.id, hereOf(ref));
+      // Into the feed: realtime keeps it up to date from now on.
+      if (s != null && s.open && mounted) ref.read(sosFeedProvider.notifier).upsert(s);
+    } catch (_) {}
+    if (mounted) setState(() => fetching = false);
   }
 
   Future<void> _loadSender() async {
@@ -640,7 +655,15 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     final p = context.ym;
+    // Gone from the feed: closed, or only out of my radius after a reload?
+    ref.listen<List<SosEvent>>(sosFeedProvider, (prev, next) {
+      bool has(List<SosEvent>? l) => l?.any((e) => e.id == widget.id) ?? false;
+      if (has(prev) && !has(next) && !fetching) _fetch();
+    });
     final s = ref.watch(sosFeedProvider).where((e) => e.id == widget.id).firstOrNull;
+    if (s == null && fetching) {
+      return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
+    }
     if (s == null) {
       return YmSheetBody(children: [
         Text(l.t('sosClosed'), style: context.text.headlineSmall),
@@ -722,9 +745,17 @@ class _CrashState extends ConsumerState<CrashScreen> {
   Timer? t;
   bool sent = false;
 
+  /// The SOS could not be sent (server refused / no location): the screen
+  /// stays with a 112 button instead of pretending help is on the way.
+  bool failed = false;
+
   @override
   void initState() {
     super.initState();
+    if (!widget.test) {
+      final l = ref.read(l10nProvider);
+      unawaited(showCrashAlert(l.t('crashQ'), l.t('crashAlertBody')));
+    }
     _buzz();
     t = Timer.periodic(Duration(milliseconds: widget.test ? 400 : 1000), (x) {
       if (sec <= 1) {
@@ -759,8 +790,11 @@ class _CrashState extends ConsumerState<CrashScreen> {
       return;
     }
     setState(() => sent = true);
+    unawaited(cancelCrashAlert());
     final pos = await currentPos();
     final LatLng? point = pos != null ? LatLng(pos.latitude, pos.longitude) : ref.read(locationProvider);
+    // true = stored on the server, false = queued (offline), null = not sent.
+    bool? delivered;
     if (point != null) {
       // auto=true: the server also SMSes the emergency contacts.
       final id = nid();
@@ -772,6 +806,7 @@ class _CrashState extends ConsumerState<CrashScreen> {
             comment: l.t('crashAutoComment'),
             canMove: false,
             auto: true);
+        delivered = true;
       } on PostgrestException catch (e, st) {
         reportError(e, st, 'crash.insertSos');
       } catch (_) {
@@ -781,19 +816,27 @@ class _CrashState extends ConsumerState<CrashScreen> {
               problemIds: const ['accident'],
               point: point,
               comment: l.t('crashAutoComment'),
+              canMove: false,
               auto: true));
+          delivered = false;
         }
       }
-      ref.read(mySosProvider.notifier).state = SosEvent(
-          id: id,
-          senderId: myUid,
-          problemId: 'accident',
-          problemIds: const ['accident'],
-          point: point,
-          canMove: false,
-          createdAt: DateTime.now());
+      if (delivered != null) {
+        ref.read(mySosProvider.notifier).state = SosEvent(
+            id: id,
+            senderId: myUid,
+            problemId: 'accident',
+            problemIds: const ['accident'],
+            point: point,
+            canMove: false,
+            createdAt: DateTime.now());
+      }
     }
-    await loudPush(ref, l.t('crashSent'), l.t('crashSentBody'), route: point != null ? '/sos/track' : null);
+    if (delivered == null) {
+      await loudPush(ref, l.t('crashNotSent'), l.t('crashNotSentBody'));
+    } else {
+      await loudPush(ref, l.t('crashSent'), l.t(delivered ? 'crashSentBody' : 'sosQueued'), route: '/sos/track');
+    }
     // Fallback if server SMS is not configured / the rider is conscious.
     final contacts = ref.read(emergencyContactsProvider);
     if (contacts.isNotEmpty) {
@@ -801,12 +844,18 @@ class _CrashState extends ConsumerState<CrashScreen> {
         await smsMany(contacts, point != null ? '${l.t('crashSms')} ${shareLocationUrl(point)}' : l.t('crashSms'));
       } catch (_) {}
     }
-    if (mounted) context.go(point != null ? '/sos/track' : '/map');
+    if (!mounted) return;
+    if (delivered == null) {
+      setState(() => failed = true);
+      return;
+    }
+    context.go('/sos/track');
   }
 
   @override
   void dispose() {
     t?.cancel();
+    if (!widget.test) unawaited(cancelCrashAlert());
     try {
       Vibration.cancel();
     } catch (_) {}
@@ -817,6 +866,40 @@ class _CrashState extends ConsumerState<CrashScreen> {
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     final p = context.ym;
+    if (failed) {
+      return Scaffold(
+        backgroundColor: p.sos,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              YmH1(l.t('crashNotSent'), color: p.onSos),
+              const SizedBox(height: 16),
+              Text(l.t('crashNotSentBody'),
+                  textAlign: TextAlign.center, style: TextStyle(color: p.onSos, fontSize: 15, height: 1.4)),
+              const SizedBox(height: 24),
+              Material(
+                color: p.onSos,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => callPhone('112'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 18),
+                    child: Text(l.t('call112'), style: TextStyle(color: p.sos, fontSize: 22, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextButton(
+                onPressed: () => context.canPop() ? context.pop() : context.go('/map'),
+                child: Text(l.t('close'), style: TextStyle(color: p.onSos, fontSize: 15)),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
     return PopScope(
       canPop: widget.test,
       child: Scaffold(

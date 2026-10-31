@@ -28,7 +28,15 @@ class LiveSync {
   Timer? _poll;
   ProviderSubscription<bool>? _crashToggle;
 
+  /// Reloads the nearby SOS feed when my area or radius changes.
+  final _feedWatch = <ProviderSubscription<Object>>[];
+
+  /// Orders I dropped myself: no "new order" alert when they search again.
+  final _dropped = <String>{};
+
   LiveSync(this.ref);
+
+  void droppedOrder(String id) => _dropped.add(id);
 
   Future<void> start() async {
     if (_running) return;
@@ -37,6 +45,11 @@ class LiveSync {
     unawaited(registerPushToken());
     await refreshAll();
     _subscribe();
+    // The first load often runs before the GPS fix (around the city center).
+    void reload(_, __) => unawaited(ref.read(sosFeedProvider.notifier).load());
+    _feedWatch
+      ..add(ref.listen<LatLng>(coarseLocationProvider, reload))
+      ..add(ref.listen<double>(settingsProvider.select((s) => s.sosRadiusKm), reload));
     // Safety net when a websocket silently drops (mobile networks).
     _poll = Timer.periodic(const Duration(seconds: 90), (_) => refreshAll());
   }
@@ -75,6 +88,10 @@ class LiveSync {
     _poll?.cancel();
     _crashToggle?.close();
     _crashToggle = null;
+    for (final w in _feedWatch) {
+      w.close();
+    }
+    _feedWatch.clear();
     try {
       _ch?.unsubscribe();
     } catch (_) {}
@@ -83,6 +100,7 @@ class LiveSync {
 
   /// Re-pulls server truth (called on start, resume and periodically).
   Future<void> refreshAll() async {
+    ref.read(locationServiceProvider).heartbeat();
     try {
       final n = await Backend.flushOfflineQueue(ref);
       if (n > 0) {
@@ -102,7 +120,8 @@ class LiveSync {
       ref.read(myOrderProvider.notifier).state = o;
     } catch (_) {}
     try {
-      final mp = await ref.read(myMechProvider.future);
+      // Fresh row: the server may have taken me offline (expire_stale).
+      final mp = await ref.refresh(myMechProvider.future);
       if (mp != null) {
         ref.read(mechOnlineProvider.notifier).state = mp.online && mp.approved;
         final job = await Repo.myActiveJob(mp.id, me);
@@ -204,9 +223,17 @@ class LiveSync {
 
   void _onOrderInsert(PostgresChangePayload p) {
     try {
+      _offerOrder(Repo.orderFromRow(p.newRecord));
+    } catch (_) {}
+  }
+
+  /// A searching order (new, searched again, released, wider radius): into
+  /// my inbox with a loud alert, if I'm online and it is within my radius.
+  void _offerOrder(MechOrder o) {
+    try {
       if (!ref.read(mechOnlineProvider)) return;
-      final o = Repo.orderFromRow(p.newRecord);
-      if (o.riderId == myUid || o.status != OrderStatus.searching) return;
+      if (o.riderId == myUid || o.status != OrderStatus.searching || o.mechanicId != null) return;
+      if (_dropped.contains(o.id)) return;
       final LatLng me = ref.read(locationProvider) ?? ref.read(coarseLocationProvider);
       final mp = ref.read(myMechProvider).valueOrNull;
       final d = o.point == null ? 0 : kmBetween(me, o.point!);
@@ -260,10 +287,13 @@ class LiveSync {
         }
       }
 
-      // Someone else took an order in my inbox.
-      if (upd.status != OrderStatus.searching &&
-          ref.read(mechOnlineProvider)) {
-        ref.invalidate(openOrdersProvider);
+      if (ref.read(mechOnlineProvider)) {
+        final known = ref.read(openOrdersProvider).valueOrNull?.any((e) => e.id == upd.id) ?? false;
+        if (upd.status == OrderStatus.searching && !known) {
+          _offerOrder(upd); // searched again / released / radius widened
+        } else {
+          ref.invalidate(openOrdersProvider); // e.g. someone else took it
+        }
       }
     } catch (_) {}
   }

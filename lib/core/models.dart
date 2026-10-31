@@ -378,6 +378,7 @@ class MechOrder {
 
   MechOrder copyWith({
     OrderStatus? status,
+    DateTime? createdAt,
     MechanicInfo? mechanic,
     String? mechanicId,
     int? priceFinal,
@@ -389,7 +390,7 @@ class MechOrder {
         problemId: problemId,
         problemIds: problemIds,
         status: status ?? this.status,
-        createdAt: createdAt,
+        createdAt: createdAt ?? this.createdAt,
         mechanic: mechanic ?? this.mechanic,
         mechanicId: mechanicId ?? this.mechanicId,
         riderId: riderId,

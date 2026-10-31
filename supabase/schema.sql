@@ -628,6 +628,11 @@ begin
   if new.price_final is distinct from old.price_final and not is_mech then
     raise exception 'forbidden: only the mechanic sets the final price';
   end if;
+  -- "Search again" after no mechanic starts the clock again: otherwise
+  -- expire_stale / open_orders_near treat the order as old at once.
+  if is_rider and new.status = 'searching' and old.status = 'noMechanic' then
+    new.created_at := now();
+  end if;
   return new;
 end $$;
 drop trigger if exists trg_order_guard on mechanic_orders;
@@ -1219,9 +1224,12 @@ begin
     select value into url from private.config where key = 'notify_url';
     select value into secret from private.config where key = 'notify_secret';
     if url is null or secret is null then return null; end if;
-    -- Only status transitions matter (sos_responders has no status column).
+    -- Only status transitions matter (sos_responders has no status column),
+    -- plus a wider search radius of an order (new mechanics to wake up).
     if tg_op = 'UPDATE' then
-      if (to_jsonb(new)->>'status') is not distinct from (to_jsonb(old)->>'status') then
+      if (to_jsonb(new)->>'status') is not distinct from (to_jsonb(old)->>'status')
+         and (tg_table_name <> 'mechanic_orders'
+              or (to_jsonb(new)->>'radius_km') is not distinct from (to_jsonb(old)->>'radius_km')) then
         return null;
       end if;
     end if;
@@ -1284,10 +1292,10 @@ begin
     select p.oid::regprocedure as sig, p.proname
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.prosecdef
-      and p.proname not in ('is_admin','is_not_blocked','is_sos_responder','is_sos_sender')
+      and p.proname not in ('is_admin','is_not_blocked','is_sos_responder','is_sos_sender','is_blocked_user')
   loop
     execute format('revoke execute on function %s from public, anon', f.sig);
-    if f.proname in ('expire_stale','handle_new_user','sos_push_targets','order_push_targets','ym_notify') then
+    if f.proname in ('expire_stale','handle_new_user','sos_push_targets','order_push_targets','ym_notify','revoke_sessions') then
       execute format('revoke execute on function %s from authenticated', f.sig);
     else
       execute format('grant execute on function %s to authenticated', f.sig);
@@ -1774,3 +1782,52 @@ begin
 exception when others then
   raise warning 'pg_cron not scheduled: % (schedule ym-billing manually)', sqlerrm;
 end $$;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v6 · fixes (idempotent, safe to re-run)
+-- ═══════════════════════════════════════════════════════════════════════
+
+-- ---------- blocked users: their public content disappears ----------
+-- Policy helper (reversible: unblocking brings everything back).
+create or replace function public.is_blocked_user(u uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = u and blocked = true);
+$$;
+revoke execute on function public.is_blocked_user(uuid) from public;
+grant execute on function public.is_blocked_user(uuid) to anon, authenticated, service_role;
+
+drop policy if exists "listings public" on listings;
+create policy "listings public" on listings
+  for select using ((blocked = false and not public.is_blocked_user(seller))
+                    or auth.uid() = seller or public.is_admin());
+drop policy if exists "public read approved mechanics" on mechanic_profiles;
+create policy "public read approved mechanics" on mechanic_profiles
+  for select using (status = 'approved' and not public.is_blocked_user(owner));
+drop policy if exists "public read verified tow" on tow_profiles;
+create policy "public read verified tow" on tow_profiles
+  for select using (verified = true and not public.is_blocked_user(owner));
+
+-- ---------- one mechanic page / one tow page per account ----------
+do $$
+begin
+  if not exists (select 1 from mechanic_profiles where owner is not null group by owner having count(*) > 1) then
+    create unique index if not exists mech_owner_uq on mechanic_profiles (owner);
+  else
+    raise warning 'mechanic_profiles has duplicate owners: unique index skipped (merge them, then re-run)';
+  end if;
+  if not exists (select 1 from tow_profiles where owner is not null group by owner having count(*) > 1) then
+    create unique index if not exists tow_owner_uq on tow_profiles (owner);
+  else
+    raise warning 'tow_profiles has duplicate owners: unique index skipped (merge them, then re-run)';
+  end if;
+end $$;
+
+-- ---------- password reset by support ends every session (service role only) ----------
+create or replace function public.revoke_sessions(u uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from auth.refresh_tokens where user_id = u::text;
+  delete from auth.sessions where user_id = u;
+end $$;
+revoke execute on function public.revoke_sessions(uuid) from public, anon, authenticated;
+grant execute on function public.revoke_sessions(uuid) to service_role;

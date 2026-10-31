@@ -187,14 +187,21 @@ class SosFeedN extends StateNotifier<List<SosEvent>> {
   final Ref ref;
   SosFeedN(this.ref) : super(const []);
   bool loading = false;
+  bool _again = false; // area / radius changed while a load was running
 
   Future<void> load() async {
-    if (loading) return;
+    if (loading) {
+      _again = true;
+      return;
+    }
     loading = true;
     try {
-      final me = ref.read(coarseLocationProvider);
-      final km = ref.read(settingsProvider).sosRadiusKm;
-      state = await Repo.nearbySos(me, km);
+      do {
+        _again = false;
+        final me = ref.read(coarseLocationProvider);
+        final km = ref.read(settingsProvider).sosRadiusKm;
+        state = await Repo.nearbySos(me, km);
+      } while (_again);
     } catch (_) {
       // keep last known list
     } finally {

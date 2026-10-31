@@ -409,6 +409,18 @@ class L10n {
     'crashSent': {'az': 'Qəza SOS-u göndərildi', 'ru': 'SOS об аварии отправлен', 'en': 'Crash SOS sent'},
     'crashSentBody': {'az': 'Yaxınlıqdakı sürücülər xəbərdar edildi', 'ru': 'Мотоциклисты рядом оповещены', 'en': 'Nearby riders have been alerted'},
     'crashSms': {'az': 'YoldaşMoto: qəza aşkarlandı. Yer:', 'ru': 'YoldashMoto: обнаружена авария. Место:', 'en': 'YoldashMoto: crash detected. Location:'},
+    'crashNotSent': {'az': 'SOS göndərilmədi', 'ru': 'SOS не отправлен', 'en': 'SOS was not sent'},
+    'crashNotSentBody': {
+      'az': 'Siqnalı göndərmək alınmadı. Kömək lazımdırsa, 112-yə zəng edin.',
+      'ru': 'Не удалось отправить сигнал. Если нужна помощь — звоните 112.',
+      'en': "The alert couldn't be sent. If you need help, call 112.",
+    },
+    'crashAlertBody': {
+      'az': 'Tətbiqi açın və "Yaxşıyam" düyməsinə basın, yoxsa SOS göndəriləcək.',
+      'ru': 'Откройте приложение и нажмите «Я в порядке», иначе будет отправлен SOS.',
+      'en': 'Open the app and tap "I\'m OK", or an SOS will be sent.',
+    },
+    'call112': {'az': '112-yə zəng', 'ru': 'Позвонить 112', 'en': 'Call 112'},
     'crashAutoComment': {'az': 'Avtomatik qəza aşkarlanması', 'ru': 'Автоопределение аварии', 'en': 'Automatic crash detection'},
 
     // ── Call a mechanic ──
@@ -584,6 +596,14 @@ class L10n {
     'logoutQ': {'az': 'Hesabdan çıxmaq?', 'ru': 'Выйти из аккаунта?', 'en': 'Log out?'},
     'deleteAccount': {'az': 'Hesabı sil', 'ru': 'Удалить аккаунт', 'en': 'Delete account'},
     'deleteAccountQ': {'az': 'Hesab silinsin?', 'ru': 'Удалить аккаунт?', 'en': 'Delete your account?'},
+    'deleteSubQ': {'az': 'Abunəlik aktivdir', 'ru': 'Подписка активна', 'en': 'Your subscription is active'},
+    'deleteSubBody': {
+      'az': 'Hesabı silmək Google Play abunəliyini dayandırmır — ödəniş davam edəcək. Əvvəlcə Google Play-də ləğv edin.',
+      'ru': 'Удаление аккаунта не отменяет подписку в Google Play — списания продолжатся. Сначала отмените её в Google Play.',
+      'en': 'Deleting the account does not cancel the Google Play subscription — you would still be charged. Cancel it in Google Play first.',
+    },
+    'deleteSubManage': {'az': 'Google Play-i aç', 'ru': 'Открыть Google Play', 'en': 'Open Google Play'},
+    'deleteSubContinue': {'az': 'Yenə də sil', 'ru': 'Всё равно удалить', 'en': 'Delete anyway'},
     'deleteAccountBody': {
       'az': 'Profil, motolar, elanlar və tarixçə həmişəlik silinəcək.',
       'ru': 'Профиль, мотоциклы, объявления и история будут удалены навсегда.',
@@ -638,6 +658,8 @@ class L10n {
     'unmarkVip': {'az': 'VIP-i sil', 'ru': 'Убрать VIP', 'en': 'Remove VIP'},
     'removeListing': {'az': 'Elanı gizlət', 'ru': 'Снять с публикации', 'en': 'Remove listing'},
     'restoreListing': {'az': 'Yenidən dərc et', 'ru': 'Вернуть в публикацию', 'en': 'Publish again'},
+    'deleteForever': {'az': 'Həmişəlik sil', 'ru': 'Удалить навсегда', 'en': 'Delete for good'},
+    'deleteListingQ': {'az': 'Elan silinsin?', 'ru': 'Удалить объявление?', 'en': 'Delete this listing?'},
     'listingRemoved': {'az': 'Gizlədilib', 'ru': 'Снято', 'en': 'Removed'},
     'noComplaints': {'az': 'Açıq şikayət yoxdur', 'ru': 'Открытых жалоб нет', 'en': 'No open complaints'},
     'resolve': {'az': 'Bağla', 'ru': 'Закрыть', 'en': 'Resolve'},

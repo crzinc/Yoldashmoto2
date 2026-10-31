@@ -28,6 +28,7 @@ void main() {
       expect(isValidUsername('with space'), isFalse);
       expect(isValidUsername('кириллица'), isFalse);
       expect(isValidUsername('a' * 25), isFalse);
+      expect(isValidUsername('123456789'), isFalse, reason: 'would log in as a phone number');
     });
     test('synthetic e-mail is case-insensitive and differs from legacy phone mail', () {
       expect(usernameToEmail('Rashad'), usernameToEmail('rashad'));

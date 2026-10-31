@@ -377,7 +377,7 @@ const uiStrings = <String, Map<String, String>>{
   // ── Accounts: username + password ──
   'username': {'az': 'Login', 'ru': 'Логин', 'en': 'Username'},
   'usernameHint': {'az': 'məs. rashad_moto', 'ru': 'напр. rashad_moto', 'en': 'e.g. rashad_moto'},
-  'errUsername': {'az': 'Login 3–24 simvol olmalıdır: latın hərfləri, rəqəmlər, "_" və "."', 'ru': 'Логин: 3–24 символа — латинские буквы, цифры, «_» и «.»', 'en': 'Username: 3–24 characters — latin letters, digits, "_" and "."'},
+  'errUsername': {'az': 'Login 3–24 simvol olmalıdır: latın hərfləri, rəqəmlər, "_" və "." (ən azı bir hərf)', 'ru': 'Логин: 3–24 символа — латинские буквы, цифры, «_» и «.» (хотя бы одна буква)', 'en': 'Username: 3–24 characters — latin letters, digits, "_" and "." (at least one letter)'},
   'errUsernameTaken': {'az': 'Bu login artıq tutulub', 'ru': 'Этот логин уже занят', 'en': 'This username is taken'},
   'errFillLoginPass': {'az': 'Login və parolu daxil edin', 'ru': 'Введите логин и пароль', 'en': 'Enter your username and password'},
   'errPhoneProvider': {'az': 'Müştərilər zəng edə bilsin deyə nömrə lazımdır', 'ru': 'Нужен номер, чтобы клиенты могли позвонить', 'en': 'A phone number is required so customers can call you'},

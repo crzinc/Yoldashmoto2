@@ -24,6 +24,21 @@ void main() {
       expect(d.auto, isTrue);
     });
 
+    test('entries queued before "can move" was stored: crash = cannot move', () {
+      final d = Backend.decodeSosOp(
+          '{"v":2,"id":"o","at":"2026-10-16T12:00:00Z","p":["accident"],"lat":1,"lng":2,"c":"","auto":true}')!;
+      expect(d.canMove, isFalse);
+    });
+
+    test('landmark and "can move" survive the outbox', () {
+      final op = Backend.encodeSosOp(
+          id: 'x', problemIds: const ['tire'], point: const LatLng(1, 2), landmark: 'Neftçilər 12', canMove: false);
+      final d = Backend.decodeSosOp(op)!;
+      expect(d.landmark, 'Neftçilər 12');
+      expect(d.canMove, isFalse);
+      expect(d.auto, isFalse);
+    });
+
     test('legacy pipe entries still decode (fresh id, unknown time)', () {
       final d = Backend.decodeSosOp('sos|tire|40.4|49.8|a|b')!;
       expect(d.problemIds, ['tire']);

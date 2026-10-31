@@ -190,6 +190,14 @@ class Repo {
         .toList();
   }
 
+  /// One SOS by id (opened from a push before the nearby feed has it).
+  /// Null when it is gone or no longer visible.
+  static Future<SosEvent?> sosById(String id, LatLng me) async {
+    if (!hasSupabase) return Demo.sos.where((s) => s.id == id).firstOrNull;
+    final r = await sb.from('sos_events').select().eq('id', id).maybeSingle();
+    return r == null ? null : _sos(r, me);
+  }
+
   /// My own open SOS (restores state after restart).
   static Future<SosEvent?> myOpenSos(LatLng me) async {
     final uid = myUid;
@@ -402,10 +410,13 @@ class Repo {
         if (addr != null || kind == 'mobile') 'addr_lat': addr?.latitude,
         if (addr != null || kind == 'mobile') 'addr_lng': addr?.longitude,
       };
-      if (id == null) {
+      // One page per account: a form opened without the id (e.g. the load
+      // failed) updates the existing page instead of creating a second one.
+      final target = id ?? (await sb.from('mechanic_profiles').select('id').eq('owner', uid).limit(1).maybeSingle())?['id'] as String?;
+      if (target == null) {
         await sb.from('mechanic_profiles').insert(row);
       } else {
-        await sb.from('mechanic_profiles').update(row).eq('id', id);
+        await sb.from('mechanic_profiles').update(row).eq('id', target);
       }
       return true;
     } catch (_) {
@@ -567,10 +578,11 @@ class Repo {
         if (at != null) 'cur_lat': at.latitude,
         if (at != null) 'cur_lng': at.longitude,
       };
-      if (id == null) {
+      final target = id ?? (await sb.from('tow_profiles').select('id').eq('owner', uid).limit(1).maybeSingle())?['id'] as String?;
+      if (target == null) {
         await sb.from('tow_profiles').insert(row);
       } else {
-        await sb.from('tow_profiles').update(row).eq('id', id);
+        await sb.from('tow_profiles').update(row).eq('id', target);
       }
       return true;
     } catch (_) {
@@ -1128,8 +1140,9 @@ class Repo {
   }
 
   /// [vip]: true = 7 days of VIP from now (support / goodwill), false = off.
-  static Future<bool> moderateListing(String id, {bool? blocked, bool? vip, bool? inspected}) async {
-    if (!hasSupabase) return true;
+  /// Returns null on success, otherwise the reason (shown to the admin).
+  static Future<String?> moderateListing(String id, {bool? blocked, bool? vip, bool? inspected}) async {
+    if (!hasSupabase) return null;
     try {
       final rows = await sb.from('listings').update({
         if (blocked != null) 'blocked': blocked,
@@ -1137,12 +1150,32 @@ class Repo {
         if (inspected != null) 'inspected': inspected,
       }).eq('id', id).select('id');
       // RLS turns a disallowed update into "0 rows" rather than an error.
-      if (rows.isEmpty) return false;
-      return await _log('listing_moderate', id);
-    } catch (_) {
-      return false;
+      if (rows.isEmpty) return _noRows;
+      await _log('listing_moderate', id);
+      return null;
+    } catch (e) {
+      return _reason(e);
     }
   }
+
+  /// Admin: delete a listing for good (photos stay in storage).
+  static Future<String?> adminDeleteListing(String id) async {
+    if (!hasSupabase) {
+      Demo.listings.removeWhere((x) => x.id == id);
+      return null;
+    }
+    try {
+      final rows = await sb.from('listings').delete().eq('id', id).select('id');
+      if (rows.isEmpty) return _noRows;
+      await _log('listing_delete', id);
+      return null;
+    } catch (e) {
+      return _reason(e);
+    }
+  }
+
+  static const _noRows = 'no rows changed: not an admin in the database, or schema.sql not re-run';
+  static String _reason(Object e) => e is PostgrestException ? e.message : '$e';
 
   static Future<List<Complaint>> complaints() async {
     if (!hasSupabase) return const [];

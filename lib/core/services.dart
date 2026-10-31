@@ -124,6 +124,19 @@ class LocationService {
     }
   }
 
+  /// An online mechanic who stands still gets no GPS events (distance
+  /// filter), and the server takes mechanics without a fresh position
+  /// offline after 30 min. Called from the periodic refresh.
+  void heartbeat() {
+    final online = ref.read(mechOnlineProvider) || ref.read(activeJobProvider) != null;
+    final at = ref.read(locationProvider);
+    if (!online || at == null || DateTime.now().difference(_lastPush).inMinutes < 5) return;
+    final mp = ref.read(myMechProvider).valueOrNull;
+    if (mp == null) return;
+    _lastPush = DateTime.now();
+    unawaited(Repo.pushMechanicLocation(mp.id, at));
+  }
+
   Future<void> stop() async {
     await _sub?.cancel();
     _sub = null;
@@ -263,7 +276,8 @@ class CrashService {
       _speeds.removeWhere((e) => now.difference(e.$1).inSeconds > 10);
       if (_speeds.length > 64) _speeds.removeRange(0, _speeds.length - 64);
     }, onError: (_) {}, cancelOnError: false);
-    _accelSub = userAccelerometerEventStream().listen((e) {
+    // An impact spike lasts 10–50 ms: the default 200 ms sampling misses it.
+    _accelSub = userAccelerometerEventStream(samplingPeriod: SensorInterval.gameInterval).listen((e) {
       if (e.x.isNaN || e.y.isNaN || e.z.isNaN) return;
       final g = sqrt(e.x * e.x + e.y * e.y + e.z * e.z) / 9.81;
       onImpact(g);
@@ -290,7 +304,8 @@ class CrashService {
           accuracy: LocationAccuracy.high,
           distanceFilter: 8,
           activityType: ActivityType.automotiveNavigation,
-          pauseLocationUpdatesAutomatically: true,
+          // iOS would pause updates (and suspend the app) at a stop light.
+          pauseLocationUpdatesAutomatically: false,
           allowBackgroundLocationUpdates: true,
           showBackgroundLocationIndicator: true,
         );

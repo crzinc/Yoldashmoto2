@@ -135,6 +135,7 @@ async function onResponder(db: SupabaseClient, p: Payload) {
   }));
 }
 
+/** A searching order: wake up the online mechanics around it. */
 async function onOrderInsert(db: SupabaseClient, p: Payload) {
   const r = p.record;
   const { data: targets } = await db.rpc('order_push_targets', { o: r.id });
@@ -153,6 +154,12 @@ async function onOrderUpdate(db: SupabaseClient, p: Payload) {
   const r = p.record, old = p.old ?? {};
   const status = String(r.status);
   const released = status === 'searching' && old.mechanic != null && r.mechanic == null;
+  // Searching again (retry after "no mechanic", released by the mechanic,
+  // wider radius): mechanics hear about it like a new order.
+  if (status === 'searching' && r.mechanic == null &&
+      (old.status !== 'searching' || released || old.radius_km !== r.radius_km)) {
+    await onOrderInsert(db, p);
+  }
   if (r.rider && (RIDER_STATUSES.has(status) || released)) {
     const targets = await langsOf(db, [r.rider as string]);
     await fanout(db, targets, (_t, l) => ({

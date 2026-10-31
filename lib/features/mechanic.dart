@@ -12,6 +12,7 @@ import '../core/map_ex.dart';
 import '../core/map_view.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
+import '../core/realtime.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
@@ -165,6 +166,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
   RouteInfo? _route;
   DateTime _lastRoute = DateTime.fromMillisecondsSinceEpoch(0);
   bool busy = false;
+  bool _ticking = false; // a tick awaits the network; the next ones skip
 
   @override
   void initState() {
@@ -184,6 +186,16 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
   }
 
   Future<void> _onTick() async {
+    if (_ticking) return;
+    _ticking = true;
+    try {
+      await _tickOnce();
+    } finally {
+      _ticking = false;
+    }
+  }
+
+  Future<void> _tickOnce() async {
     final o = ref.read(myOrderProvider);
     if (o == null || !mounted) return;
     if (o.status == OrderStatus.searching) {
@@ -201,7 +213,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
         await Backend.setOrderStatus(o.id, 'searching', radiusKm: r);
         ref.read(myOrderProvider.notifier).state = o.copyWith(radiusKm: r);
       } else if (_elapsed >= t * 2) {
-        await Backend.setOrderStatus(o.id, 'noMechanic');
+        if (!await Backend.setOrderStatus(o.id, 'noMechanic')) return; // retried next tick
         ref.read(myOrderProvider.notifier).state = o.copyWith(status: OrderStatus.noMechanic);
         final l = ref.read(l10nProvider);
         await loudPush(ref, l.t('st_noMechanic'), l.t('noMechBody'));
@@ -231,10 +243,13 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
       _elapsed = 0;
       _widened = false;
     });
-    await Backend.setOrderStatus(o.id, 'searching', radiusKm: MatchingService.baseRadiusKm);
+    final ok = await Backend.setOrderStatus(o.id, 'searching', radiusKm: MatchingService.baseRadiusKm);
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (!ok) return ymToast(context, ref.read(l10nProvider).t('errNetwork'));
+    // The server restarts the order clock too (guard_order).
     ref.read(myOrderProvider.notifier).state =
-        o.copyWith(status: OrderStatus.searching, radiusKm: MatchingService.baseRadiusKm);
-    if (mounted) setState(() => busy = false);
+        o.copyWith(status: OrderStatus.searching, radiusKm: MatchingService.baseRadiusKm, createdAt: DateTime.now());
   }
 
   Future<void> _cancel(MechOrder o) async {
@@ -805,7 +820,10 @@ class _JobState extends ConsumerState<JobScreen> {
     final reason = await ymPrompt(context, title: l.t('cancelReason'), hint: l.t('cancelReasonHint'), confirm: l.t('cancelOrder'), cancel: l.t('back'));
     if (reason == null) return;
     // Mechanic cancellation re-opens the search with priority (§11).
-    await Backend.releaseOrder(j.id, reason);
+    ref.read(liveSyncProvider).droppedOrder(j.id);
+    final ok = await Backend.releaseOrder(j.id, reason);
+    if (!mounted) return;
+    if (!ok) return ymToast(context, l.t('errNetwork'));
     ref.read(activeJobProvider.notifier).state = null;
     ref.invalidate(openOrdersProvider);
     if (mounted) context.pop();
@@ -834,7 +852,8 @@ class _JobState extends ConsumerState<JobScreen> {
           onSelected: (v) => v == 'cancel' ? _cancel(j) : context.push('/tow-list'),
           itemBuilder: (_) => [
             PopupMenuItem(value: 'tow', child: Text(l.t('recommendTow'))),
-            if (j.status != OrderStatus.completed)
+            // The server lets a mechanic drop a job only before the repair starts.
+            if (const [OrderStatus.accepted, OrderStatus.onTheWay, OrderStatus.arrived].contains(j.status))
               PopupMenuItem(value: 'cancel', child: Text(l.t('cancelOrder'), style: const TextStyle(color: YmColors.sos))),
           ],
         ),

@@ -43,8 +43,10 @@ Deno.serve(async (req) => {
 
     const { error } = await admin.auth.admin.updateUserById(target, { password });
     if (error) throw error;
-    // Sign the user out everywhere so the old password's sessions end.
-    await admin.auth.admin.signOut(target, 'global').catch(() => {});
+    // End every session of the old password (auth.admin.signOut takes the
+    // user's own JWT, not an id, so the sessions are removed in SQL).
+    const { error: revokeErr } = await admin.rpc('revoke_sessions', { u: target });
+    if (revokeErr) console.error('revoke_sessions failed', target, revokeErr);
     await admin.from('admin_logs').insert({ admin: user.id, action: 'reset_password', ref: target });
     return json({ ok: true });
   } catch (e) {

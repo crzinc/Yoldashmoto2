@@ -445,5 +445,8 @@ Future<void> setMechOnline(WidgetRef ref, bool v) async {
   ref.read(mechOnlineProvider.notifier).state = v;
   final ok = await Repo.setMechanicOnline(mp.id, v, at: ref.read(locationProvider));
   if (!ok) ref.read(mechOnlineProvider.notifier).state = !v;
+  // The cached profile still has the old `online`; the periodic refresh
+  // would otherwise flip the switch back.
+  if (ok) ref.invalidate(myMechProvider);
   ref.invalidate(openOrdersProvider);
 }

@@ -120,6 +120,14 @@ select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$insert into mechanic_orders(rider,problem_id,geom) values (auth.uid(),'tire','SRID=4326;POINT(49.86 40.40)')$$) like 'rate_limit%', 'one live order');
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$update mechanic_orders set status = 'closed'$$) like '%forbidden%', 'rider cannot close a searching order');
+-- "search again" restarts the order clock
+select set_config('ym.trusted', '1', true);
+update mechanic_orders set status = 'noMechanic', created_at = now() - interval '3 hours'
+ where id = '0a000000-0000-0000-0000-000000000001';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update mechanic_orders set status = 'searching' where id = '0a000000-0000-0000-0000-000000000001'$$) is null, 'rider searches again');
+select pg_temp.ok((select created_at > now() - interval '1 minute' from mechanic_orders where id = '0a000000-0000-0000-0000-000000000001'), 'search again resets created_at');
 
 -- mechanic approval + reviews
 select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
@@ -209,6 +217,26 @@ select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c',
 select set_config('ym.trusted', '1', true);
 update profiles set is_admin = false where name = 'Carl';
 select set_config('ym.trusted', '', true);
+
+-- blocked seller: listings disappear for others, come back on unblock
+select set_config('ym.trusted', '1', true);
+update profiles set blocked = true where id = 'a0000000-0000-0000-0000-00000000000a';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from listings where id = '1a000000-0000-0000-0000-000000000001'$$) = '0', 'blocked seller listing hidden');
+select set_config('ym.trusted', '1', true);
+update profiles set blocked = false where id = 'a0000000-0000-0000-0000-00000000000a';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from listings where id = '1a000000-0000-0000-0000-000000000001'$$) = '1', 'unblocked seller listing back');
+
+-- one mechanic page per account
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$insert into mechanic_profiles(owner,kind) values (auth.uid(),'garage')$$) is not null, 'second mechanic page rejected');
+
+-- support-only session revoke
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$select public.revoke_sessions(auth.uid())$$) like '%permission denied%', 'clients cannot revoke sessions');
 
 -- storage
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',

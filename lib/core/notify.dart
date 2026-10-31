@@ -85,6 +85,47 @@ Future<void> _showLocal(String title, String body, String? route) async {
   } catch (_) {}
 }
 
+/// Crash countdown: one loud, sticky notification so a rider whose screen is
+/// off (phone in a pocket) still hears it and can cancel. Tapping it opens
+/// the app on the countdown screen. Replaced, never stacked.
+const _crashNotifId = 900001; // outside the _showLocal id range
+
+Future<void> showCrashAlert(String title, String body) async {
+  if (kIsWeb) return;
+  try {
+    await _plugin.show(
+      _crashNotifId,
+      title,
+      body,
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'ym_high',
+          'YoldashMoto alerts',
+          importance: Importance.max,
+          priority: Priority.max,
+          playSound: true,
+          enableVibration: true,
+          ongoing: true,
+          autoCancel: false,
+          category: AndroidNotificationCategory.alarm,
+        ),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentSound: true,
+          interruptionLevel: InterruptionLevel.timeSensitive,
+        ),
+      ),
+    );
+  } catch (_) {}
+}
+
+Future<void> cancelCrashAlert() async {
+  if (kIsWeb) return;
+  try {
+    await _plugin.cancel(_crashNotifId);
+  } catch (_) {}
+}
+
 /// In-app feed entry + system notification (from widgets).
 Future<void> loudPush(WidgetRef ref, String title, String body,
     {String? route}) async {

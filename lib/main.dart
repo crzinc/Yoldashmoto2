@@ -164,7 +164,12 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
     // Contacts were device-only before; make sure the server has them.
     final local = ref.read(emergencyContactsProvider);
     final remote = (row['emergency_contacts'] as List?)?.cast<String>() ?? const [];
-    if (local.isNotEmpty && remote.isEmpty) unawaited(Backend.saveEmergencyContacts(local));
+    if (local.isNotEmpty && remote.isEmpty) {
+      unawaited(Backend.saveEmergencyContacts(local));
+    } else if (remote.isNotEmpty) {
+      ref.read(emergencyContactsProvider.notifier).state = remote;
+      unawaited(Prefs.setList(Prefs.contacts, remote));
+    }
     try {
       final favs = await Repo.favorites().timeout(const Duration(seconds: 8));
       if (mounted) ref.read(favoritesProvider.notifier).state = {...ref.read(favoritesProvider), ...favs};

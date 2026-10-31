@@ -289,13 +289,19 @@ class _Listings extends ConsumerWidget {
               trailing: PopupMenuButton<String>(
                 icon: const Icon(Icons.more_horiz_rounded),
                 onSelected: (v) async {
-                  final ok = await switch (v) {
+                  if (v == 'delete' &&
+                      !await ymConfirm(ctx,
+                          title: l.t('deleteListingQ'), body: e.title, confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true)) {
+                    return;
+                  }
+                  final err = await switch (v) {
                     'remove' => Repo.moderateListing(e.id, blocked: !e.blocked),
                     'vip' => Repo.moderateListing(e.id, vip: !e.vip),
+                    'delete' => Repo.adminDeleteListing(e.id),
                     _ => Repo.moderateListing(e.id, inspected: !e.inspected),
                   };
                   if (!ctx.mounted) return;
-                  ymToast(ctx, ok ? l.t('saved') : l.t('errGeneric'));
+                  ymToast(ctx, err == null ? l.t('saved') : '${l.t('errGeneric')}\n$err');
                   ref.invalidate(listingsProvider);
                   reload();
                 },
@@ -308,6 +314,7 @@ class _Listings extends ConsumerWidget {
                         ? Text(l.t('restoreListing'))
                         : Text(l.t('removeListing'), style: const TextStyle(color: YmColors.sos)),
                   ),
+                  PopupMenuItem(value: 'delete', child: Text(l.t('deleteForever'), style: const TextStyle(color: YmColors.sos))),
                 ],
               ),
             ),
