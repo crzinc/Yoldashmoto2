@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 import 'app.dart';
 import 'core/backend.dart';
 import 'core/config.dart';
+import 'core/maps_loader.dart';
 import 'core/notify.dart';
 import 'core/prefs.dart';
 import 'core/push.dart';
@@ -21,6 +22,8 @@ Future<void> main() => runWithTelemetry(_main);
 
 Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Web: Google Maps JS API loads while the rest starts up.
+  final webMaps = kIsWeb ? loadWebMaps(AppConfig.mapsWebKey) : Future<void>.value();
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   await initLocalNotif();
   await initPush();
@@ -77,6 +80,7 @@ Future<void> _main() async {
   final favs = (sp.getStringList(Prefs.favs) ?? const <String>[]).toSet();
   if (loggedIn) setTelemetryUser(myUid);
 
+  await webMaps;
   runApp(ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsN(settings)),

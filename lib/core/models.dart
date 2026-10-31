@@ -139,6 +139,7 @@ class MechanicInfo {
   final String? area, phone, hours, photoUrl, note;
   final LatLng? point;
   final int ordersDone;
+  final DateTime? topUntil;
   const MechanicInfo({
     required this.id,
     required this.name,
@@ -157,13 +158,17 @@ class MechanicInfo {
     this.note,
     this.point,
     this.ordersDone = 0,
+    this.topUntil,
   });
+
+  /// Paid "TOP": first in the directory, with a badge.
+  bool get top => topUntil != null && topUntil!.isAfter(DateTime.now());
 }
 
 /// Mechanic's own profile (any status), for the mechanic workspace.
 class MechProfile {
   final String id;
-  final String status; // review|approved|rejected|suspended
+  final String status; // unpaid|approved|rejected|suspended
   final String? statusReason;
   final String kind, displayName;
   final List<String> services;
@@ -171,6 +176,7 @@ class MechProfile {
   final LatLng? addr;
   final bool online;
   final double radiusKm;
+  final DateTime? topUntil;
   const MechProfile({
     required this.id,
     required this.status,
@@ -186,8 +192,10 @@ class MechProfile {
     this.addr,
     this.online = false,
     this.radiusKm = 10,
+    this.topUntil,
   });
   bool get approved => status == 'approved';
+  bool get top => topUntil != null && topUntil!.isAfter(DateTime.now());
 }
 
 class TowInfo {
@@ -195,9 +203,10 @@ class TowInfo {
   final String? ownerId;
   final double distKm, rating;
   final List<String> priceLines;
-  final bool availableNow, verified;
+  final bool availableNow, verified, suspended;
   final String? phone, area, truckType, hours;
   final LatLng? point;
+  final DateTime? topUntil;
   const TowInfo({
     required this.id,
     required this.name,
@@ -207,24 +216,50 @@ class TowInfo {
     required this.priceLines,
     this.availableNow = true,
     this.verified = true,
+    this.suspended = false,
     this.phone,
     this.area,
     this.truckType,
     this.hours,
     this.point,
+    this.topUntil,
   });
+
+  bool get top => topUntil != null && topUntil!.isAfter(DateTime.now());
 }
 
 class Listing {
   final String id, title, city;
   final String? sellerId;
   final int priceAzn, year, mileage;
-  final int? cc;
-  final String type; // moto | moped | scooter | electro
-  final bool vip, inspected;
+  final String type; // moto | moped | scooter
+  final String engine; // petrol | electric
+  final bool inspected;
+
+  /// Unpublished by an admin (only the seller and admins see it).
+  final bool blocked;
   final String? desc, phone, color;
   final List<String> photos;
   final DateTime? createdAt;
+
+  /// Paid placement: VIP until [vipUntil]; [bumpedAt] = last boost.
+  final DateTime? vipUntil, bumpedAt;
+
+  // Electric.
+  final double? powerKw, chargeHours;
+  final int? batteryV, batteryAh, rangeKm;
+  final String? batteryType; // lithium | lifepo4 | gel
+  final bool? chargerIncluded;
+
+  // Petrol.
+  final int? cc, strokes, powerHp;
+  final String? fuelSystem; // carb | injector
+  final String? gearbox; // manual | cvt | semi
+
+  // Both.
+  final String? condition; // new | used
+  final bool? accident, registered;
+
   const Listing({
     required this.id,
     required this.title,
@@ -234,15 +269,75 @@ class Listing {
     required this.year,
     required this.mileage,
     required this.type,
+    this.engine = 'petrol',
     this.cc,
-    this.vip = false,
+    this.vipUntil,
+    this.bumpedAt,
     this.inspected = false,
+    this.blocked = false,
     this.desc,
     this.phone,
     this.color,
     this.photos = const [],
     this.createdAt,
+    this.powerKw,
+    this.chargeHours,
+    this.batteryV,
+    this.batteryAh,
+    this.rangeKm,
+    this.batteryType,
+    this.chargerIncluded,
+    this.strokes,
+    this.powerHp,
+    this.fuelSystem,
+    this.gearbox,
+    this.condition,
+    this.accident,
+    this.registered,
   });
+
+  bool get electric => engine == 'electric';
+
+  bool get vip => vipUntil != null && vipUntil!.isAfter(DateTime.now());
+
+  /// Position in "newest": a boost lifts the listing as if just posted.
+  DateTime get sortAt => bumpedAt ?? createdAt ?? DateTime(0);
+
+  Listing copyWith({DateTime? vipUntil, DateTime? bumpedAt}) => Listing(
+        id: id,
+        title: title,
+        city: city,
+        sellerId: sellerId,
+        priceAzn: priceAzn,
+        year: year,
+        mileage: mileage,
+        type: type,
+        engine: engine,
+        cc: cc,
+        vipUntil: vipUntil ?? this.vipUntil,
+        bumpedAt: bumpedAt ?? this.bumpedAt,
+        inspected: inspected,
+        blocked: blocked,
+        desc: desc,
+        phone: phone,
+        color: color,
+        photos: photos,
+        createdAt: createdAt,
+        powerKw: powerKw,
+        chargeHours: chargeHours,
+        batteryV: batteryV,
+        batteryAh: batteryAh,
+        rangeKm: rangeKm,
+        batteryType: batteryType,
+        chargerIncluded: chargerIncluded,
+        strokes: strokes,
+        powerHp: powerHp,
+        fuelSystem: fuelSystem,
+        gearbox: gearbox,
+        condition: condition,
+        accident: accident,
+        registered: registered,
+      );
 }
 
 class MechOrder {
@@ -358,4 +453,35 @@ class Complaint {
       required this.text,
       required this.status,
       required this.at});
+}
+
+/// Paid page of a mechanic / tow operator: a Google Play subscription,
+/// mirrored on the server by the `billing` function.
+class Subscription {
+  final String kind; // mechanic | tow
+  /// none · active · grace · canceled · on_hold · paused · expired · pending
+  final String status;
+  final DateTime? paidUntil;
+  final bool autoRenew, trial;
+  final String? productId;
+  const Subscription({
+    required this.kind,
+    this.status = 'none',
+    this.paidUntil,
+    this.autoRenew = false,
+    this.trial = false,
+    this.productId,
+  });
+
+  /// The page is public (Google still covers the period).
+  bool get live =>
+      (status == 'active' || status == 'grace' || status == 'canceled') &&
+      paidUntil != null &&
+      paidUntil!.isAfter(DateTime.now());
+
+  /// Renewal failed; Google retries, the user should fix the payment method.
+  bool get paymentIssue => status == 'grace' || status == 'on_hold';
+
+  /// Auto-renew is off: the page closes at [paidUntil].
+  bool get ending => live && !autoRenew;
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
@@ -14,6 +13,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'billing.dart' show openBilling;
 import 'directory_tow.dart' show showMasterSheet, showTowSheet;
 import 'sos.dart' show showSosForm, showMySos, showOtherSos;
 
@@ -26,7 +26,7 @@ class MapScreen extends ConsumerStatefulWidget {
 }
 
 class _MapScreenState extends ConsumerState<MapScreen> {
-  final ctl = MapController();
+  final ctl = YmMapController();
   bool _centered = false;
   String? _sel;
 
@@ -70,6 +70,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         ctl.move(next, 14);
       }
     });
+    // SOS just sent: fly to it so the rider sees their signal on the map.
+    ref.listen<SosEvent?>(mySosProvider, (prev, next) {
+      if (next != null && prev?.id != next.id) {
+        _centered = true;
+        ctl.move(next.point, 16);
+      }
+    });
 
     final online = mechs.where((m) => m.online).length;
     final nearest = ([...feed]..sort((a, b) => (a.distKm ?? 99).compareTo(b.distKm ?? 99))).take(3);
@@ -80,62 +87,63 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           controller: ctl,
           center: me ?? bakuCenter,
           zoom: 14,
-          layers: [
+          // Keeps the Google logo clear of the map tools and the legend.
+          padding: const EdgeInsets.only(left: 72, bottom: 56),
+          circles: [
             if (me != null)
-              CircleLayer(circles: [
-                CircleMarker(
-                  point: me,
-                  radius: radius * 1000,
-                  useRadiusInMeter: true,
-                  color: p.accent.withValues(alpha: .12),
-                  borderColor: p.accent,
-                  borderStrokeWidth: 1.5,
+              YmCircle(
+                id: 'radius',
+                center: me,
+                radiusM: radius * 1000,
+                fill: p.accent.withValues(alpha: .12),
+                stroke: p.accent,
+              ),
+          ],
+          markers: [
+            for (final m in mechs)
+              if (m.point != null)
+                YmMarker(
+                  id: 'm:${m.id}',
+                  point: m.point!,
+                  look: 'master:${_sel == m.id}',
+                  pin: MasterPin(selected: _sel == m.id),
+                  z: 1,
+                  onTap: () => _open(m.id, () => showMasterSheet(context, m)),
                 ),
-              ]),
-            MarkerLayer(markers: [
-              for (final m in mechs)
-                if (m.point != null)
-                  Marker(
-                    point: m.point!,
-                    width: 40,
-                    height: 40,
-                    child: GestureDetector(
-                      onTap: () => _open(m.id, () => showMasterSheet(context, m)),
-                      child: Center(child: MasterPin(selected: _sel == m.id)),
-                    ),
-                  ),
-              for (final t in tows)
-                if (t.point != null)
-                  Marker(
-                    point: t.point!,
-                    width: 44,
-                    height: 40,
-                    child: GestureDetector(
-                      onTap: () => _open(t.id, () => showTowSheet(context, t)),
-                      child: Center(child: TowPin(free: t.availableNow, selected: _sel == t.id)),
-                    ),
-                  ),
-              if (order?.mechanic?.point != null && order!.status.hasMechanic)
-                Marker(point: order.mechanic!.point!, width: 40, height: 40, child: const ProviderPin(icon: Icons.two_wheeler)),
-              for (final s in feed)
-                Marker(
-                  point: s.point,
-                  width: 84,
-                  height: 84,
-                  child: GestureDetector(
-                    onTap: () => _open(s.id, () => showOtherSos(context, s.id)),
-                    child: SosPin(selected: _sel == s.id),
-                  ),
+            for (final t in tows)
+              if (t.point != null)
+                YmMarker(
+                  id: 't:${t.id}',
+                  point: t.point!,
+                  look: 'tow:${t.availableNow}:${_sel == t.id}',
+                  pin: TowPin(free: t.availableNow, selected: _sel == t.id),
+                  size: const Size(44, 40),
+                  z: 1,
+                  onTap: () => _open(t.id, () => showTowSheet(context, t)),
                 ),
-              if (mySos != null)
-                Marker(
-                  point: mySos.point,
-                  width: 84,
-                  height: 84,
-                  child: GestureDetector(onTap: () => showMySos(context), child: const SosPin()),
-                ),
-              if (me != null) Marker(point: me, width: 44, height: 44, child: const MePuck()),
-            ]),
+            if (order?.mechanic?.point != null && order!.status.hasMechanic)
+              YmMarker(id: 'provider', point: order.mechanic!.point!, look: 'provider', pin: const ProviderPin(), z: 2),
+            for (final s in feed)
+              YmMarker(
+                id: 's:${s.id}',
+                point: s.point,
+                look: 'sos:${_sel == s.id}',
+                pin: SosPin(selected: _sel == s.id),
+                size: const Size(68, 68),
+                z: 3,
+                onTap: () => _open(s.id, () => showOtherSos(context, s.id)),
+              ),
+            if (mySos != null)
+              YmMarker(
+                id: 'my-sos',
+                point: mySos.point,
+                look: 'sos:false',
+                pin: const SosPin(),
+                size: const Size(68, 68),
+                z: 4,
+                onTap: () => showMySos(context),
+              ),
+            if (me != null) YmMarker(id: 'me', point: me, look: 'me', pin: const MePuck(), size: const Size(44, 44), z: 5),
           ],
         ),
 
@@ -371,8 +379,16 @@ class _WorkBanner extends ConsumerWidget {
     if (mp == null) {
       return _Banner(color: p.accent, title: l.t('setupMechTitle'), sub: l.t('setupMechBody'), action: (l.t('setupMech'), () => context.push('/mechanic/edit')));
     }
+    if (mp.status == 'unpaid') {
+      // Page waits for the subscription (Google Play, free trial if offered).
+      return _Banner(
+          color: p.accent,
+          title: l.t('billTileStart'),
+          sub: l.t('billTileStartSub'),
+          action: (l.t('openPageFree'), () => openBilling(context, 'mechanic')));
+    }
     if (!mp.approved) {
-      return _Banner(color: p.accent, title: l.t('mstatus_${mp.status}'), sub: mp.statusReason ?? l.t('mstatusBody_${mp.status}'));
+      return _Banner(color: p.sos, title: l.t('mstatus_${mp.status}'), sub: mp.statusReason ?? l.t('billSuspended'));
     }
     if (job != null) {
       return _Banner(color: p.accent, title: l.t('st_${job.status.name}'), sub: job.allProblems.map(l.problemName).join(', '), action: (l.t('more'), () => context.push('/job')));
@@ -397,6 +413,14 @@ class _TowBanner extends ConsumerWidget {
     final t = ref.watch(myTowProvider).valueOrNull;
     if (t == null) {
       return _Banner(color: p.blue, title: l.t('towFormTitleNew'), sub: l.t('towCtaNew'), action: (l.t('openPage'), () => context.push('/tow/edit')));
+    }
+    if (t.suspended) return _Banner(color: p.sos, title: t.name, sub: l.t('billSuspended'));
+    if (!t.verified) {
+      return _Banner(
+          color: p.accent,
+          title: l.t('billTileStart'),
+          sub: l.t('billTileStartSub'),
+          action: (l.t('openPageFree'), () => openBilling(context, 'tow')));
     }
     return _Banner(
       color: t.availableNow ? p.ok : p.line,

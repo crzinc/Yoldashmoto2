@@ -40,7 +40,7 @@ Color colorOfHex(String? hex, {String seed = ''}) {
 /// Listing type → silhouette.
 String kindOfType(String type, {String seed = ''}) => switch (type) {
       'moped' => 'moped',
-      'scooter' || 'electro' => 'scooter',
+      'scooter' => 'scooter',
       _ => const ['sport', 'naked', 'adv'][seed.codeUnits.fold<int>(0, (a, b) => a + b) % 3],
     };
 

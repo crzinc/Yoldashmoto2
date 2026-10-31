@@ -77,6 +77,9 @@ class L10n {
     return date(at);
   }
 
+  /// "21 noyabr" — day and month, no time.
+  String day(DateTime d) => '${d.day} ${(_months[lang] ?? _months['en']!)[d.month - 1]}';
+
   String date(DateTime d) {
     final m = (_months[lang] ?? _months['en']!)[d.month - 1];
     final hh = d.hour.toString().padLeft(2, '0');
@@ -124,6 +127,26 @@ class L10n {
   };
 
   static const _plural = <String, Map<String, List<String>>>{
+    'pDays': {
+      'az': ['{n} gün'],
+      'ru': ['{n} день', '{n} дня', '{n} дней'],
+      'en': ['{n} day', '{n} days'],
+    },
+    'pWeeks': {
+      'az': ['{n} həftə'],
+      'ru': ['{n} неделя', '{n} недели', '{n} недель'],
+      'en': ['{n} week', '{n} weeks'],
+    },
+    'pMonths': {
+      'az': ['{n} ay'],
+      'ru': ['{n} месяц', '{n} месяца', '{n} месяцев'],
+      'en': ['{n} month', '{n} months'],
+    },
+    'pYears': {
+      'az': ['{n} il'],
+      'ru': ['{n} год', '{n} года', '{n} лет'],
+      'en': ['{n} year', '{n} years'],
+    },
     'mechOnlineCount': {
       'az': ['Yaxınlıqda {n} usta onlayn'],
       'ru': ['{n} механик рядом онлайн', '{n} механика рядом онлайн', '{n} механиков рядом онлайн'],
@@ -218,11 +241,6 @@ class L10n {
     'truck_universal': {'az': 'Universal', 'ru': 'Универсал', 'en': 'Universal'},
     'priceLines': {'az': 'Qiymətlər', 'ru': 'Цены', 'en': 'Prices'},
     'priceLinesHint': {'az': 'Hər sətirdə bir qiymət:\nŞəhər · 25–35 ₼', 'ru': 'По одной на строку:\nГород · 25–35 ₼', 'en': 'One per line:\nCity · 25–35 ₼'},
-    'reviewNotice': {
-      'az': 'Admin yoxlamasından sonra profil kataloqda görünəcək.',
-      'ru': 'Профиль появится в каталоге после проверки администратором.',
-      'en': 'Your profile appears in the directory after admin review.',
-    },
     'demoMode': {
       'az': 'Demo rejimi: server qoşulmayıb, istənilən nömrə ilə daxil olun.',
       'ru': 'Демо-режим: сервер не подключён, войдите с любым номером.',
@@ -317,7 +335,6 @@ class L10n {
     'setupTowTitle': {'az': 'Evakuator səhifəni yarat', 'ru': 'Создайте страницу эвакуатора', 'en': 'Set up your tow page'},
     'setupTowBody': {'az': 'Sürücülər sizə birbaşa zəng edəcək.', 'ru': 'Мотоциклисты будут звонить вам напрямую.', 'en': 'Riders will call you directly.'},
     'setupTow': {'az': 'Başla', 'ru': 'Начать', 'en': 'Get started'},
-    'mstatus_review': {'az': 'Yoxlamadadır', 'ru': 'На проверке', 'en': 'Under review'},
     'mstatus_approved': {'az': 'Təsdiqlənib', 'ru': 'Одобрен', 'en': 'Approved'},
     'mstatus_rejected': {'az': 'Rədd edilib', 'ru': 'Отклонено', 'en': 'Rejected'},
     'mstatus_suspended': {'az': 'Dayandırılıb', 'ru': 'Приостановлен', 'en': 'Suspended'},
@@ -335,7 +352,6 @@ class L10n {
     'goOnlineHint': {'az': 'Sifariş almaq üçün onlayn olun', 'ru': 'Включите, чтобы получать заказы', 'en': 'Go online to receive orders'},
     'onlineHint': {'az': 'Yeriniz sürücülərə görünür', 'ru': 'Ваше местоположение видно клиентам', 'en': 'Riders can see your location'},
     'openInbox': {'az': 'Sifarişlər', 'ru': 'Заказы', 'en': 'Orders'},
-    'towUnderReview': {'az': 'Səhifəniz yoxlamadadır — hələ kataloqda görünmür.', 'ru': 'Страница на проверке и пока не видна в каталоге.', 'en': "Your page is under review and isn't public yet."},
     'towAvailHint': {'az': 'Məşğul olanda söndürün', 'ru': 'Выключайте, когда заняты', 'en': 'Turn off when busy'},
     'myTowPage': {'az': 'Evakuator səhifəm', 'ru': 'Моя страница эвакуатора', 'en': 'My tow page'},
 
@@ -486,15 +502,12 @@ class L10n {
     'noteHint': {'az': 'Məs. evə də gəlirəm', 'ru': 'Напр. выезжаю на дом', 'en': 'e.g. I also come to you'},
     'uploadId': {'az': 'Şəxsiyyət vəsiqəsi', 'ru': 'Удостоверение личности', 'en': 'ID document'},
     'docsPrivate': {'az': 'Sənədləri yalnız admin görür.', 'ru': 'Документы видит только администратор.', 'en': 'Only admins can see documents.'},
-    'submitReview': {'az': 'Yoxlamaya göndər', 'ru': 'Отправить на проверку', 'en': 'Submit for review'},
-    'sentForReview': {'az': 'Yoxlamaya göndərildi', 'ru': 'Отправлено на проверку', 'en': 'Submitted for review'},
 
     // ── Directory ──
     'noMechanics': {'az': 'Yaxınlıqda usta yoxdur', 'ru': 'Рядом нет механиков', 'en': 'No mechanics nearby'},
     'noMechanicsSub': {'az': 'Filtrləri dəyişin və ya SOS göndərin', 'ru': 'Измените фильтры или отправьте SOS', 'en': 'Change filters or send an SOS'},
     'noTows': {'az': 'Evakuator tapılmadı', 'ru': 'Эвакуаторы не найдены', 'en': 'No tow trucks found'},
     'towPaidDirect': {'az': 'Evakuatora ödəniş birbaşa, tətbiqdən kənar edilir.', 'ru': 'Эвакуатор оплачивается напрямую, вне приложения.', 'en': 'Tow trucks are paid directly, outside the app.'},
-    'towVerifyNote': {'az': 'Admin yoxladıqdan sonra səhifə kataloqda görünür.', 'ru': 'Страница появится в каталоге после проверки.', 'en': 'Your page goes public after admin review.'},
     'iAmMechanic': {'az': 'Mən ustayam →', 'ru': 'Я механик →', 'en': "I'm a mechanic →"},
     'iAmTow': {'az': 'Evakuatorum var →', 'ru': 'У меня эвакуатор →', 'en': 'I run a tow truck →'},
     'reviews': {'az': 'Rəylər', 'ru': 'Отзывы', 'en': 'Reviews'},
@@ -506,7 +519,6 @@ class L10n {
     'lt_moto': {'az': 'Motosiklet', 'ru': 'Мотоцикл', 'en': 'Motorcycle'},
     'lt_moped': {'az': 'Moped', 'ru': 'Мопед', 'en': 'Moped'},
     'lt_scooter': {'az': 'Skuter', 'ru': 'Скутер', 'en': 'Scooter'},
-    'lt_electro': {'az': 'Elektrik', 'ru': 'Электро', 'en': 'Electric'},
     'sort_new': {'az': 'Yenilər', 'ru': 'Сначала новые', 'en': 'Newest'},
     'sort_cheap': {'az': 'Ucuzlar', 'ru': 'Сначала дешёвые', 'en': 'Cheapest'},
     'sort_exp': {'az': 'Bahalılar', 'ru': 'Сначала дорогие', 'en': 'Most expensive'},
@@ -602,7 +614,6 @@ class L10n {
 
     // ── Admin ──
     'adm_dash': {'az': 'İcmal', 'ru': 'Обзор', 'en': 'Overview'},
-    'adm_queue': {'az': 'Növbə', 'ru': 'Проверка', 'en': 'Queue'},
     'adm_users': {'az': 'İstifadəçilər', 'ru': 'Пользователи', 'en': 'Users'},
     'adm_listings': {'az': 'Elanlar', 'ru': 'Объявления', 'en': 'Listings'},
     'adm_complaints': {'az': 'Şikayətlər', 'ru': 'Жалобы', 'en': 'Complaints'},
@@ -611,10 +622,7 @@ class L10n {
     'stat_sos24': {'az': 'SOS · 24 saat', 'ru': 'SOS · 24 ч', 'en': 'SOS · 24 h'},
     'stat_orders24': {'az': 'Sifariş · 24 saat', 'ru': 'Заказов · 24 ч', 'en': 'Orders · 24 h'},
     'stat_online': {'az': 'Onlayn usta', 'ru': 'Механиков онлайн', 'en': 'Mechanics online'},
-    'stat_queue': {'az': 'Yoxlamada', 'ru': 'На проверке', 'en': 'In review'},
     'stat_complaints': {'az': 'Açıq şikayət', 'ru': 'Открытых жалоб', 'en': 'Open complaints'},
-    'verifyQueue': {'az': 'Yoxlama', 'ru': 'Проверка', 'en': 'Verification'},
-    'queueEmpty': {'az': 'Növbə boşdur', 'ru': 'Очередь пуста', 'en': 'Queue is empty'},
     'approve': {'az': 'Təsdiqlə', 'ru': 'Одобрить', 'en': 'Approve'},
     'reject': {'az': 'Rədd et', 'ru': 'Отклонить', 'en': 'Reject'},
     'rejectReason': {'az': 'Rədd səbəbi', 'ru': 'Причина отказа', 'en': 'Reason'},
@@ -626,9 +634,11 @@ class L10n {
     'blocked': {'az': 'Bloklanıb', 'ru': 'Заблокирован', 'en': 'Blocked'},
     'markInspected': {'az': '“Yoxlanılıb” qoy', 'ru': 'Отметить «Проверен»', 'en': 'Mark inspected'},
     'unmarkInspected': {'az': '“Yoxlanılıb”-ı sil', 'ru': 'Снять «Проверен»', 'en': 'Unmark inspected'},
-    'markVip': {'az': 'VIP et', 'ru': 'Сделать VIP', 'en': 'Make VIP'},
+    'markVip': {'az': '7 günlük VIP ver', 'ru': 'Дать VIP на 7 дней', 'en': 'Give 7 days of VIP'},
     'unmarkVip': {'az': 'VIP-i sil', 'ru': 'Убрать VIP', 'en': 'Remove VIP'},
     'removeListing': {'az': 'Elanı gizlət', 'ru': 'Снять с публикации', 'en': 'Remove listing'},
+    'restoreListing': {'az': 'Yenidən dərc et', 'ru': 'Вернуть в публикацию', 'en': 'Publish again'},
+    'listingRemoved': {'az': 'Gizlədilib', 'ru': 'Снято', 'en': 'Removed'},
     'noComplaints': {'az': 'Açıq şikayət yoxdur', 'ru': 'Открытых жалоб нет', 'en': 'No open complaints'},
     'resolve': {'az': 'Bağla', 'ru': 'Закрыть', 'en': 'Resolve'},
     'matching': {'az': 'Uyğunlaşdırma', 'ru': 'Подбор механика', 'en': 'Matching'},
@@ -652,9 +662,10 @@ class L10n {
     },
     'paymentsTitle': {'az': 'Ödənişlər', 'ru': 'Оплата', 'en': 'Payments'},
     'paymentsBody': {
-      'az': 'Hazırda tətbiqdə ödəniş yoxdur. Usta sifarişləri nağd ödənilir, evakuator və qaraj ustaları ilə birbaşa hesablaşırsınız. Usta qəbul etməzdən əvvəl ləğv pulsuzdur.',
-      'ru': 'Сейчас в приложении нет оплаты. Заказы механиков оплачиваются наличными, с эвакуаторами и гаражами вы рассчитываетесь напрямую. Отмена до принятия заказа бесплатна.',
-      'en': 'There are no in-app payments yet. Mechanic orders are paid in cash; tow trucks and garages are paid directly. Cancelling before a mechanic accepts is free.',
+      'az': 'Rəqəmsal funksiyalar (usta / evakuator səhifəsinə abunəlik, VIP elan, qaldırma, TOP) yalnız Google Play vasitəsilə ödənilir; abunəliyi Google Play-də ləğv etmək olar. Ustanın işi nağd ödənilir, evakuator və qaraj ustaları ilə birbaşa hesablaşırsınız. Usta qəbul etməzdən əvvəl ləğv pulsuzdur.',
+      'ru': 'Цифровые функции (подписка страницы механика / эвакуатора, VIP-объявления, поднятие, ТОП) оплачиваются только через Google Play; подписку можно отменить в Google Play. Работа механика оплачивается наличными, с эвакуаторами и гаражами вы рассчитываетесь напрямую. Отмена до принятия заказа бесплатна.',
+      'en': 'Digital features (mechanic / tow page subscriptions, VIP listings, boosts, TOP) are paid only through Google Play; cancel subscriptions in Google Play. Mechanic work is paid in cash; tow trucks and garages are paid directly. Cancelling before a mechanic accepts is free.'
     },
+    'privacyFull': {'az': 'Tam məxfilik siyasəti', 'ru': 'Полная политика конфиденциальности', 'en': 'Full privacy policy'},
   };
 }

@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:latlong2/latlong.dart';
-import '../core/geo.dart';
 import '../core/backend.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -31,7 +29,7 @@ class _AdminState extends ConsumerState<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final tabs = ['dash', 'queue', 'users', 'listings', 'complaints', 'settings'];
+    final tabs = ['dash', 'pages', 'users', 'listings', 'complaints', 'settings'];
     return Scaffold(
       appBar: AppBar(
         title: Text(l.t('adminPanel')),
@@ -51,7 +49,7 @@ class _AdminState extends ConsumerState<AdminScreen> {
         const SizedBox(height: YmSpace.sm),
         Expanded(
           child: switch (tab) {
-            'queue' => const _Queue(),
+            'pages' => const _Pages(),
             'users' => const _Users(),
             'listings' => const _Listings(),
             'complaints' => const _Complaints(),
@@ -110,12 +108,12 @@ class _Dashboard extends ConsumerWidget {
           crossAxisSpacing: YmSpace.md,
           childAspectRatio: 1.6,
           children: [
-            for (final k in ['users', 'sos24', 'orders24', 'online', 'queue', 'complaints'])
+            for (final k in ['users', 'sos24', 'orders24', 'online', 'paying', 'trial', 'payIssue', 'vip', 'sales30', 'refunds30', 'complaints'])
               Container(
                 padding: const EdgeInsets.all(YmSpace.lg),
                 decoration: BoxDecoration(color: context.ym.raised, borderRadius: BorderRadius.circular(YmRadii.lg)),
                 child: YmStat('${s[k] ?? 0}', l.t('stat_$k'),
-                    color: (k == 'queue' || k == 'complaints') && (s[k] ?? 0) > 0 ? YmColors.accent : null),
+                    color: (k == 'payIssue' || k == 'refunds30' || k == 'complaints') && (s[k] ?? 0) > 0 ? YmColors.accent : null),
               ),
           ],
         ),
@@ -124,95 +122,54 @@ class _Dashboard extends ConsumerWidget {
   }
 }
 
-class _Queue extends ConsumerWidget {
-  const _Queue();
+/// Mechanic / tow pages. They open by themselves with a Google Play
+/// subscription; admins only suspend (and restore) after the fact.
+class _Pages extends ConsumerWidget {
+  const _Pages();
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
-    return _Loader<(List<Map<String, dynamic>>, List<Map<String, dynamic>>)>(
-      load: () async => (await Repo.pendingMechanics(), await Repo.pendingTows()),
-      builder: (ctx, data, reload) {
-        final (mechs, tows) = data;
-        if (mechs.isEmpty && tows.isEmpty) {
-          return ListView(children: [YmEmpty(l.t('queueEmpty'), icon: Icons.task_alt_rounded)]);
+    return _Loader<List<Map<String, dynamic>>>(
+      load: Repo.adminPages,
+      builder: (ctx, pages, reload) {
+        if (pages.isEmpty) return ListView(children: [YmEmpty(l.t('noPages'), icon: Icons.storefront_outlined)]);
+        Widget row(Map<String, dynamic> e) {
+          final sub = e['sub'] as Map<String, dynamic>?;
+          final until = DateTime.tryParse('${sub?['paid_until'] ?? ''}')?.toLocal();
+          final suspended = e['suspended'] == true;
+          return YmRow(
+            leading: YmLeadingIcon(e['kind'] == 'mechanic' ? Icons.build_outlined : Icons.local_shipping_outlined, size: 40),
+            title: '${e['name'] ?? '—'}',
+            subtitle: [
+              fmtPhone(e['phone'] as String?),
+              sub == null ? l.t('noSub') : l.t(sub['trial'] == true && sub['status'] == 'active' ? 'billSt_trial' : 'billSt_${sub['status']}'),
+              if (until != null) l.day(until),
+              if (sub?['test'] == true) 'test',
+              if (e['top'] == true) 'TOP',
+            ].where((x) => x.isNotEmpty).join(' · '),
+            trailing: suspended ? YmBadge(l.t('blocked'), tone: YmTone.danger) : null,
+            onTap: () async {
+              final ok = await ymConfirm(ctx,
+                  title: suspended ? l.t('restorePage') : l.t('suspendPage'),
+                  body: '${e['name'] ?? ''}',
+                  confirm: suspended ? l.t('restorePage') : l.t('suspendPage'),
+                  cancel: l.t('cancel'),
+                  destructive: !suspended);
+              if (!ok) return;
+              await Repo.setPageSuspended(e['kind'] as String, e['id'] as String, e['owner'] as String, !suspended);
+              HapticFeedback.mediumImpact();
+              reload();
+            },
+          );
         }
+
+        final mechs = pages.where((e) => e['kind'] == 'mechanic').toList();
+        final tows = pages.where((e) => e['kind'] == 'tow').toList();
         return ListView(padding: _pad, children: [
-          if (mechs.isNotEmpty)
-            YmSection(title: l.t('mechanics'), children: [
-              for (final m in mechs)
-                YmRow(
-                  leading: YmAvatar('${m['display_name'] ?? '?'}', radius: 20),
-                  title: '${m['display_name'] ?? '—'}',
-                  subtitle: [
-                    l.t('kind_${m['kind'] ?? 'mobile'}'),
-                    fmtPhone(m['phone'] as String?),
-                    ((m['services'] as List?) ?? const []).map((e) => l.problemName('$e')).join(', '),
-                  ].where((e) => e.isNotEmpty).join(' · '),
-                  onTap: () => _decide(ctx, ref, l, reload,
-                      at: rowPoint(m, lat: 'addr_lat', lng: 'addr_lng', geom: '_'),
-                      onApprove: () => Repo.setMechanicStatus(m['id'] as String, 'approved'),
-                      onReject: (r) => Repo.setMechanicStatus(m['id'] as String, 'rejected', reason: r)),
-                ),
-            ]),
-          if (tows.isNotEmpty)
-            YmSection(title: l.t('tow'), children: [
-              for (final t in tows)
-                YmRow(
-                  leading: const YmLeadingIcon(Icons.local_shipping_outlined, size: 40),
-                  title: '${t['name'] ?? '—'}',
-                  subtitle: [fmtPhone(t['phone'] as String?), '${t['truck_type'] ?? ''}'].where((e) => e.isNotEmpty).join(' · '),
-                  onTap: () => _decide(ctx, ref, l, reload,
-                      at: rowPoint(t, lat: 'cur_lat', lng: 'cur_lng', geom: '_'),
-                      onApprove: () => Repo.setTowVerified(t['id'] as String, true),
-                      onReject: (_) async => true),
-                ),
-            ]),
+          if (mechs.isNotEmpty) YmSection(title: l.t('mechanics'), children: [for (final e in mechs) row(e)]),
+          if (tows.isNotEmpty) YmSection(title: l.t('tow'), children: [for (final e in tows) row(e)]),
         ]);
       },
-    );
-  }
-
-  void _decide(BuildContext context, WidgetRef ref, L10n l, VoidCallback reload,
-      {LatLng? at, required Future<bool> Function() onApprove, required Future<bool> Function(String) onReject}) {
-    showYmSheet(
-      context,
-      SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(YmSpace.page, 0, YmSpace.page, YmSpace.lg),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(l.t('verifyQueue'), style: context.text.headlineSmall),
-            if (at != null) ...[
-              const SizedBox(height: YmSpace.md),
-              OutlinedButton.icon(
-                onPressed: () => openNav(at),
-                icon: const Icon(Icons.place_outlined),
-                label: const Text('Google Maps'),
-              ),
-            ],
-            const SizedBox(height: YmSpace.xl),
-            FilledButton(
-              onPressed: () async {
-                await onApprove();
-                HapticFeedback.mediumImpact();
-                if (context.mounted) Navigator.pop(context);
-                reload();
-              },
-              child: Text(l.t('approve')),
-            ),
-            const SizedBox(height: YmSpace.sm),
-            OutlinedButton(
-              onPressed: () async {
-                final r = await ymPrompt(context, title: l.t('rejectReason'), hint: l.t('rejectReasonHint'), confirm: l.t('reject'), cancel: l.t('cancel'));
-                if (r == null) return;
-                await onReject(r);
-                if (context.mounted) Navigator.pop(context);
-                reload();
-              },
-              child: Text(l.t('reject')),
-            ),
-          ]),
-        ),
-      ),
     );
   }
 }
@@ -328,25 +285,29 @@ class _Listings extends ConsumerWidget {
           for (final e in list)
             YmRow(
               title: e.title,
-              subtitle: [fmtPrice(e.priceAzn), e.city, if (e.vip) 'VIP', if (e.inspected) l.t('inspected')].join(' · '),
+              subtitle: [if (e.blocked) l.t('listingRemoved'), fmtPrice(e.priceAzn), e.city, if (e.vip) 'VIP → ${l.day(e.vipUntil!)}', if (e.inspected) l.t('inspected')].join(' · '),
               trailing: PopupMenuButton<String>(
                 icon: const Icon(Icons.more_horiz_rounded),
                 onSelected: (v) async {
-                  switch (v) {
-                    case 'remove':
-                      await Repo.moderateListing(e.id, blocked: true);
-                    case 'vip':
-                      await Repo.moderateListing(e.id, vip: !e.vip);
-                    case 'insp':
-                      await Repo.moderateListing(e.id, inspected: !e.inspected);
-                  }
+                  final ok = await switch (v) {
+                    'remove' => Repo.moderateListing(e.id, blocked: !e.blocked),
+                    'vip' => Repo.moderateListing(e.id, vip: !e.vip),
+                    _ => Repo.moderateListing(e.id, inspected: !e.inspected),
+                  };
+                  if (!ctx.mounted) return;
+                  ymToast(ctx, ok ? l.t('saved') : l.t('errGeneric'));
                   ref.invalidate(listingsProvider);
                   reload();
                 },
                 itemBuilder: (_) => [
                   PopupMenuItem(value: 'insp', child: Text(e.inspected ? l.t('unmarkInspected') : l.t('markInspected'))),
                   PopupMenuItem(value: 'vip', child: Text(e.vip ? l.t('unmarkVip') : l.t('markVip'))),
-                  PopupMenuItem(value: 'remove', child: Text(l.t('removeListing'), style: const TextStyle(color: YmColors.sos))),
+                  PopupMenuItem(
+                    value: 'remove',
+                    child: e.blocked
+                        ? Text(l.t('restoreListing'))
+                        : Text(l.t('removeListing'), style: const TextStyle(color: YmColors.sos)),
+                  ),
                 ],
               ),
             ),

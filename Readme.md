@@ -282,12 +282,14 @@ Disputed reviews go to admin moderation.
 15. Payment, Pricing and Business Model
 Principles
 Core safety stays free for riders: map, SOS, crash detection, directory.
-At launch there are no in-app payments. Mechanic orders are paid in cash, and tow trucks and garage mechanics are paid directly, outside the app.
+The only in-app payment channel is Google Play Billing, and it sells digital features only (page subscriptions, VIP, boosts, TOP placement). Mechanic orders are paid in cash, and tow trucks and garage mechanics are paid directly, outside the app.
 Tow operator payments never go through the app. This is a product decision.
 Revenue streams (in order of launch)
 Courier agency dashboard (B2B SaaS): the agency sees its own couriers' live location, SOS and crash alerts, and safety reports. Proposed price: ~2–3 ₼ per courier per month. Sold by contract and invoice.
-Mechanic and tow operator subscription: higher ranking, a "Verified" badge, more visibility. Proposed price: ~10–20 ₼/month, starting after ~6 months once they actually get customers. Sold by contract and invoice outside the app.
-VIP listings in the marketplace. Proposed price: ~5 ₼ / 7 days.
+Mechanic and tow operator page subscription (Google Play, monthly, free first month via a Play free-trial offer): the page is public in the directory and on the map while the subscription is live; no admin review. Products ym_mechanic_page / ym_tow_page.
+TOP placement for a mechanic or tow page: first in the directory with a TOP badge, 7 days (ym_page_top_7d).
+VIP listings in the marketplace: top of the market, VIP badge and highlight, 7 or 30 days, periods add up (ym_listing_vip_7d / ym_listing_vip_30d). Boost: lifts a listing to the top of "Newest" once (ym_listing_boost).
+Prices are set in Play Console only and shown localized by Google Play.
 Mechanic order commission or inspection fee: once card payments are enabled (Stage 3).
 Insurance partnerships around crash detection (referral fees). Liberty Rider proves insurers will pay for this.
 All prices are proposals to validate with the market.
@@ -297,11 +299,11 @@ Digital features used inside the app, such as VIP listings or boosting a listing
 Real-world services consumed outside the app, such as a mechanic repair, an inspection or towing, must not use In-App Purchase. They are paid in cash or through a regular payment gateway (Apple guideline 3.1.3(e)).
 Outside the US, the app may not contain links or buttons that steer users to pay elsewhere for digital features.
 B2B subscriptions sold by contract outside the app must not have a "buy" button inside the app.
-Payment gateway (when card payments start)
-Local options: Epoint (recommended) or Payriff. Typical commission is 1.5–3%. Stripe does not operate directly in Azerbaijan.
-Epoint supports individual entrepreneurs, Apple Pay / Google Pay, recurring payments, split payments (automatically splitting a payment between the mechanic and the platform) and 24/7 payouts.
-Holding other people's money in an internal balance, then paying it out, may need legal review before launch.
-Global "merchant of record" platforms (Paddle, Lemon Squeezy, etc.) accept only pure software subscriptions. They can be used only for the B2B dashboard, not for marketplace or service payments.
+How purchases are trusted
+Every Google Play purchase token is verified on the server (Edge Function billing → Google Play Developer API) and applied once per token; the app never grants anything itself.
+The buyer account and the listing / page a purchase is for are stored inside the Google Play purchase (obfuscated account / profile id); the server reads them from Google, not from the app.
+Real-time developer notifications keep renewals, cancellations, account hold and refunds in sync; refunds take the paid days back. A purchase for a listing that no longer exists is refunded automatically.
+iOS: no purchases are offered; a subscription bought on Android also works there.
 Price transparency (mechanic calls)
 The rider sees an approximate call-out price before confirming.
 The price consists of a call-out fee (distance, time of day), labor, parts and extras (e.g. towing).
@@ -371,9 +373,8 @@ Complaints and disputes; dashboard, live admin map, demand map.
 Queue-based matching settings; background location.
 Courier agency dashboard (B2B): first paid product.
 Stage 3: Money
-Mechanic and tow operator subscriptions.
-VIP listings via In-App Purchase / Play Billing.
-Card payments for mechanic orders and inspections via a local gateway (e.g. Epoint split payments); commissions; financial reports.
+Mechanic and tow operator subscriptions, TOP placement, VIP listings and boosts via Google Play Billing (done).
+Payments for real-world services (mechanic orders, inspections) are out of scope of Play Billing and stay cash / direct.
 Mechanic inspection orders with the "Inspected" badge.
 Promo codes and promotions.
 Stage 4: Growth
@@ -421,4 +422,4 @@ Developer Setup
 3. Account deletion: `supabase functions deploy delete-user` and set its SUPABASE_SERVICE_ROLE_KEY secret.
 4. First admin: `update profiles set is_admin = true where phone = '+994…';`
 5. Run: `flutter run --dart-define=SUPABASE_URL=https://<ref>.supabase.co --dart-define=SUPABASE_ANON_KEY=<publishable key>`. Without keys the app starts in a local demo mode with sample data.
-6. Before store release: own map tiles (OpenStreetMap's public tile server is not for production apps — use MapTiler/Stadia/Esri with a key), release signing in android/app/build.gradle.kts, iOS bundle id + signing in Xcode.
+6. Before store release: Google Maps API keys (`GOOGLE_MAPS_ANDROID_KEY` / `GOOGLE_MAPS_IOS_KEY`, see DEPLOY.md §3), release signing in android/app/build.gradle.kts, iOS bundle id + signing in Xcode.

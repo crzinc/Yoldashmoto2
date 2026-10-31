@@ -7,14 +7,17 @@ import '../core/backend.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/pickers.dart';
+import '../core/play_billing.dart';
 import '../core/prefs.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'billing.dart' show showPromoteListing;
 
-const listingTypes = ['moto', 'moped', 'scooter', 'electro'];
+const listingTypes = ['moto', 'moped', 'scooter'];
+const engineTypes = ['petrol', 'electric'];
 
 /// Ids of listings created on this device in local preview mode.
 final _demoMine = StateProvider<Set<String>>((_) => {});
@@ -34,6 +37,31 @@ String fmtPrice(int v) {
 }
 
 String fmtNum(int v) => fmtPrice(v).replaceAll(' ₼', '');
+
+/// "3" / "2.5" for decimal specs.
+String fmtDec(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
+/// Short specs on the card: "⚡ 3 kW · 72 V 32 Ah · 70 km" or
+/// "150 cc · Injector · 4T". Empty when the listing has no specs.
+String listingSpecLine(L10n l, Listing e) {
+  if (e.electric) {
+    final battery = [
+      if (e.batteryV != null) '${e.batteryV} ${l.t('u_v')}',
+      if (e.batteryAh != null) '${e.batteryAh} ${l.t('u_ah')}',
+    ].join(' ');
+    final parts = [
+      if (e.powerKw != null) '${fmtDec(e.powerKw!)} ${l.t('u_kw')}',
+      if (battery.isNotEmpty) battery,
+      if (e.rangeKm != null) '${e.rangeKm} ${l.t('u_km')}',
+    ];
+    return parts.isEmpty ? l.t('eng_electric') : '⚡ ${parts.join(' · ')}';
+  }
+  return [
+    if ((e.cc ?? 0) > 0) '${e.cc} ${l.t('u_cc')}',
+    if (e.fuelSystem != null) l.t('fs_${e.fuelSystem}'),
+    if (e.strokes != null) '${e.strokes}${l.t('u_stroke')}',
+  ].join(' · ');
+}
 
 Future<void> toggleFavorite(WidgetRef ref, String id) async {
   final s = {...ref.read(favoritesProvider)};
@@ -58,6 +86,7 @@ class MarketScreen extends ConsumerStatefulWidget {
 
 class _MarketState extends ConsumerState<MarketScreen> {
   String type = 'all';
+  String engine = 'all';
   String sort = 'new';
   String q = '';
   bool favOnly = false;
@@ -70,14 +99,14 @@ class _MarketState extends ConsumerState<MarketScreen> {
     final favs = ref.watch(favoritesProvider);
     var list = [...(async.valueOrNull ?? const <Listing>[])];
     if (type != 'all') list = list.where((e) => e.type == type).toList();
+    if (engine != 'all') list = list.where((e) => e.engine == engine).toList();
     if (q.isNotEmpty) list = list.where((e) => e.title.toLowerCase().contains(q.toLowerCase())).toList();
     if (favOnly) list = list.where((e) => favs.contains(e.id)).toList();
     list.sort((a, b) => switch (sort) {
           'cheap' => a.priceAzn.compareTo(b.priceAzn),
           'exp' => b.priceAzn.compareTo(a.priceAzn),
-          _ => a.vip != b.vip
-              ? (a.vip ? -1 : 1)
-              : (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0)),
+          // VIP on top, then newest (a boost counts as freshly posted).
+          _ => a.vip != b.vip ? (a.vip ? -1 : 1) : b.sortAt.compareTo(a.sortAt),
         });
 
     return YmPage(
@@ -121,6 +150,15 @@ class _MarketState extends ConsumerState<MarketScreen> {
           for (final t in listingTypes) YmChip(label: l.t('lt_$t'), selected: type == t, onTap: () => setState(() => type = t)),
           YmChip(label: '❤️ ${l.t('favorites')}', selected: favOnly, onTap: () => setState(() => favOnly = !favOnly)),
         ]),
+        const SizedBox(height: 8),
+        YmChipBar(chips: [
+          for (final g in engineTypes)
+            YmChip(
+              label: l.t('eng_$g'),
+              selected: engine == g,
+              onTap: () => setState(() => engine = engine == g ? 'all' : g),
+            ),
+        ]),
       ]),
       children: [
         Text.rich(TextSpan(children: [
@@ -160,7 +198,8 @@ class ListingCard extends ConsumerWidget {
     final mine = isMyListing(ref, e);
     return Material(
       color: p.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: p.line)),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16), side: BorderSide(color: e.vip ? p.accent : p.line, width: e.vip ? 2 : 1)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => showListingSheet(context, e.id),
@@ -203,8 +242,13 @@ class ListingCard extends ConsumerWidget {
               const SizedBox(height: 3),
               Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
               const SizedBox(height: 3),
-              Text(['${e.year}', '${fmtNum(e.mileage)} km', if ((e.cc ?? 0) > 0) '${e.cc} sm³'].join(' · '),
+              Text('${e.year} · ${fmtNum(e.mileage)} ${l.t('u_km')}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
+              if (listingSpecLine(l, e).isNotEmpty)
+                Text(listingSpecLine(l, e),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
               Text('${e.city} · ${_daysAgo(l, e.createdAt)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
             ]),
           ),
@@ -261,6 +305,7 @@ class ListingSheet extends ConsumerWidget {
         if (e.vip) const YmStatusPill('VIP', kind: YmPillKind.vip),
         if (e.inspected) YmStatusPill(l.t('masterChecked'), kind: YmPillKind.chk),
         YmTag(l.t('lt_${e.type}')),
+        YmTag(l.t('eng_${e.engine}')),
       ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(fmtPrice(e.priceAzn), style: ymDisplay(context, 34)),
@@ -268,8 +313,9 @@ class ListingSheet extends ConsumerWidget {
       ]),
       YmKv([
         (l.t('yearMade'), '${e.year}'),
-        (l.t('mileage'), '${fmtNum(e.mileage)} km'),
-        (l.t('engine'), (e.cc ?? 0) > 0 ? '${e.cc} sm³' : l.t('electricEngine')),
+        (l.t('mileage'), '${fmtNum(e.mileage)} ${l.t('u_km')}'),
+        (l.t('engineType'), l.t('eng_${e.engine}')),
+        ..._specRows(l, e),
         (l.t('color'), e.color != null && !e.color!.startsWith('#') ? e.color : null),
         (l.t('city'), e.city),
         (l.t('seller'), fmtPhone(e.phone)),
@@ -289,6 +335,19 @@ class ListingSheet extends ConsumerWidget {
             child: YmBtn(l.t('orderInsp'), small: true, kind: YmBtnKind.accent, onTap: () {
               Navigator.of(context).maybePop();
               showYmSheet(context, InspectionSheet(listing: e));
+            }),
+          ),
+        ]),
+      if (mine)
+        YmCard(borderColor: e.vip ? p.accent : null, children: [
+          Text(e.vip ? l.f('vipActiveUntil', {'date': l.day(e.vipUntil!)}) : l.t('promoteHint'),
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(l.t('promoteHintSub'), style: TextStyle(fontSize: 13, color: p.muted)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: YmBtn(l.t(e.vip ? 'promoteMore' : 'promote'), small: true, kind: YmBtnKind.accent, onTap: () {
+              Navigator.of(context).maybePop();
+              showPromoteListing(context, e);
             }),
           ),
         ]),
@@ -330,6 +389,40 @@ class ListingSheet extends ConsumerWidget {
         ),
     ]);
   }
+}
+
+/// Spec rows of the listing sheet (empty values are hidden by [YmKv]).
+List<(String, String?)> _specRows(L10n l, Listing e) {
+  String? yesNo(bool? v) => v == null ? null : l.t(v ? 'yes' : 'no');
+  String? unit(num? v, String u) => v == null ? null : '${v is double ? fmtDec(v) : v} ${l.t(u)}';
+  final both = <(String, String?)>[
+    (l.t('conditionLbl'), e.condition == null ? null : l.t('cond_${e.condition}')),
+    (l.t('accidentLbl'), yesNo(e.accident)),
+    (l.t('registeredLbl'), e.registered == null ? null : l.t(e.registered! ? 'reg_yes' : 'reg_no')),
+  ];
+  if (e.electric) {
+    final battery = [
+      unit(e.batteryV, 'u_v'),
+      unit(e.batteryAh, 'u_ah'),
+      if (e.batteryType != null) l.t('bt_${e.batteryType}'),
+    ].whereType<String>().join(' · ');
+    return [
+      (l.t('sp_power'), unit(e.powerKw, 'u_kw')),
+      (l.t('batteryLbl'), battery),
+      (l.t('sp_range'), unit(e.rangeKm, 'u_km')),
+      (l.t('sp_charge'), unit(e.chargeHours, 'u_h')),
+      (l.t('chargerLbl'), yesNo(e.chargerIncluded)),
+      ...both,
+    ];
+  }
+  return [
+    (l.t('sp_cc'), unit(e.cc, 'u_cc')),
+    (l.t('fuelSystemLbl'), e.fuelSystem == null ? null : l.t('fs_${e.fuelSystem}')),
+    (l.t('strokesLbl'), e.strokes == null ? null : l.t('stroke_${e.strokes}')),
+    (l.t('gearboxLbl'), e.gearbox == null ? null : l.t('gb_${e.gearbox}')),
+    (l.t('sp_power'), unit(e.powerHp, 'u_hp')),
+    ...both,
+  ];
 }
 
 /// Swipeable listing photos with page dots; tap opens full screen.
@@ -472,7 +565,23 @@ class _ListingFormState extends ConsumerState<ListingForm> {
   final city = TextEditingController(text: 'Bakı');
   final desc = TextEditingController();
   late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
+  // Electric.
+  final powerKw = TextEditingController();
+  final volts = TextEditingController();
+  final amps = TextEditingController();
+  final range = TextEditingController();
+  final chargeH = TextEditingController();
+  String? batteryType;
+  bool? charger;
+  // Petrol.
+  final powerHp = TextEditingController();
+  String? fuelSystem, gearbox;
+  int? strokes;
+  // Both.
+  String? condition;
+  bool? accident, registered;
   String type = 'moto';
+  String engine = 'petrol';
   String color = listingColors.first;
   List<String> photos = [];
   Listing? cur;
@@ -480,7 +589,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
 
   @override
   void dispose() {
-    for (final c in [title, year, km, cc, price, city, desc, phone]) {
+    for (final c in [title, year, km, cc, price, city, desc, phone, powerKw, volts, amps, range, chargeH, powerHp]) {
       c.dispose();
     }
     super.dispose();
@@ -500,6 +609,22 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     city.text = e.city;
     desc.text = e.desc ?? '';
     type = e.type;
+    engine = e.engine;
+    String n(num? v) => v == null ? '' : (v is double ? fmtDec(v) : '$v');
+    powerKw.text = n(e.powerKw);
+    volts.text = n(e.batteryV);
+    amps.text = n(e.batteryAh);
+    range.text = n(e.rangeKm);
+    chargeH.text = n(e.chargeHours);
+    powerHp.text = n(e.powerHp);
+    batteryType = e.batteryType;
+    charger = e.chargerIncluded;
+    fuelSystem = e.fuelSystem;
+    gearbox = e.gearbox;
+    strokes = e.strokes;
+    condition = e.condition;
+    accident = e.accident;
+    registered = e.registered;
     color = hexOf(listingColor(e));
     photos = [...e.photos];
     if (e.phone != null) phone.text = localPhone(e.phone);
@@ -515,7 +640,10 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     final y = int.tryParse(year.text);
     if (y == null || y < 1950 || y > DateTime.now().year + 1) return ymToast(context, l.t('errYear'));
     if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
+    final missing = _missingSpec(l);
+    if (missing != null) return ymToast(context, l.f('needField', {'f': missing}));
     setState(() => saving = true);
+    final electric = engine == 'electric';
     final isNew = cur == null;
     final listing = Listing(
       id: cur?.id ?? nid(),
@@ -525,13 +653,29 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       priceAzn: pr,
       year: y,
       mileage: int.tryParse(km.text.replaceAll(RegExp(r'\D'), '')) ?? 0,
-      cc: type == 'electro' ? 0 : int.tryParse(cc.text),
       type: type,
+      engine: engine,
+      powerKw: electric ? _dec(powerKw.text) : null,
+      batteryV: electric ? int.tryParse(volts.text) : null,
+      batteryAh: electric ? int.tryParse(amps.text) : null,
+      batteryType: electric ? batteryType : null,
+      rangeKm: electric ? int.tryParse(range.text) : null,
+      chargeHours: electric ? _dec(chargeH.text) : null,
+      chargerIncluded: electric ? charger : null,
+      cc: electric ? null : int.tryParse(cc.text),
+      fuelSystem: electric ? null : fuelSystem,
+      strokes: electric ? null : strokes,
+      gearbox: electric ? null : gearbox,
+      powerHp: electric ? null : int.tryParse(powerHp.text),
+      condition: condition,
+      accident: accident,
+      registered: registered,
       color: color,
       phone: normalizePhone(phone.text),
       desc: desc.text.trim(),
       photos: photos,
-      vip: cur?.vip ?? false,
+      vipUntil: cur?.vipUntil,
+      bumpedAt: cur?.bumpedAt,
       inspected: cur?.inspected ?? false,
       createdAt: cur?.createdAt ?? DateTime.now(),
     );
@@ -542,8 +686,36 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     if (!hasSupabase && isNew) ref.read(_demoMine.notifier).state = {...ref.read(_demoMine), listing.id};
     ref.invalidate(listingsProvider);
     final messenger = ScaffoldMessenger.of(context);
+    final root = Navigator.of(context, rootNavigator: true).context;
     _close();
-    messenger.showSnackBar(SnackBar(content: Text(l.t(isNew ? 'adPosted' : 'saved'))));
+    messenger.showSnackBar(SnackBar(
+      content: Text(l.t(isNew ? 'adPosted' : 'saved')),
+      // A fresh listing is the best moment to offer VIP.
+      action: isNew && PlayBilling.enabled
+          ? SnackBarAction(label: l.t('promote'), onPressed: () {
+              if (root.mounted) showPromoteListing(root, listing);
+            })
+          : null,
+    ));
+  }
+
+  static double? _dec(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
+
+  /// Label of the first empty required spec of the chosen engine.
+  String? _missingSpec(L10n l) {
+    bool pos(num? v) => v != null && v > 0;
+    if (engine == 'electric') {
+      if (!pos(_dec(powerKw.text))) return l.t('powerKwLbl');
+      if (!pos(int.tryParse(volts.text))) return l.t('voltageLbl');
+      if (!pos(int.tryParse(amps.text))) return l.t('capacityLbl');
+      if (batteryType == null) return l.t('batteryTypeLbl');
+      if (!pos(int.tryParse(range.text))) return l.t('rangeLbl');
+      return null;
+    }
+    if (!pos(int.tryParse(cc.text))) return l.t('ccLbl');
+    if (fuelSystem == null) return l.t('fuelSystemLbl');
+    if (strokes == null) return l.t('strokesLbl');
+    return null;
   }
 
   @override
@@ -554,7 +726,17 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     if (widget.id != null && !async.hasValue) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
     _fill(async.valueOrNull ?? const []);
     final digits = [FilteringTextInputFormatter.digitsOnly];
+    final decimal = [FilteringTextInputFormatter.allow(RegExp(r'^\d{0,4}([.,]\d?)?'))];
+    const decKb = TextInputType.numberWithOptions(decimal: true);
     Widget two(Widget a, Widget b) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: a), const SizedBox(width: 10), Expanded(child: b)]);
+    Widget choice<T>(String label, T value, List<(T, String)> options, ValueChanged<T> onChanged) =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(label),
+          const SizedBox(height: 6),
+          YmSegmented<T>(value: value, onChanged: (v) => setState(() => onChanged(v)), options: options),
+        ]);
+    final yesNo = [(true, l.t('yes')), (false, l.t('no'))];
+    final electric = engine == 'electric';
     return YmSheetBody(children: [
       Text(cur == null ? l.t('postAd') : l.t('edit'), style: context.text.headlineSmall),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -562,15 +744,40 @@ class _ListingFormState extends ConsumerState<ListingForm> {
         const SizedBox(height: 6),
         YmSegmented<String>(value: type, onChanged: (v) => setState(() => type = v), options: [for (final t in listingTypes) (t, l.t('lt_$t'))]),
       ]),
+      choice<String>('${l.t('engineType')} *', engine, [for (final g in engineTypes) (g, l.t('eng_$g'))], (v) => engine = v),
       YmField(label: l.t('makeModel'), hint: l.t('makeModelHint'), ctrl: title, maxLength: 40),
       two(
         YmField(label: l.t('yearLbl'), hint: '2020', ctrl: year, keyboard: TextInputType.number, formatters: digits, maxLength: 4),
         YmField(label: l.t('kmLbl'), hint: '15000', ctrl: km, keyboard: TextInputType.number, formatters: digits, maxLength: 7),
       ),
-      two(
-        YmField(label: l.t('ccLbl'), hint: '500', ctrl: cc, keyboard: TextInputType.number, formatters: digits, maxLength: 5),
-        YmField(label: l.t('priceLbl'), hint: '6500', ctrl: price, keyboard: TextInputType.number, formatters: digits, maxLength: 7),
-      ),
+      if (electric) ...[
+        two(
+          YmField(label: '${l.t('powerKwLbl')} *', hint: '3', ctrl: powerKw, keyboard: decKb, formatters: decimal),
+          YmField(label: '${l.t('rangeLbl')} *', hint: '70', ctrl: range, keyboard: TextInputType.number, formatters: digits, maxLength: 4),
+        ),
+        two(
+          YmField(label: '${l.t('voltageLbl')} *', hint: '72', ctrl: volts, keyboard: TextInputType.number, formatters: digits, maxLength: 3),
+          YmField(label: '${l.t('capacityLbl')} *', hint: '32', ctrl: amps, keyboard: TextInputType.number, formatters: digits, maxLength: 3),
+        ),
+        choice<String?>('${l.t('batteryTypeLbl')} *', batteryType,
+            [for (final b in ['lithium', 'lifepo4', 'gel']) (b, l.t('bt_$b'))], (v) => batteryType = v),
+        YmField(label: l.t('chargeHoursLbl'), hint: '6', ctrl: chargeH, keyboard: decKb, formatters: decimal),
+        choice<bool?>(l.t('chargerLbl'), charger, yesNo, (v) => charger = v),
+      ] else ...[
+        two(
+          YmField(label: '${l.t('ccLbl')} *', hint: '150', ctrl: cc, keyboard: TextInputType.number, formatters: digits, maxLength: 4),
+          YmField(label: l.t('powerHpLbl'), hint: '12', ctrl: powerHp, keyboard: TextInputType.number, formatters: digits, maxLength: 3),
+        ),
+        choice<String?>('${l.t('fuelSystemLbl')} *', fuelSystem,
+            [for (final f in ['carb', 'injector']) (f, l.t('fs_$f'))], (v) => fuelSystem = v),
+        choice<int?>('${l.t('strokesLbl')} *', strokes, [for (final n in [2, 4]) (n, l.t('stroke_$n'))], (v) => strokes = v),
+        choice<String?>(l.t('gearboxLbl'), gearbox,
+            [for (final g in ['manual', 'cvt', 'semi']) (g, l.t('gb_$g'))], (v) => gearbox = v),
+      ],
+      choice<String?>(l.t('conditionLbl'), condition, [for (final c in ['new', 'used']) (c, l.t('cond_$c'))], (v) => condition = v),
+      choice<bool?>(l.t('accidentLbl'), accident, yesNo, (v) => accident = v),
+      choice<bool?>(l.t('registeredLbl'), registered, [(true, l.t('reg_yes')), (false, l.t('reg_no'))], (v) => registered = v),
+      YmField(label: l.t('priceLbl'), hint: '6500', ctrl: price, keyboard: TextInputType.number, formatters: digits, maxLength: 7),
       YmField(label: l.t('cityArea'), hint: 'Bakı', ctrl: city, maxLength: 40),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('color')),
@@ -601,6 +808,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
         YmPhotoStrip(bucket: 'listings', photos: photos, onChanged: (v) => setState(() => photos = v)),
       ]),
       YmPhoneField(label: l.t('sellerPhone'), ctrl: phone),
+      Text(l.t('requiredNote'), style: TextStyle(fontSize: 12, color: p.muted)),
       YmBtn(cur == null ? l.t('publishAd') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
     ]);

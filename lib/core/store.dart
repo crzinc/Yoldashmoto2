@@ -5,6 +5,7 @@ import 'backend.dart';
 import 'geo.dart';
 import 'l10n.dart';
 import 'models.dart';
+import 'play_billing.dart';
 import 'prefs.dart';
 import 'repo.dart';
 
@@ -259,6 +260,35 @@ final openOrdersProvider = FutureProvider.autoDispose<List<MechOrder>>((ref) asy
 
 /// Mechanic: job in progress.
 final activeJobProvider = StateProvider<MechOrder?>((_) => null);
+
+// ───────────────────────── Payments (Google Play) ─────────────────────────
+
+/// My subscription for a paid page ('mechanic' | 'tow').
+final subscriptionProvider = FutureProvider.family<Subscription, String>((ref, kind) {
+  ref.watch(sessionProvider.select((s) => s.loggedIn));
+  return Repo.mySubscription(kind);
+});
+
+/// Localized Google Play products (empty when purchases are unavailable).
+final storeProductsProvider = FutureProvider<Map<String, StoreProduct>>((_) => PlayBilling.instance.products());
+
+/// Reloads what a purchase of [productId] changed.
+void refreshAfterPurchase(void Function(ProviderOrFamily) invalidate, String productId) {
+  if (PlayIds.subs.contains(productId)) {
+    invalidate(subscriptionProvider);
+    invalidate(myMechProvider);
+    invalidate(myTowProvider);
+    invalidate(mechanicsProvider);
+    invalidate(towProvider);
+  } else if (productId == PlayIds.top7) {
+    invalidate(myMechProvider);
+    invalidate(myTowProvider);
+    invalidate(mechanicsProvider);
+    invalidate(towProvider);
+  } else {
+    invalidate(listingsProvider);
+  }
+}
 
 /// Tow operator: own page.
 final myTowProvider = FutureProvider<TowInfo?>((ref) {

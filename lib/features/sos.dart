@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
@@ -15,6 +15,7 @@ import '../core/map_view.dart';
 import '../core/models.dart';
 import '../core/notify.dart';
 import '../core/prefs.dart';
+import '../core/realtime.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
 import '../core/store.dart';
@@ -58,46 +59,168 @@ void _closeSheet(BuildContext context, bool asPage) {
 
 // ═════════════════════════ Pin picker ═════════════════════════
 
-/// Pan the map under a fixed pin to correct an inaccurate GPS fix.
-class PinPicker extends StatefulWidget {
-  final LatLng initial;
+/// Mini map with a pin over the GPS fix and the address under it. Pan or
+/// tap the map to correct an inaccurate fix; "My location" puts it back.
+/// [initial] null = no fix yet (the map waits for one, we never guess).
+class PinPicker extends ConsumerStatefulWidget {
+  final LatLng? initial;
   final ValueChanged<LatLng> onChanged;
+  final ValueChanged<String?>? onAddress;
   final double height;
-  const PinPicker({super.key, required this.initial, required this.onChanged, this.height = 170});
+  const PinPicker({super.key, required this.initial, required this.onChanged, this.onAddress, this.height = 190});
   @override
-  State<PinPicker> createState() => _PinPickerState();
+  ConsumerState<PinPicker> createState() => _PinPickerState();
 }
 
-class _PinPickerState extends State<PinPicker> {
-  final ctl = MapController();
-  bool moved = false;
+class _PinPickerState extends ConsumerState<PinPicker> {
+  final ctl = YmMapController();
+  bool moved = false, dragging = false, looking = false;
+  LatLng? at;
+  String? address;
+  int _seq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    at = widget.initial;
+    if (at != null) _lookup(at!);
+  }
 
   @override
   void didUpdateWidget(PinPicker old) {
     super.didUpdateWidget(old);
-    // GPS fix arrived after the picker opened: follow it until the user pans.
-    if (!moved && old.initial != widget.initial) {
-      try {
-        ctl.move(widget.initial, ctl.camera.zoom);
-      } catch (_) {}
+    // GPS fix arrived (or got better) after opening: follow it until the
+    // rider moves the pin.
+    final next = widget.initial;
+    if (!moved && next != null && old.initial != next) {
+      final first = at == null;
+      at = next;
+      ctl.move(next, first ? 17 : ctl.zoom);
+      if (first || kmBetween(old.initial ?? next, next) > .03) _lookup(next);
     }
   }
 
+  void _set(LatLng p) {
+    moved = true;
+    at = p;
+    widget.onChanged(p);
+    _lookup(p);
+  }
+
+  Future<void> _lookup(LatLng p) async {
+    final seq = ++_seq;
+    setState(() => looking = true);
+    final a = await addressOf(p, ref.read(l10nProvider).lang);
+    if (!mounted || seq != _seq) return;
+    setState(() {
+      looking = false;
+      address = a;
+    });
+    widget.onAddress?.call(a);
+  }
+
+  Future<void> _myLocation() async {
+    final l = ref.read(l10nProvider);
+    final pos = await currentPos();
+    final here = pos != null ? LatLng(pos.latitude, pos.longitude) : ref.read(locationProvider);
+    if (!mounted) return;
+    if (here == null) {
+      ymToast(context, l.t('locationOff'));
+      unawaited(openLocationFix());
+      return;
+    }
+    HapticFeedback.selectionClick();
+    await ctl.move(here, 17);
+    if (!mounted) return;
+    setState(() {
+      at = here;
+      moved = false;
+    });
+    widget.onChanged(here);
+    _lookup(here);
+  }
+
   @override
-  Widget build(BuildContext context) => ClipRRect(
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final waiting = at == null && !moved;
+    final coords = at == null ? null : '${at!.latitude.toStringAsFixed(5)}, ${at!.longitude.toStringAsFixed(5)}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
           height: widget.height,
           child: Stack(alignment: Alignment.center, children: [
             Listener(
-              onPointerDown: (_) => moved = true,
-              onPointerUp: (_) => widget.onChanged(ctl.camera.center),
-              child: YmMap(controller: ctl, center: widget.initial, zoom: 16),
+              onPointerDown: (_) => setState(() => dragging = true),
+              onPointerUp: (_) => setState(() => dragging = false),
+              onPointerCancel: (_) => setState(() => dragging = false),
+              child: YmMap(
+                controller: ctl,
+                center: at ?? bakuCenter,
+                zoom: at != null ? 17 : 12,
+                onCameraMoveStarted: () {
+                  if (dragging) moved = true;
+                },
+                onCameraIdle: (c) {
+                  if (moved && c != at) _set(c);
+                },
+                onTap: (c) {
+                  ctl.move(c);
+                  _set(c);
+                },
+              ),
             ),
-            const IgnorePointer(child: Padding(padding: EdgeInsets.only(bottom: 36), child: DestPin())),
+            // Pin tip on the map center; lifts while the map is dragged.
+            IgnorePointer(
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 120),
+                padding: EdgeInsets.only(bottom: dragging ? 52 : 36),
+                child: const DestPin(),
+              ),
+            ),
+            if (waiting)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: p.surface.withValues(alpha: .72),
+                    child: Center(
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const YmSpinner(size: 18),
+                        const SizedBox(width: 10),
+                        Text(l.t('locating'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
           ]),
         ),
-      );
+      ),
+      const SizedBox(height: 8),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.only(top: 1), child: Icon(Icons.place_outlined, size: 18, color: p.sos)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              waiting
+                  ? l.t('locating')
+                  : address ?? (looking ? l.t('addressLoading') : coords ?? ''),
+              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.3),
+            ),
+            if (address != null && coords != null)
+              Text(coords, style: TextStyle(fontSize: 12, color: p.muted)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        YmBtn(l.t('myPlaceBtn'), kind: YmBtnKind.ghost, small: true, onTap: _myLocation),
+      ]),
+      const SizedBox(height: 4),
+      Text(l.t('pinHint'), style: TextStyle(fontSize: 12, color: p.muted)),
+    ]);
+  }
 }
 
 // ═════════════════════════ SOS form ═════════════════════════
@@ -113,11 +236,46 @@ class SosFormSheet extends ConsumerStatefulWidget {
 class _SosFormState extends ConsumerState<SosFormSheet> {
   String? type;
   bool canMove = true;
-  bool showPin = false;
   LatLng? pin;
+  String? address;
   final note = TextEditingController();
   late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
   bool sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _prepareLocation());
+  }
+
+  /// Right as SOS opens: ask for the permission / offer to turn GPS on, so
+  /// the mini map gets a fix while the rider picks the problem type.
+  Future<void> _prepareLocation() async {
+    final issue = await checkLocation();
+    if (!mounted) return;
+    final l = ref.read(l10nProvider);
+    switch (issue) {
+      case LocationIssue.none:
+        await ref.read(liveSyncProvider).ensureLocation();
+        if (ref.read(locationProvider) == null) {
+          final pos = await currentPos();
+          if (pos != null && mounted && ref.read(locationProvider) == null) {
+            ref.read(locationProvider.notifier).state = LatLng(pos.latitude, pos.longitude);
+          }
+        }
+      case LocationIssue.serviceOff:
+        final ok = await ymConfirm(context,
+            title: l.t('gpsOffTitle'), body: l.t('gpsOffBody'), confirm: l.t('turnOn'), cancel: l.t('notNow'));
+        // Back from settings, the app resume handler restarts the GPS stream.
+        if (ok) await Geolocator.openLocationSettings();
+      case LocationIssue.deniedForever:
+        final ok = await ymConfirm(context,
+            title: l.t('locPermTitle'), body: l.t('locPermBody'), confirm: l.t('openSettings'), cancel: l.t('notNow'));
+        if (ok) await Geolocator.openAppSettings();
+      case LocationIssue.denied:
+        break; // declined the system dialog just now: the rider places the pin
+    }
+  }
 
   @override
   void dispose() {
@@ -142,10 +300,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
     }
     if (!mounted) return;
     if (point == null) {
-      setState(() {
-        sending = false;
-        showPin = true;
-      });
+      setState(() => sending = false);
       ymToast(context, l.t('sosNeedPlace'));
       return;
     }
@@ -170,7 +325,8 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
     var queued = false;
     if (hasSupabase) {
       try {
-        await Backend.insertSos(id: id, problemIds: ids, point: point, comment: text, canMove: moves);
+        await Backend.insertSos(
+            id: id, problemIds: ids, point: point, comment: text, landmark: address, canMove: moves);
       } on PostgrestException catch (e) {
         // Rejected by the server (e.g. rate limit): queueing would not help.
         if (mounted) {
@@ -193,6 +349,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       point: point,
       createdAt: DateTime.now(),
       comment: text,
+      landmark: address,
       canMove: moves,
     );
     await loudPush(ref, l.t('sosSent'), queued ? l.t('sosQueued') : l.sosType(type!), route: '/sos/track');
@@ -210,6 +367,11 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
     final here = ref.watch(locationProvider);
     return YmSheetBody(children: [
       Text(l.t('callHelp'), style: context.text.headlineSmall),
+      PinPicker(
+        initial: here,
+        onChanged: (v) => pin = v,
+        onAddress: (a) => address = a,
+      ),
       Text(l.f('radiusNotice', {'km': radius.toStringAsFixed(0)}), style: TextStyle(fontSize: 13, color: p.muted)),
       GridView.count(
         crossAxisCount: 2,
@@ -243,26 +405,6 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       YmField(label: l.t('sosNoteLbl'), hint: l.t('sosNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
       YmPhoneField(label: l.t('phone'), ctrl: phone),
       if (ref.watch(profilePhoneProvider).isEmpty) Text(l.t('addPhoneHint'), style: TextStyle(fontSize: 12.5, color: p.muted)),
-      if (showPin)
-        PinPicker(initial: pin ?? here ?? bakuCenter, onChanged: (v) => pin = v)
-      else if (here == null)
-        // No GPS fix yet: the rider must place the pin (we never guess).
-        GestureDetector(
-          onTap: () => setState(() => showPin = true),
-          child: YmNote(l.t('sosNeedPlace')),
-        )
-      else
-        GestureDetector(
-          onTap: () => setState(() => showPin = true),
-          child: InputDecorator(
-            decoration: const InputDecoration(),
-            child: Row(children: [
-              Expanded(child: Text(l.t('currentPlaceUsed'), style: const TextStyle(fontSize: 14.5))),
-              Text(l.t('adjustPin').replaceAll('📍 ', ''),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accent)),
-            ]),
-          ),
-        ),
       YmBtn(l.t('sendSignal'), kind: YmBtnKind.sos, block: true, busy: sending, onTap: sending ? null : _send),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
     ]);

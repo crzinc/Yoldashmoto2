@@ -462,11 +462,13 @@ class _SignupState extends ConsumerState<SignupScreen> {
       ref.invalidate(bikesProvider);
       if (mounted) {
         ymToast(context, l.f('regDone', {'name': n}));
-        context.go(role == UserRole.mechanic
-            ? '/masters'
-            : role == UserRole.tow
-                ? '/tow'
-                : '/map');
+        // Mechanics / tow operators fill in their page first; saving it
+        // leads to the subscription that makes it public.
+        context.go(switch (role) {
+          UserRole.mechanic => '/mechanic/edit',
+          UserRole.tow => '/tow/edit',
+          _ => '/map',
+        });
       }
     } catch (e) {
       if (mounted) ymToast(context, l.t(errorCode(e)));

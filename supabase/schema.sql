@@ -205,16 +205,16 @@ end $$;
 create table if not exists listings (
   id uuid primary key default gen_random_uuid(),
   seller uuid references profiles(id) on delete cascade,
-  type text not null, -- moto|moped|scooter|electro
+  type text not null, -- moto|moped|scooter (engine: see v3)
   title text not null, year int, mileage int, cc int,
   price_azn int not null, city text default 'Baku',
   description text, color text, phone text,
-  photos text[] default '{}', vip boolean default false,
+  photos text[] default '{}',
   inspected boolean default false, blocked boolean default false,
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
-create index if not exists listings_public_idx on listings (blocked, vip, created_at desc);
+create index if not exists listings_public_idx on listings (blocked, created_at desc);
 
 create table if not exists favorites (
   listing uuid references listings(id) on delete cascade,
@@ -248,12 +248,18 @@ drop trigger if exists trg_profiles_guard on profiles;
 create trigger trg_profiles_guard before update on profiles
   for each row execute function public.guard_profile_privs();
 
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table profiles add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_profiles_touch on profiles;
 create trigger trg_profiles_touch before update on profiles
   for each row execute function public.touch_updated_at();
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table mechanic_orders add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_orders_touch on mechanic_orders;
 create trigger trg_orders_touch before update on mechanic_orders
   for each row execute function public.touch_updated_at();
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table sos_events add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_sos_touch on sos_events;
 create trigger trg_sos_touch before update on sos_events
   for each row execute function public.touch_updated_at();
@@ -378,9 +384,11 @@ create policy "orders update involved" on mechanic_orders for update using (
     where mp.id = mechanic_orders.mechanic and mp.owner = auth.uid()));
 
 -- listings: public unblocked; seller write; admin all.
+-- Seller and admin also see unpublished rows: without that, Postgres
+-- rejects an update that hides a listing (the new row must stay visible).
 drop policy if exists "listings public" on listings;
 create policy "listings public" on listings
-  for select using (blocked = false);
+  for select using (blocked = false or auth.uid() = seller or public.is_admin());
 drop policy if exists "listings insert own" on listings;
 create policy "listings insert own" on listings
   for insert with check (auth.uid() = seller and public.is_not_blocked());
@@ -504,9 +512,13 @@ create index if not exists orders_mech_idx on mechanic_orders (mechanic, created
 create index if not exists orders_geo_idx on mechanic_orders using gist ((geom::geometry));
 create index if not exists sos_sender_idx on sos_events (sender, created_at desc);
 
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table mechanic_profiles add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_mech_touch on mechanic_profiles;
 create trigger trg_mech_touch before update on mechanic_profiles
   for each row execute function public.touch_updated_at();
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table tow_profiles add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_tow_touch on tow_profiles;
 create trigger trg_tow_touch before update on tow_profiles
   for each row execute function public.touch_updated_at();
@@ -558,15 +570,15 @@ drop trigger if exists trg_tow_guard on tow_profiles;
 create trigger trg_tow_guard before insert or update on tow_profiles
   for each row execute function public.guard_tow_profile();
 
--- Listings: sellers cannot grant themselves VIP / Inspected badges.
+-- Listings: sellers cannot grant themselves badges (VIP: see v5).
 create or replace function public.guard_listing() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if public.is_admin() or public.ym_trusted() then return new; end if;
   if tg_op = 'INSERT' then
-    new.vip := false; new.inspected := false; new.blocked := false; return new;
+    new.inspected := false; new.blocked := false; return new;
   end if;
-  if new.vip is distinct from old.vip or new.inspected is distinct from old.inspected
+  if new.inspected is distinct from old.inspected
      or new.blocked is distinct from old.blocked then
     raise exception 'forbidden: badges are admin-only';
   end if;
@@ -575,6 +587,8 @@ end $$;
 drop trigger if exists trg_listing_guard on listings;
 create trigger trg_listing_guard before insert or update on listings
   for each row execute function public.guard_listing();
+-- Tables created by an older schema may lack the column the trigger sets.
+alter table listings add column if not exists updated_at timestamptz default now();
 drop trigger if exists trg_listing_touch on listings;
 create trigger trg_listing_touch before update on listings
   for each row execute function public.touch_updated_at();
@@ -1089,7 +1103,7 @@ begin
     ('mechanic_orders', 'orders_radius_chk', 'radius_km is null or radius_km between 1 and 50'),
     ('mechanic_orders', 'orders_text_chk', 'char_length(coalesce(comment,'''')) <= 500 and char_length(coalesce(cancel_reason,'''')) <= 300'),
     ('mechanic_profiles', 'mech_kind_chk', 'kind in (''mobile'',''garage'',''both'')'),
-    ('mechanic_profiles', 'mech_status_chk', 'status in (''review'',''approved'',''rejected'',''suspended'')'),
+    ('mechanic_profiles', 'mech_status_chk', 'status in (''unpaid'',''review'',''approved'',''rejected'',''suspended'')'),
     ('mechanic_profiles', 'mech_radius_chk', 'radius_km is null or radius_km between 1 and 50'),
     ('listings', 'listings_price_chk', 'price_azn between 0 and 10000000'),
     ('listings', 'listings_year_chk', 'year is null or year between 1900 and 2100'),
@@ -1346,3 +1360,417 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.username_available(text) from public;
 grant execute on function public.username_available(text) to anon, authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v3 · listings: petrol / electric specs (idempotent, safe to re-run)
+-- ═══════════════════════════════════════════════════════════════════════
+alter table listings add column if not exists engine text not null default 'petrol';
+-- electric
+alter table listings add column if not exists power_kw numeric;
+alter table listings add column if not exists battery_v int;
+alter table listings add column if not exists battery_ah int;
+alter table listings add column if not exists battery_type text;
+alter table listings add column if not exists range_km int;
+alter table listings add column if not exists charge_hours numeric;
+alter table listings add column if not exists charger_included boolean;
+-- petrol (cc is the existing column)
+alter table listings add column if not exists fuel_system text;
+alter table listings add column if not exists strokes int;
+alter table listings add column if not exists gearbox text;
+alter table listings add column if not exists power_hp int;
+-- both
+alter table listings add column if not exists condition text;
+alter table listings add column if not exists accident boolean;
+alter table listings add column if not exists registered boolean;
+
+-- "Electric" used to be a listing type; it is the engine now.
+update listings set engine = 'electric', type = 'scooter', cc = null where type = 'electro';
+
+alter table listings drop constraint if exists listings_specs_check;
+alter table listings add constraint listings_specs_check check (
+  type in ('moto','moped','scooter')
+  and engine in ('petrol','electric')
+  and (battery_type is null or battery_type in ('lithium','lifepo4','gel'))
+  and (fuel_system is null or fuel_system in ('carb','injector'))
+  and (strokes is null or strokes in (2,4))
+  and (gearbox is null or gearbox in ('manual','cvt','semi'))
+  and (condition is null or condition in ('new','used'))
+);
+create index if not exists listings_engine_idx on listings (engine);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v5 · payments: Google Play Billing only (idempotent, safe to re-run)
+-- Every purchase is verified by the Edge Function `billing` with the Google
+-- Play Developer API and applied here in one transaction. Clients can only
+-- read their own billing rows; they can never grant anything themselves.
+--
+--   Subscriptions (pages):  ym_mechanic_page · ym_tow_page
+--     A mechanic / tow page is public while its subscription is live; no
+--     admin review (admins only suspend after the fact).
+--   One-time (consumable):  ym_listing_vip_7d · ym_listing_vip_30d ·
+--     ym_listing_boost (listings), ym_page_top_7d (mechanic / tow page)
+-- ═══════════════════════════════════════════════════════════════════════
+
+-- ---------- subscriptions (mirror of Google Play state) ----------
+create table if not exists subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  owner uuid not null references profiles(id) on delete cascade,
+  kind text not null check (kind in ('mechanic','tow')),
+  -- active · grace (renewal failed, Google retries, still public) ·
+  -- canceled (auto-renew off, public until paid_until) · on_hold · paused ·
+  -- expired · pending (first payment not completed yet)
+  status text not null default 'expired',
+  product_id text,                    -- ym_mechanic_page | ym_tow_page
+  purchase_token text,                -- latest Play token (null: legacy grant)
+  order_id text,
+  paid_until timestamptz,             -- Play expiryTime
+  auto_renew boolean not null default false,
+  trial boolean not null default false,
+  test boolean not null default false, -- license tester purchase
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique (owner, kind)
+);
+
+-- Earlier drafts billed cards through Epoint: drop that, keep paid periods.
+drop table if exists billing_payments;
+alter table subscriptions add column if not exists product_id text;
+alter table subscriptions add column if not exists purchase_token text;
+alter table subscriptions add column if not exists order_id text;
+alter table subscriptions add column if not exists auto_renew boolean not null default false;
+alter table subscriptions add column if not exists trial boolean not null default false;
+alter table subscriptions add column if not exists test boolean not null default false;
+alter table subscriptions drop constraint if exists subscriptions_status_check;
+update subscriptions set trial = true where status = 'trial';
+update subscriptions set status = case status
+    when 'trial' then 'active' when 'past_due' then 'grace' else 'expired' end
+  where status not in ('active','grace','on_hold','paused','canceled','expired','pending');
+alter table subscriptions alter column status set default 'expired';
+alter table subscriptions add constraint subscriptions_status_check
+  check (status in ('active','grace','on_hold','paused','canceled','expired','pending'));
+alter table subscriptions
+  drop column if exists card_id, drop column if exists card_mask,
+  drop column if exists pending_card_id, drop column if exists started_at,
+  drop column if exists months_paid, drop column if exists fail_count,
+  drop column if exists last_error, drop column if exists cancel_at_period_end;
+drop index if exists subs_pending_card_idx;
+drop index if exists subs_due_idx;
+create index if not exists subs_due_idx on subscriptions (paid_until) where status in ('active','grace','canceled');
+create unique index if not exists subs_token_uq on subscriptions (purchase_token) where purchase_token is not null;
+drop trigger if exists trg_subs_touch on subscriptions;
+create trigger trg_subs_touch before update on subscriptions
+  for each row execute function public.touch_updated_at();
+delete from app_settings where key = 'billing'; -- prices live in Play Console now
+
+-- ---------- one-time purchases (ledger, one row per Play token) ----------
+create table if not exists play_purchases (
+  purchase_token text primary key,
+  order_id text,
+  owner uuid references profiles(id) on delete set null,
+  product_id text not null,
+  effect text not null check (effect in ('vip','boost','top')),
+  target_id uuid,                     -- listing / mechanic page / tow page
+  days int not null default 0,
+  -- granted · voided (refund / chargeback, effect reversed) ·
+  -- refunded (target gone at purchase time, money returned)
+  status text not null default 'granted' check (status in ('granted','voided','refunded')),
+  test boolean not null default false,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create index if not exists play_purchases_owner_idx on play_purchases (owner, created_at desc);
+create index if not exists play_purchases_target_idx on play_purchases (target_id);
+drop trigger if exists trg_play_purchases_touch on play_purchases;
+create trigger trg_play_purchases_touch before update on play_purchases
+  for each row execute function public.touch_updated_at();
+
+alter table subscriptions enable row level security;
+alter table play_purchases enable row level security;
+drop policy if exists "subs own read" on subscriptions;
+create policy "subs own read" on subscriptions for select using (auth.uid() = owner or public.is_admin());
+drop policy if exists "purchases own read" on play_purchases;
+create policy "purchases own read" on play_purchases for select using (auth.uid() = owner or public.is_admin());
+
+-- ---------- paid placement columns ----------
+-- Listings: VIP (top of the market + badge) until vip_until; a boost lifts
+-- the listing to the top of "newest" (sort_at).
+alter table listings add column if not exists vip_until timestamptz;
+alter table listings add column if not exists bumped_at timestamptz;
+do $$
+begin
+  -- The old admin-only VIP flag becomes 7 days of VIP.
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'listings' and column_name = 'vip') then
+    perform set_config('ym.trusted', '1', true);
+    execute $q$update listings set vip_until = now() + interval '7 days' where vip and vip_until is null$q$;
+    perform set_config('ym.trusted', '', true);
+    alter table listings drop column vip;
+  end if;
+end $$;
+alter table listings add column if not exists sort_at timestamptz
+  generated always as (coalesce(bumped_at, created_at)) stored;
+create index if not exists listings_sort_idx on listings (blocked, sort_at desc);
+create index if not exists listings_vip_idx on listings (vip_until) where vip_until is not null;
+
+-- Mechanic / tow pages: "TOP" (first in the directory + badge) until top_until.
+alter table mechanic_profiles add column if not exists top_until timestamptz;
+alter table tow_profiles add column if not exists top_until timestamptz;
+
+-- ---------- guards: paid fields are server-only ----------
+create or replace function public.guard_listing() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    new.inspected := false; new.blocked := false;
+    new.vip_until := null; new.bumped_at := null;
+    return new;
+  end if;
+  if new.inspected is distinct from old.inspected or new.blocked is distinct from old.blocked
+     or new.vip_until is distinct from old.vip_until or new.bumped_at is distinct from old.bumped_at then
+    raise exception 'forbidden: badges and paid placement are server-managed';
+  end if;
+  return new;
+end $$;
+
+-- Tow pages: admin suspension is separate from `verified` (= public now).
+alter table tow_profiles add column if not exists suspended boolean not null default false;
+
+alter table mechanic_profiles drop constraint if exists mech_status_chk;
+alter table mechanic_profiles add constraint mech_status_chk
+  check (status in ('unpaid','review','approved','rejected','suspended')) not valid;
+alter table mechanic_profiles alter column status set default 'unpaid';
+
+-- Is the owner's subscription paying for a public page right now? A few
+-- hours of slack cover a late renewal notification (the hourly refresh
+-- re-reads Google before anything is hidden).
+create or replace function public.billing_live(o uuid, k text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from subscriptions s
+    where s.owner = o and s.kind = k
+      and s.status in ('active','grace','canceled')
+      and s.paid_until + interval '6 hours' > now());
+$$;
+
+-- Applies the subscriptions to the owner's pages: opens them (no review) or
+-- hides them. Admin decisions (suspended / rejected) always win.
+create or replace function public.billing_apply(o uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare mech boolean := public.billing_live(o, 'mechanic');
+        tow boolean := public.billing_live(o, 'tow');
+begin
+  if auth.uid() is not null and not public.is_admin() and auth.uid() <> o then
+    raise exception 'forbidden';
+  end if;
+  perform set_config('ym.trusted', '1', true);
+  update mechanic_profiles set status = 'approved', status_reason = null
+   where owner = o and mech and status in ('unpaid','review');
+  update mechanic_profiles set status = 'unpaid', online = false
+   where owner = o and not mech and status = 'approved';
+  update tow_profiles set verified = (tow and not suspended)
+   where owner = o and verified is distinct from (tow and not suspended);
+  perform set_config('ym.trusted', '', true); -- not for the rest of the transaction
+end $$;
+
+-- New pages open at once when a live subscription already exists
+-- (owners still cannot set status / verified / top_until themselves).
+create or replace function public.guard_mechanic_profile() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    new.status := case when public.billing_live(new.owner, 'mechanic') then 'approved' else 'unpaid' end;
+    new.rating := 5.0;
+    new.orders_done := 0;
+    new.top_until := null;
+    return new;
+  end if;
+  if new.status is distinct from old.status then
+    raise exception 'forbidden: status is admin-only';
+  end if;
+  -- Owner edits of a rejected profile put it back behind the subscription.
+  if old.status = 'rejected' then
+    new.status := case when public.billing_live(new.owner, 'mechanic') then 'approved' else 'unpaid' end;
+    new.status_reason := null;
+  end if;
+  if new.rating is distinct from old.rating or new.orders_done is distinct from old.orders_done then
+    raise exception 'forbidden: rating is server-managed';
+  end if;
+  if new.top_until is distinct from old.top_until then
+    raise exception 'forbidden: paid placement is server-managed';
+  end if;
+  if new.online and new.status <> 'approved' then new.online := false; end if;
+  return new;
+end $$;
+
+create or replace function public.guard_tow_profile() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    new.verified := public.billing_live(new.owner, 'tow');
+    new.suspended := false;
+    new.rating := 5.0;
+    new.top_until := null;
+    return new;
+  end if;
+  if new.verified is distinct from old.verified or new.rating is distinct from old.rating
+     or new.suspended is distinct from old.suspended or new.top_until is distinct from old.top_until then
+    raise exception 'forbidden: verification is admin-only';
+  end if;
+  return new;
+end $$;
+
+-- ---------- grants (service role only, called by `billing`) ----------
+-- Records a verified one-time purchase and applies it, once per token.
+-- Returns the purchase status: 'granted', or 'refunded' when the target is
+-- gone / not the buyer's (the function then refunds the order), or the
+-- stored status for a token seen before.
+create or replace function public.billing_grant(
+  p_token text, p_order text, p_owner uuid, p_product text, p_effect text,
+  p_target uuid, p_days int, p_test boolean) returns text
+language plpgsql security definer set search_path = public as $$
+declare n int := 0; st text;
+begin
+  insert into play_purchases (purchase_token, order_id, owner, product_id, effect, target_id, days, test)
+  values (p_token, p_order, p_owner, p_product, p_effect, p_target, greatest(coalesce(p_days, 0), 0), coalesce(p_test, false))
+  on conflict (purchase_token) do nothing;
+  if not found then
+    select status into st from play_purchases where purchase_token = p_token;
+    return st;
+  end if;
+
+  perform set_config('ym.trusted', '1', true);
+  if p_effect = 'vip' then
+    update listings
+       set vip_until = greatest(coalesce(vip_until, now()), now()) + make_interval(days => p_days),
+           bumped_at = now()
+     where id = p_target and seller = p_owner and not blocked;
+    get diagnostics n = row_count;
+  elsif p_effect = 'boost' then
+    update listings set bumped_at = now()
+     where id = p_target and seller = p_owner and not blocked;
+    get diagnostics n = row_count;
+  elsif p_effect = 'top' then
+    update mechanic_profiles
+       set top_until = greatest(coalesce(top_until, now()), now()) + make_interval(days => p_days)
+     where id = p_target and owner = p_owner;
+    get diagnostics n = row_count;
+    if n = 0 then
+      update tow_profiles
+         set top_until = greatest(coalesce(top_until, now()), now()) + make_interval(days => p_days)
+       where id = p_target and owner = p_owner;
+      get diagnostics n = row_count;
+    end if;
+  end if;
+  perform set_config('ym.trusted', '', true);
+
+  if n = 0 then
+    update play_purchases set status = 'refunded' where purchase_token = p_token;
+    return 'refunded';
+  end if;
+  return 'granted';
+end $$;
+
+-- Refund / chargeback of a one-time purchase: the paid time is taken back.
+create or replace function public.billing_void(p_token text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r play_purchases;
+begin
+  update play_purchases set status = 'voided'
+   where purchase_token = p_token and status = 'granted'
+  returning * into r;
+  if not found or r.days <= 0 then return; end if;
+  perform set_config('ym.trusted', '1', true);
+  if r.effect = 'vip' then
+    update listings set vip_until = nullif(greatest(vip_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and vip_until is not null;
+  elsif r.effect = 'top' then
+    update mechanic_profiles set top_until = nullif(greatest(top_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and top_until is not null;
+    update tow_profiles set top_until = nullif(greatest(top_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and top_until is not null;
+  end if;
+  perform set_config('ym.trusted', '', true);
+end $$;
+
+-- Pages that were public before subscriptions existed get 30 days to
+-- subscribe in the app (legacy rows: no Play token, hidden afterwards).
+do $$
+begin
+  if not exists (select 1 from subscriptions) then
+    insert into subscriptions (owner, kind, status, trial, paid_until)
+    select distinct owner, 'mechanic', 'active', true, now() + interval '30 days'
+      from mechanic_profiles where status = 'approved' and owner is not null
+    on conflict do nothing;
+    insert into subscriptions (owner, kind, status, trial, paid_until)
+    select distinct owner, 'tow', 'active', true, now() + interval '30 days'
+      from tow_profiles where verified and owner is not null
+    on conflict do nothing;
+  end if;
+  perform set_config('ym.trusted', '1', true);
+  update mechanic_profiles set status = 'unpaid' where status = 'review';
+  perform set_config('ym.trusted', '', true);
+end $$;
+
+create or replace function public.admin_stats() returns json
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  return json_build_object(
+    'users', (select count(*) from profiles),
+    'sos24', (select count(*) from sos_events where created_at > now() - interval '24 hours'),
+    'orders24', (select count(*) from mechanic_orders where created_at > now() - interval '24 hours'),
+    'online', (select count(*) from mechanic_profiles where online and status = 'approved'),
+    'paying', (select count(*) from subscriptions
+               where status in ('active','canceled') and not trial and not test and paid_until > now()),
+    'trial', (select count(*) from subscriptions where status = 'active' and trial and paid_until > now()),
+    'payIssue', (select count(*) from subscriptions where status in ('grace','on_hold')),
+    'vip', (select count(*) from listings where vip_until > now() and not blocked),
+    'sales30', (select count(*) from play_purchases
+                where status = 'granted' and not test and created_at > now() - interval '30 days'),
+    'refunds30', (select count(*) from play_purchases
+                  where status <> 'granted' and created_at > now() - interval '30 days'),
+    'complaints', (select count(*) from complaints where status = 'open'));
+end $$;
+
+-- Hourly: pg_cron → Edge Function `billing` re-reads subscriptions that are
+-- about to lapse (in case a Google notification was missed).
+-- Configure once:  insert into private.config values
+--   ('billing_url', 'https://<ref>.supabase.co/functions/v1/billing')
+--   on conflict (key) do update set value = excluded.value;
+-- (the secret is the same notify_secret / NOTIFY_SECRET).
+create or replace function public.billing_tick() returns void
+language plpgsql security definer set search_path = public as $$
+declare url text; secret text;
+begin
+  select value into url from private.config where key = 'billing_url';
+  select value into secret from private.config where key = 'notify_secret';
+  if url is null or secret is null then
+    raise warning 'billing_tick: private.config billing_url / notify_secret not set';
+    return;
+  end if;
+  perform net.http_post(
+    url := url,
+    body := jsonb_build_object('action', 'refresh'),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-ym-secret', secret));
+end $$;
+
+revoke execute on function public.billing_tick() from public, anon, authenticated;
+revoke execute on function public.billing_grant(text, text, uuid, text, text, uuid, int, boolean) from public, anon, authenticated;
+revoke execute on function public.billing_void(text) from public, anon, authenticated;
+revoke execute on function public.billing_live(uuid, text) from public, anon;
+grant execute on function public.billing_live(uuid, text) to authenticated;
+revoke execute on function public.billing_apply(uuid) from public, anon;
+grant execute on function public.billing_apply(uuid) to authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('ym-billing', '7 * * * *', 'select public.billing_tick()');
+  end if;
+exception when others then
+  raise warning 'pg_cron not scheduled: % (schedule ym-billing manually)', sqlerrm;
+end $$;

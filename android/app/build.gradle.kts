@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -15,12 +16,22 @@ val keystoreProps = Properties().apply {
 }
 val hasReleaseKey = keystoreProps.getProperty("storeFile") != null
 
+// Google Maps key: GOOGLE_MAPS_ANDROID_KEY from the Flutter dart-defines
+// (config/prod.json via --dart-define-from-file), else the environment.
+val dartDefines: Map<String, String> = (project.findProperty("dart-defines") as String?)
+    ?.split(",")
+    ?.mapNotNull { runCatching { String(Base64.getDecoder().decode(it)) }.getOrNull() }
+    ?.mapNotNull { it.split("=", limit = 2).takeIf { kv -> kv.size == 2 }?.let { kv -> kv[0] to kv[1] } }
+    ?.toMap() ?: emptyMap()
+val mapsKey = dartDefines["GOOGLE_MAPS_ANDROID_KEY"] ?: System.getenv("GOOGLE_MAPS_ANDROID_KEY") ?: ""
+
 android {
     namespace = "app.yoldashmoto"
     compileSdk = flutter.compileSdkVersion
-    // NDK not required (no native C/C++ code). Unset so builds work on
-    // machines without the NDK installed; AGP skips the NDK check then.
-    // ndkVersion = flutter.ndkVersion
+    // The NDK strips debug symbols from the bundled native libraries;
+    // release bundles are refused without it (Android Studio → SDK Manager
+    // → SDK Tools → NDK, this exact version).
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         // flutter_local_notifications uses java.time APIs on older Android.
@@ -41,6 +52,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["googleMapsKey"] = mapsKey
     }
 
     signingConfigs {

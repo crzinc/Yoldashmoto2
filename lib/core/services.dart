@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show Locale;
+import 'package:geocoding/geocoding.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -24,6 +26,15 @@ class LocationService {
   DateTime _lastSeenSync = DateTime.fromMillisecondsSinceEpoch(0);
   LatLng? _lastSeenAt;
   bool _started = false;
+  // Android/iOS allow one position stream per app: settings come from the
+  // first subscriber. Crash detection therefore swaps this stream's
+  // settings (foreground service + notification) instead of opening its own.
+  LocationSettings? _background;
+  Future<void> _switching = Future.value();
+  final _positions = StreamController<Position>.broadcast();
+
+  /// Every fix, for consumers other than the map (crash detection).
+  Stream<Position> get positions => _positions.stream;
 
   LocationService(this.ref);
 
@@ -55,11 +66,30 @@ class LocationService {
           .timeout(const Duration(seconds: 12));
       _set(p);
     } catch (_) {}
+    _listen();
+  }
+
+  void _listen() {
     _sub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high, distanceFilter: 8),
+      locationSettings: _background ??
+          const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 8),
     ).listen(_set, onError: (_) => _onStreamError(), onDone: _onStreamError);
   }
+
+  /// Restarts the stream with [settings] (null = plain foreground GPS).
+  /// The old native listener is cancelled first, so the service and its
+  /// notification really start/stop on every toggle.
+  Future<void> setBackground(LocationSettings? settings) =>
+      _switching = _switching.then((_) async {
+        _background = settings;
+        final old = _sub;
+        if (old == null) return; // start() picks the settings up
+        _sub = null;
+        try {
+          await old.cancel();
+        } catch (_) {}
+        if (_started) _listen();
+      });
 
   /// GPS switched off / permission revoked while running: drop the stream
   /// so the next resume (or the ◎ button) starts it again.
@@ -71,6 +101,7 @@ class LocationService {
   }
 
   void _set(Position p) {
+    _positions.add(p);
     final ll = LatLng(p.latitude, p.longitude);
     ref.read(locationProvider.notifier).state = ll;
     ref.read(headingProvider.notifier).state = p.heading;
@@ -149,6 +180,47 @@ Future<Position?> currentPos() async {
   }
 }
 
+/// Why there is no GPS fix, for the SOS flow to fix it on the spot.
+enum LocationIssue { none, serviceOff, denied, deniedForever }
+
+/// Checks GPS + permission; asks for the permission when it can still be
+/// asked (the system dialog). Never opens settings by itself.
+Future<LocationIssue> checkLocation() async {
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) return LocationIssue.serviceOff;
+    var p = await Geolocator.checkPermission();
+    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+    return switch (p) {
+      LocationPermission.always || LocationPermission.whileInUse => LocationIssue.none,
+      LocationPermission.deniedForever => LocationIssue.deniedForever,
+      _ => LocationIssue.denied,
+    };
+  } catch (_) {
+    return LocationIssue.denied;
+  }
+}
+
+/// Street-level address of a point via the platform geocoder (no key);
+/// null when offline or nothing found.
+Future<String?> addressOf(LatLng p, String lang) async {
+  try {
+    final r = await Geocoding(locale: Locale(lang))
+        .placemarkFromCoordinates(p.latitude, p.longitude)
+        .timeout(const Duration(seconds: 6));
+    if (r.isEmpty) return null;
+    final m = r.first;
+    final street = [m.thoroughfare, m.subThoroughfare].whereType<String>().where((e) => e.isNotEmpty).join(' ');
+    final parts = <String>{
+      if (street.isNotEmpty) street else if (m.name?.isNotEmpty == true) m.name!,
+      if (m.subLocality?.isNotEmpty == true) m.subLocality!,
+      if (m.locality?.isNotEmpty == true) m.locality! else if (m.administrativeArea?.isNotEmpty == true) m.administrativeArea!,
+    };
+    return parts.isEmpty ? null : parts.join(', ');
+  } catch (_) {
+    return null;
+  }
+}
+
 // ───────────────────────── Crash detection ─────────────────────────
 
 /// README §5B: speed > ~15 km/h in the last 10 s + impact > ~3.5 g.
@@ -157,6 +229,7 @@ class CrashService {
   final Ref ref;
   StreamSubscription? _accelSub;
   StreamSubscription<Position>? _posSub;
+  LocationService? _loc;
   final List<(DateTime, double)> _speeds = []; // (at, km/h)
   bool _running = false;
   DateTime? _lastAlert;
@@ -178,10 +251,13 @@ class CrashService {
     if (_running || kIsWeb) return;
     _running = true;
     unawaited(_loadRemoteConfig());
-    // The location stream keeps the app alive in the background (Android
-    // foreground service / iOS background location), so impacts are still
-    // detected with the screen off.
-    _posSub = Geolocator.getPositionStream(locationSettings: _rideSettings()).listen((p) {
+    // Ride settings on the shared location stream keep the app alive in the
+    // background (Android foreground service / iOS background location), so
+    // impacts are still detected with the screen off.
+    final loc = ref.read(locationServiceProvider);
+    _loc = loc;
+    unawaited(loc.setBackground(_rideSettings()));
+    _posSub = loc.positions.listen((p) {
       final now = DateTime.now();
       _speeds.add((now, max(0, p.speed) * 3.6));
       _speeds.removeWhere((e) => now.difference(e.$1).inSeconds > 10);
@@ -199,8 +275,8 @@ class CrashService {
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
         return AndroidSettings(
-          accuracy: LocationAccuracy.medium,
-          distanceFilter: 10,
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 8,
           foregroundNotificationConfig: ForegroundNotificationConfig(
             notificationTitle: l.t('rideModeTitle'),
             notificationText: l.t('rideModeText'),
@@ -211,15 +287,15 @@ class CrashService {
         );
       case TargetPlatform.iOS:
         return AppleSettings(
-          accuracy: LocationAccuracy.medium,
-          distanceFilter: 10,
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 8,
           activityType: ActivityType.automotiveNavigation,
           pauseLocationUpdatesAutomatically: true,
           allowBackgroundLocationUpdates: true,
           showBackgroundLocationIndicator: true,
         );
       default:
-        return const LocationSettings(accuracy: LocationAccuracy.medium, distanceFilter: 10);
+        return const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 8);
     }
   }
 
@@ -250,6 +326,10 @@ class CrashService {
     try {
       await _posSub?.cancel();
     } catch (_) {}
+    try {
+      await _loc?.setBackground(null);
+    } catch (_) {}
+    _loc = null;
     _accelSub = null;
     _posSub = null;
     _speeds.clear();
@@ -321,7 +401,16 @@ Future<void> callPhone(String? phone) async {
   await launchUrl(Uri.parse('tel:$p'));
 }
 
+/// Turn-by-turn in Waze or Google Maps. On iOS the https link would end up
+/// in Safari / Apple Maps, so the Google Maps app is opened directly when
+/// installed.
 Future<void> openNav(LatLng p, {bool waze = false}) async {
+  if (!waze && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    final app = Uri.parse('comgooglemaps://?daddr=${p.latitude},${p.longitude}&directionsmode=driving');
+    try {
+      if (await canLaunchUrl(app) && await launchUrl(app)) return;
+    } catch (_) {}
+  }
   await launchUrl(Uri.parse(waze ? wazeUrl(p) : mapsUrl(p)),
       mode: LaunchMode.externalApplication);
 }

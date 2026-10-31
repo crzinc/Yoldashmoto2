@@ -70,6 +70,8 @@
 	<false/>
 	<key>NSMotionUsageDescription</key>
 	<string>Motion sensors detect a hard impact so YoldashMoto can alert nearby riders after a crash.</string>
+	<key>DartDefines</key>
+	<string>$(DART_DEFINES)</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>tel</string>

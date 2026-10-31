@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'geo.dart';
@@ -103,7 +102,9 @@ class YmLocationField extends ConsumerWidget {
                         center: v,
                         zoom: 15,
                         interactive: false,
-                        layers: [MarkerLayer(markers: [Marker(point: v, width: 40, height: 40, alignment: Alignment.topCenter, child: const DestPin())])],
+                        markers: [
+                          YmMarker(id: 'pin', point: v, look: 'dest', pin: const DestPin(), size: const Size(44, 44), anchor: destAnchor),
+                        ],
                       ),
                     ),
                     Positioned(
@@ -131,7 +132,7 @@ class _LocationPickerPage extends ConsumerStatefulWidget {
 }
 
 class _LocationPickerState extends ConsumerState<_LocationPickerPage> {
-  final ctl = MapController();
+  final ctl = YmMapController();
   late LatLng center = widget.initial ?? ref.read(locationProvider) ?? bakuCenter;
   bool moved = false;
 
@@ -168,8 +169,8 @@ class _LocationPickerState extends ConsumerState<_LocationPickerPage> {
             controller: ctl,
             center: center,
             zoom: widget.initial != null ? 17 : 15,
-            onTap: (_, p) {
-              ctl.move(p, ctl.camera.zoom);
+            onTap: (p) {
+              ctl.move(p);
               setState(() => center = p);
             },
           ),
@@ -191,7 +192,7 @@ class _LocationPickerState extends ConsumerState<_LocationPickerPage> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: FilledButton(
-            onPressed: () => Navigator.pop(context, ctl.camera.center),
+            onPressed: () => Navigator.pop(context, ctl.center ?? center),
             child: Text(l.t('confirmPlace')),
           ),
         ),

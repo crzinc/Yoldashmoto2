@@ -159,8 +159,9 @@ class LiveSync {
       }
       final radius = ref.read(settingsProvider).sosRadiusKm;
       final within = (ev.distKm ?? 999) <= radius;
-      if (!within && inserted) return;
       final prev = ref.read(sosFeedProvider).where((e) => e.id == ev.id);
+      // Far away: only keep an SOS already in my feed up to date.
+      if (!within && prev.isEmpty) return;
       ref.read(sosFeedProvider.notifier).upsert(prev.isEmpty
           ? ev
           : ev.copyWith(responders: prev.first.responders));

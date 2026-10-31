@@ -15,6 +15,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'billing.dart' show PageTopCard, SubscriptionTile;
 
 /// Selected service filter on the Masters tab (set from SOS sheets).
 final servicesFilterProvider = StateProvider<String?>((_) => null);
@@ -83,10 +84,12 @@ class MasterCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     final mine = m.ownerId != null && m.ownerId == myUid;
-    return YmCard(children: [
+    return YmCard(borderColor: m.top ? context.ym.accent : null, borderWidth: m.top ? 2 : 1, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Text.rich(TextSpan(children: [
+            if (m.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
+            if (m.top) const WidgetSpan(child: SizedBox(width: 6)),
             TextSpan(text: m.name),
             if (mine) const WidgetSpan(child: SizedBox(width: 6)),
             if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
@@ -258,13 +261,15 @@ class TowCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     final mine = t.ownerId != null && t.ownerId == myUid;
-    return YmCard(children: [
+    return YmCard(borderColor: t.top ? context.ym.accent : null, borderWidth: t.top ? 2 : 1, children: [
       Row(children: [
         const TruckTile(),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text.rich(TextSpan(children: [
+              if (t.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
+              if (t.top) const WidgetSpan(child: SizedBox(width: 6)),
               TextSpan(text: t.name),
               if (mine) const WidgetSpan(child: SizedBox(width: 6)),
               if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
@@ -477,8 +482,20 @@ class _TowFormState extends ConsumerState<TowForm> {
     ref.invalidate(myTowProvider);
     ref.invalidate(towProvider);
     final messenger = ScaffoldMessenger.of(context);
+    final isNew = id == null;
+    final router = GoRouter.of(context);
+    // New page: it goes public as soon as the subscription is active.
+    final needsSub = isNew && !(await Repo.mySubscription('tow')).live;
+    if (!mounted) return;
+    if (needsSub) {
+      messenger.showSnackBar(SnackBar(content: Text(l.t('pageSavedSubscribe'))));
+      if (widget.asPage) return router.go('/billing/tow');
+      _close();
+      router.push('/billing/tow');
+      return;
+    }
     _close();
-    messenger.showSnackBar(SnackBar(content: Text(l.t(id == null ? 'pageOpened' : 'pageUpdated'))));
+    messenger.showSnackBar(SnackBar(content: Text(l.t(isNew ? 'pageOpened' : 'pageUpdated'))));
   }
 
   @override
@@ -490,7 +507,12 @@ class _TowFormState extends ConsumerState<TowForm> {
     return YmSheetBody(children: [
       Text(id == null ? l.t('towFormTitleNew') : l.t('towFormTitleEdit'), style: context.text.headlineSmall),
       Text(l.t('towFormSub'), style: TextStyle(fontSize: 13, color: context.muted)),
-      if (async.valueOrNull case final t? when !t.verified) YmNotice(l.t('towUnderReview'), tone: YmTone.warn),
+      if (async.valueOrNull case final t? when t.suspended)
+        YmNotice(l.t('billSuspended'), tone: YmTone.danger)
+      else if (async.valueOrNull case final t?) ...[
+        const SubscriptionTile(kind: 'tow'),
+        if (t.verified) PageTopCard(pageId: t.id, topUntil: t.topUntil),
+      ],
       YmField(label: l.t('nameCompany'), hint: l.t('towNameHint'), ctrl: name, maxLength: 40),
       YmField(label: l.t('phone'), hint: '+994 50 000 00 00', ctrl: phone, keyboard: TextInputType.phone, maxLength: 20),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -541,7 +563,8 @@ class _TowFormState extends ConsumerState<TowForm> {
           Switch(value: free, onChanged: (v) => setState(() => free = v)),
         ]),
       ]),
-      YmBtn(id == null ? l.t('openPage') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
+      if (id == null) YmNote(l.t('billFormNote')),
+      YmBtn(id == null ? l.t('openPageFree') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
     ]);
   }
@@ -659,8 +682,20 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     ref.invalidate(myMechProvider);
     ref.invalidate(mechanicsProvider);
     final messenger = ScaffoldMessenger.of(context);
+    final isNew = id == null;
+    final router = GoRouter.of(context);
+    // New page: it goes public as soon as the subscription is active.
+    final needsSub = isNew && !(await Repo.mySubscription('mechanic')).live;
+    if (!mounted) return;
+    if (needsSub) {
+      messenger.showSnackBar(SnackBar(content: Text(l.t('pageSavedSubscribe'))));
+      if (widget.asPage) return router.go('/billing/mechanic');
+      _close();
+      router.push('/billing/mechanic');
+      return;
+    }
     _close();
-    messenger.showSnackBar(SnackBar(content: Text(l.t(id == null ? 'sentForReview' : 'masterUpdated'))));
+    messenger.showSnackBar(SnackBar(content: Text(l.t('masterUpdated'))));
   }
 
   @override
@@ -671,8 +706,12 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     _fill(async.valueOrNull);
     return YmSheetBody(children: [
       Text(id == null ? l.t('joinAsMaster') : l.t('myMasterPage'), style: context.text.headlineSmall),
-      if (async.valueOrNull case final mp? when !mp.approved)
-        YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: YmTone.warn),
+      if (async.valueOrNull case final mp? when mp.status == 'suspended' || mp.status == 'rejected')
+        YmNotice(mp.statusReason ?? l.t('billSuspended'), tone: YmTone.danger)
+      else if (async.valueOrNull case final mp?) ...[
+        const SubscriptionTile(kind: 'mechanic'),
+        if (mp.approved) PageTopCard(pageId: mp.id, topUntil: mp.topUntil),
+      ],
       Row(children: [
         GestureDetector(
           onTap: uploading ? null : _pickPhoto,
@@ -733,8 +772,8 @@ class _MasterFormState extends ConsumerState<MasterForm> {
         ]),
       ]),
       YmField(label: l.t('note'), hint: l.t('masterNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
-      if (id == null) YmNote(l.t('reviewNotice')),
-      YmBtn(id == null ? l.t('submitReview') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
+      if (id == null) YmNote(l.t('billFormNote')),
+      YmBtn(id == null ? l.t('openPageFree') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
     ]);
   }

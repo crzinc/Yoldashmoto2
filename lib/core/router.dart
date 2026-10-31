@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../features/admin.dart';
+import '../features/billing.dart';
 import '../features/auth.dart';
 import '../features/directory_tow.dart';
 import '../features/garage_history_profile.dart';
@@ -14,6 +15,7 @@ import '../features/sos.dart';
 import 'art.dart';
 import 'models.dart';
 import 'notify.dart';
+import 'play_billing.dart';
 import 'realtime.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -81,6 +83,10 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),
       GoRoute(path: '/listing/:id', builder: (_, st) => ListingDetailScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
+      GoRoute(
+          path: '/billing/:kind',
+          redirect: (_, st) => const ['mechanic', 'tow'].contains(st.pathParameters['kind']) ? null : '/map',
+          builder: (_, st) => SubscriptionScreen(kind: st.pathParameters['kind']!)),
       GoRoute(path: '/mechanic/:id', builder: (_, st) => MechanicDetailScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/tow/:id', builder: (_, st) => TowDetailScreen(id: st.pathParameters['id']!)),
     ],
@@ -102,6 +108,8 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() => ref.read(liveSyncProvider).start());
+    // Google Play: finish purchases interrupted earlier, listen for new ones.
+    Future.microtask(() => startBilling(ref));
     notifRoute.addListener(_onNotifRoute);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onNotifRoute());
   }
@@ -110,6 +118,7 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     notifRoute.removeListener(_onNotifRoute);
+    PlayBilling.instance.onApplied = null; // holds this shell's ref
     super.dispose();
   }
 

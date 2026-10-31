@@ -16,6 +16,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'billing.dart' show PageTopCard, SubscriptionTile;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 
 const appVersion = '1.0.0';
@@ -216,6 +217,11 @@ Future<void> endSession(WidgetRef ref) async {
   await Prefs.remove(Prefs.username);
   ref.read(profileUsernameProvider.notifier).state = '';
   await Prefs.remove(Prefs.responded);
+  // The next account on this device must not inherit these.
+  ref.read(favoritesProvider.notifier).state = {};
+  ref.read(selectedBikeProvider.notifier).state = null;
+  await Prefs.remove(Prefs.favs);
+  await Prefs.remove(Prefs.bike);
   ref.invalidate(liveSyncProvider);
   ref.read(sessionProvider.notifier).logout();
 }
@@ -291,7 +297,12 @@ class _MasterCard extends ConsumerWidget {
     final public = (ref.watch(mechanicsProvider).valueOrNull ?? const <MechanicInfo>[]).where((m) => m.id == mp.id).firstOrNull;
     return YmCard(children: [
       _cardHead(context, l.t('myMasterPage'), l.t('change'), () => showMasterForm(context)),
-      if (!mp.approved) YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: YmTone.warn),
+      if (mp.status == 'suspended' || mp.status == 'rejected')
+        YmNotice(mp.statusReason ?? l.t('billSuspended'), tone: YmTone.danger)
+      else ...[
+        const SubscriptionTile(kind: 'mechanic'),
+        if (mp.approved) PageTopCard(pageId: mp.id, topUntil: mp.topUntil),
+      ],
       _EditRows([
         (l.t('garageName'), mp.displayName),
         (l.t('phone'), fmtPhone(mp.phone)),
@@ -321,7 +332,12 @@ class _TowCard extends ConsumerWidget {
     }
     return YmCard(children: [
       _cardHead(context, l.t('myTowPage'), l.t('change'), () => showTowForm(context)),
-      if (!t.verified) YmNotice(l.t('towUnderReview'), tone: YmTone.warn),
+      if (t.suspended)
+        YmNotice(l.t('billSuspended'), tone: YmTone.danger)
+      else ...[
+        const SubscriptionTile(kind: 'tow'),
+        if (t.verified) PageTopCard(pageId: t.id, topUntil: t.topUntil),
+      ],
       _EditRows([
         (l.t('nameCompany'), t.name),
         (l.t('phone'), fmtPhone(t.phone)),

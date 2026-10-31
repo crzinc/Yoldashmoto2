@@ -124,7 +124,7 @@ select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
 -- mechanic approval + reviews
 select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
   $$insert into mechanic_profiles(id,owner,kind,status,rating) values ('3e000000-0000-0000-0000-000000000001',auth.uid(),'mobile','approved',5)$$) is null, 'mechanic insert');
-select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'review', 'cannot self-approve');
+select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'unpaid', 'cannot self-approve (page waits for a card)');
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$insert into reviews(author,target_mechanic,stars) values (auth.uid(),'3e000000-0000-0000-0000-000000000001',1)$$) is not null, 'review without closed order blocked');
 select set_config('ym.trusted', '1', true);
@@ -133,6 +133,82 @@ select set_config('ym.trusted', '', true);
 select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
   $$update mechanic_profiles set online = false where owner = auth.uid()$$) is null, 'go offline');
 select pg_temp.ok((select cur_lat is null from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b'), 'live position cleared offline');
+
+-- billing: pages open by subscription, not by review
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$insert into subscriptions(owner,kind,status,paid_until) values (auth.uid(),'mechanic','active',now()+interval '1 year')$$) is not null, 'cannot grant self a subscription');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$select billing_apply('a0000000-0000-0000-0000-00000000000a')$$) like '%forbidden%', 'cannot apply billing of another user');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$select billing_grant('tok','o','b0000000-0000-0000-0000-00000000000b','ym_listing_vip_7d','vip',null,7,false)$$) like '%permission denied%', 'clients cannot call billing_grant');
+insert into subscriptions(owner,kind,status,trial,paid_until)
+  values ('b0000000-0000-0000-0000-00000000000b','mechanic','active',true,now()+interval '30 days')
+  on conflict (owner,kind) do update set status = 'active', paid_until = excluded.paid_until;
+select set_config('ym.trusted', '1', true);
+update mechanic_profiles set status = 'unpaid' where owner = 'b0000000-0000-0000-0000-00000000000b';
+select set_config('ym.trusted', '', true);
+select billing_apply('b0000000-0000-0000-0000-00000000000b');
+select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'approved', 'live subscription opens the page');
+update subscriptions set status = 'canceled', paid_until = now() + interval '2 days' where owner = 'b0000000-0000-0000-0000-00000000000b';
+select billing_apply('b0000000-0000-0000-0000-00000000000b');
+select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'approved', 'canceled stays public until expiry');
+update subscriptions set paid_until = now() - interval '1 day', status = 'on_hold' where owner = 'b0000000-0000-0000-0000-00000000000b';
+select billing_apply('b0000000-0000-0000-0000-00000000000b');
+select pg_temp.ok((select status = 'unpaid' and not online from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b'), 'lapsed subscription hides the page');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$update mechanic_profiles set top_until = now() + interval '1 year' where owner = auth.uid()$$) like '%forbidden%', 'TOP is server-managed');
+insert into subscriptions(owner,kind,status,paid_until)
+  values ('a0000000-0000-0000-0000-00000000000a','tow','active',now()+interval '30 days') on conflict do nothing;
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$insert into tow_profiles(owner,name,verified) values (auth.uid(),'Tow',false)$$) is null, 'tow insert');
+select pg_temp.ok((select verified from tow_profiles where owner = 'a0000000-0000-0000-0000-00000000000a'), 'tow with a live subscription is public at once');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update tow_profiles set suspended = true where owner = auth.uid()$$) like '%forbidden%', 'suspension is admin-only');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from subscriptions$$) = '1', 'subscriptions: only own rows visible');
+
+-- marketplace: VIP / boost only through verified purchases
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$insert into listings(id,seller,type,title,price_azn,vip_until,bumped_at) values ('1a000000-0000-0000-0000-000000000001',auth.uid(),'moto','Honda',5000,now()+interval '1 year',now())$$) is null, 'listing insert');
+select pg_temp.ok((select vip_until is null and bumped_at is null from listings where id = '1a000000-0000-0000-0000-000000000001'), 'insert cannot grant VIP');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update listings set vip_until = now() + interval '1 year' where seller = auth.uid()$$) like '%forbidden%', 'update cannot grant VIP');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update listings set price_azn = 4800 where seller = auth.uid()$$) is null, 'seller edits own listing');
+select pg_temp.ok(billing_grant('t-vip-1','GPA.1','a0000000-0000-0000-0000-00000000000a','ym_listing_vip_7d','vip','1a000000-0000-0000-0000-000000000001',7,false) = 'granted', 'vip granted');
+select pg_temp.ok((select vip_until between now() + interval '6 days' and now() + interval '8 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'vip lasts 7 days');
+select pg_temp.ok(billing_grant('t-vip-1','GPA.1','a0000000-0000-0000-0000-00000000000a','ym_listing_vip_7d','vip','1a000000-0000-0000-0000-000000000001',7,false) = 'granted', 'same token is not granted twice');
+select pg_temp.ok((select vip_until < now() + interval '8 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'replay did not extend VIP');
+select pg_temp.ok(billing_grant('t-vip-2','GPA.2','a0000000-0000-0000-0000-00000000000a','ym_listing_vip_30d','vip','1a000000-0000-0000-0000-000000000001',30,false) = 'granted', 'second vip stacks');
+select pg_temp.ok((select vip_until > now() + interval '36 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'vip periods add up');
+select billing_void('t-vip-2');
+select pg_temp.ok((select vip_until < now() + interval '8 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'refund takes the days back');
+select pg_temp.ok(billing_grant('t-vip-3','GPA.3','b0000000-0000-0000-0000-00000000000b','ym_listing_vip_7d','vip','1a000000-0000-0000-0000-000000000001',7,false) = 'refunded', 'cannot buy VIP for a foreign listing');
+select pg_temp.ok(billing_grant('t-top-1','GPA.4','b0000000-0000-0000-0000-00000000000b','ym_page_top_7d','top','3e000000-0000-0000-0000-000000000001',7,false) = 'granted', 'TOP for own page');
+select pg_temp.ok((select top_until > now() from mechanic_profiles where id = '3e000000-0000-0000-0000-000000000001'), 'TOP applied');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a',
+  $$select count(*) from play_purchases$$) = '2', 'purchases: only own rows visible');
+
+-- admin moderation: unpublish / restore a listing
+select set_config('ym.trusted', '1', true);
+update profiles set is_admin = true where name = 'Carl';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c',
+  $$update listings set blocked = true where id = '1a000000-0000-0000-0000-000000000001'$$) is null, 'admin unpublishes a listing');
+select pg_temp.ok((select blocked from listings where id = '1a000000-0000-0000-0000-000000000001'), 'listing is unpublished');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from listings where id = '1a000000-0000-0000-0000-000000000001'$$) = '0', 'unpublished listing hidden from others');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a',
+  $$select count(*) from listings where id = '1a000000-0000-0000-0000-000000000001'$$) = '1', 'seller still sees own unpublished listing');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c',
+  $$select count(*) from listings where id = '1a000000-0000-0000-0000-000000000001'$$) = '1', 'admin sees unpublished listing');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update listings set blocked = false where id = '1a000000-0000-0000-0000-000000000001'$$) like '%forbidden%', 'seller cannot republish');
+select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c',
+  $$update listings set blocked = false where id = '1a000000-0000-0000-0000-000000000001'$$) is null, 'admin restores a listing');
+select set_config('ym.trusted', '1', true);
+update profiles set is_admin = false where name = 'Carl';
+select set_config('ym.trusted', '', true);
 
 -- storage
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',

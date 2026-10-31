@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/backend.dart';
+import '../core/config.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -26,6 +28,14 @@ class TermsScreen extends ConsumerWidget {
         children: [
           block(l.t('tosTitle'), l.t('tosBody')),
           block(l.t('privacyTitle'), l.t('privacyBody')),
+          Padding(
+            padding: const EdgeInsets.only(bottom: YmSpace.xl),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: YmBtn(l.t('privacyFull'), kind: YmBtnKind.ghost, small: true, icon: Icons.open_in_new_rounded,
+                  onTap: () => launchUrl(Uri.parse(AppConfig.privacyUrl), mode: LaunchMode.externalApplication)),
+            ),
+          ),
           block(l.t('paymentsTitle'), l.t('paymentsBody')),
         ],
       ),

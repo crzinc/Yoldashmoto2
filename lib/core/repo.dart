@@ -4,6 +4,8 @@ import 'backend.dart';
 import 'demo.dart';
 import 'geo.dart';
 import 'models.dart';
+import 'play_billing.dart';
+import 'telemetry.dart';
 
 /// Read/write repository. Supabase when configured, in-memory [Demo]
 /// otherwise. Every method is safe to call offline: reads throw (so the
@@ -15,6 +17,11 @@ class Repo {
       v is num ? v.toDouble() : (double.tryParse('$v') ?? def);
   static DateTime _t(dynamic v) =>
       DateTime.tryParse('$v')?.toLocal() ?? DateTime.now();
+  static DateTime? _tn(dynamic v) => v == null ? null : DateTime.tryParse('$v')?.toLocal();
+
+  /// Paid TOP first, then nearest.
+  static int _byTopThenDist(bool aTop, double aKm, bool bTop, double bKm) =>
+      aTop != bTop ? (aTop ? -1 : 1) : aKm.compareTo(bKm);
 
   // ───────────────────────── Directory ─────────────────────────
 
@@ -43,6 +50,7 @@ class Repo {
       note: r['note'] as String?,
       point: p,
       ordersDone: (r['orders_done'] as num?)?.toInt() ?? 0,
+      topUntil: _tn(r['top_until']),
     );
   }
 
@@ -62,8 +70,9 @@ class Repo {
               phone: m.phone,
               hours: m.hours,
               point: m.point,
-              ordersDone: m.ordersDone)
-      ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+              ordersDone: m.ordersDone,
+              topUntil: m.topUntil)
+      ]..sort((a, b) => _byTopThenDist(a.top, a.distKm, b.top, b.distKm));
     }
     final rows = await sb
         .from('mechanic_profiles')
@@ -71,7 +80,7 @@ class Repo {
         .eq('status', 'approved')
         .limit(300);
     return rows.map((r) => _mech(r, me)).toList()
-      ..sort((a, b) => a.distKm.compareTo(b.distKm));
+      ..sort((a, b) => _byTopThenDist(a.top, a.distKm, b.top, b.distKm));
   }
 
   static TowInfo _tow(Map<String, dynamic> r, LatLng me) {
@@ -85,11 +94,13 @@ class Repo {
       priceLines: _strs(r['price_lines']),
       availableNow: r['available_now'] != false,
       verified: r['verified'] == true,
+      suspended: r['suspended'] == true,
       phone: r['phone'] as String?,
       area: r['area'] as String?,
       truckType: r['truck_type'] as String?,
       hours: r['hours'] as String?,
       point: p,
+      topUntil: _tn(r['top_until']),
     );
   }
 
@@ -107,17 +118,19 @@ class Repo {
               phone: t.phone,
               truckType: t.truckType,
               hours: t.hours,
-              point: t.point)
-      ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+              point: t.point,
+              topUntil: t.topUntil)
+      ]..sort(_towOrder);
     }
     final rows =
         await sb.from('tow_profiles').select().eq('verified', true).limit(300);
-    final list = rows.map((r) => _tow(r, me)).toList();
-    list.sort((a, b) {
-      if (a.availableNow != b.availableNow) return a.availableNow ? -1 : 1;
-      return a.distKm.compareTo(b.distKm);
-    });
-    return list;
+    return rows.map((r) => _tow(r, me)).toList()..sort(_towOrder);
+  }
+
+  /// Free now first, paid TOP first among those, then nearest.
+  static int _towOrder(TowInfo a, TowInfo b) {
+    if (a.availableNow != b.availableNow) return a.availableNow ? -1 : 1;
+    return _byTopThenDist(a.top, a.distKm, b.top, b.distKm);
   }
 
   static Future<List<Map<String, dynamic>>> reviewsFor(
@@ -326,6 +339,7 @@ class Repo {
         addr: rowPoint(r, lat: 'addr_lat', lng: 'addr_lng', geom: '_'),
         online: r['online'] == true,
         radiusKm: _d(r['radius_km'], 10),
+        topUntil: _tn(r['top_until']),
       );
 
   static MechProfile? _demoMech;
@@ -360,7 +374,8 @@ class Repo {
           photoUrl: photoUrl,
           addr: addr,
           id: id ?? 'me',
-          status: 'approved',
+          status: (_demoSubs['mechanic']?.live ?? false) ? 'approved' : 'unpaid',
+          topUntil: _demoMech?.topUntil,
           kind: kind,
           displayName: displayName,
           services: services,
@@ -410,9 +425,14 @@ class Repo {
             displayName: m.displayName,
             services: m.services,
             area: m.area,
+            hours: m.hours,
             phone: m.phone,
+            note: m.note,
+            photoUrl: m.photoUrl,
+            addr: m.addr,
             online: online,
-            radiusKm: radiusKm ?? m.radiusKm);
+            radiusKm: radiusKm ?? m.radiusKm,
+            topUntil: m.topUntil);
       }
       return true;
     }
@@ -523,11 +543,13 @@ class Repo {
           rating: 5,
           priceLines: priceLines,
           availableNow: available,
-          verified: true,
+          verified: _demoSubs['tow']?.live ?? false,
           phone: phone,
           area: area,
           truckType: truckType,
-          hours: hours);
+          hours: hours,
+          point: at,
+          topUntil: _demoTow?.topUntil);
       return true;
     }
     final uid = myUid;
@@ -567,10 +589,13 @@ class Repo {
             rating: t.rating,
             priceLines: t.priceLines,
             availableNow: v,
+            verified: t.verified,
             phone: t.phone,
             area: t.area,
             truckType: t.truckType,
-            hours: t.hours);
+            hours: t.hours,
+            point: t.point,
+            topUntil: t.topUntil);
       }
       return true;
     }
@@ -651,6 +676,208 @@ class Repo {
     }
   }
 
+  // ───────────────────────── Billing (Google Play) ─────────────────────────
+
+  static final _demoSubs = <String, Subscription>{};
+
+  static Subscription _sub(String kind, Map<String, dynamic>? r) => r == null
+      ? Subscription(kind: kind)
+      : Subscription(
+          kind: kind,
+          status: (r['status'] as String?) ?? 'none',
+          paidUntil: _tn(r['paid_until']),
+          autoRenew: r['auto_renew'] == true,
+          trial: r['trial'] == true,
+          productId: r['product_id'] as String?,
+        );
+
+  static Future<Subscription> mySubscription(String kind) async {
+    if (!hasSupabase) return _demoSubs[kind] ?? Subscription(kind: kind);
+    final uid = myUid;
+    if (uid == null) return Subscription(kind: kind);
+    final r = await sb.from('subscriptions').select().eq('owner', uid).eq('kind', kind).maybeSingle();
+    return _sub(kind, r);
+  }
+
+  /// Sends a Google Play purchase token to the `billing` function, which
+  /// checks it with Google and applies it.
+  static Future<VerifyOutcome> verifyPurchase(String productId, String token) async {
+    try {
+      final res = await sb.functions.invoke('billing', body: {'action': 'verify', 'productId': productId, 'purchaseToken': token});
+      final data = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : const <String, dynamic>{};
+      return switch (data['status']) {
+        'pending' => VerifyOutcome.pending,
+        'refunded' => VerifyOutcome.refunded,
+        _ => VerifyOutcome.done,
+      };
+    } on FunctionException catch (e, st) {
+      if (e.status == 403) return VerifyOutcome.wrongAccount;
+      if (e.status == 400 || e.status == 409) return VerifyOutcome.rejected;
+      reportError(e, st, 'billing.verify');
+      return VerifyOutcome.retry;
+    } catch (e, st) {
+      reportError(e, st, 'billing.verify');
+      return VerifyOutcome.retry;
+    }
+  }
+
+  /// Re-reads my subscriptions from Google Play (status screen refresh).
+  static Future<bool> syncSubscriptions() async {
+    if (!hasSupabase) return true;
+    try {
+      await sb.functions.invoke('billing', body: {'action': 'sync'});
+      return true;
+    } catch (e, st) {
+      reportError(e, st, 'billing.sync');
+      return false;
+    }
+  }
+
+  /// Local preview: applies a purchase without a store.
+  static Future<BuyResult> simulatePurchase(String productId, String? target) async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    final now = DateTime.now();
+    DateTime plus(DateTime? from, int days) => (from != null && from.isAfter(now) ? from : now).add(Duration(days: days));
+    switch (productId) {
+      case PlayIds.mechanicPage || PlayIds.towPage:
+        final kind = productId == PlayIds.towPage ? 'tow' : 'mechanic';
+        _demoSubs[kind] = Subscription(
+            kind: kind, status: 'active', trial: true, autoRenew: true, productId: productId, paidUntil: now.add(const Duration(days: 30)));
+        final m = _demoMech;
+        if (kind == 'mechanic' && m != null && m.status == 'unpaid') {
+          _demoMech = MechProfile(
+              id: m.id,
+              status: 'approved',
+              kind: m.kind,
+              displayName: m.displayName,
+              services: m.services,
+              area: m.area,
+              hours: m.hours,
+              phone: m.phone,
+              note: m.note,
+              photoUrl: m.photoUrl,
+              addr: m.addr,
+              radiusKm: m.radiusKm,
+              topUntil: m.topUntil);
+        }
+        final t = _demoTow;
+        if (kind == 'tow' && t != null) {
+          _demoTow = TowInfo(
+              id: t.id,
+              name: t.name,
+              distKm: 0,
+              rating: t.rating,
+              priceLines: t.priceLines,
+              availableNow: t.availableNow,
+              verified: true,
+              phone: t.phone,
+              area: t.area,
+              truckType: t.truckType,
+              hours: t.hours,
+              point: t.point,
+              topUntil: t.topUntil);
+        }
+      case PlayIds.vip7 || PlayIds.vip30 || PlayIds.boost:
+        final i = Demo.listings.indexWhere((x) => x.id == target);
+        if (i < 0) return BuyResult.refunded;
+        final e = Demo.listings[i];
+        final days = productId == PlayIds.vip30 ? 30 : 7;
+        Demo.listings[i] = e.copyWith(vipUntil: productId == PlayIds.boost ? e.vipUntil : plus(e.vipUntil, days), bumpedAt: now);
+      case PlayIds.top7:
+        final m = _demoMech, t = _demoTow;
+        if (m != null && m.id == target) {
+          _demoMech = MechProfile(
+              id: m.id,
+              status: m.status,
+              kind: m.kind,
+              displayName: m.displayName,
+              services: m.services,
+              area: m.area,
+              hours: m.hours,
+              phone: m.phone,
+              note: m.note,
+              photoUrl: m.photoUrl,
+              addr: m.addr,
+              online: m.online,
+              radiusKm: m.radiusKm,
+              topUntil: plus(m.topUntil, 7));
+        } else if (t != null && t.id == target) {
+          _demoTow = TowInfo(
+              id: t.id,
+              name: t.name,
+              distKm: 0,
+              rating: t.rating,
+              priceLines: t.priceLines,
+              availableNow: t.availableNow,
+              verified: t.verified,
+              phone: t.phone,
+              area: t.area,
+              truckType: t.truckType,
+              hours: t.hours,
+              point: t.point,
+              topUntil: plus(t.topUntil, 7));
+        } else {
+          return BuyResult.refunded;
+        }
+      default:
+        return BuyResult.unavailable;
+    }
+    return BuyResult.done;
+  }
+
+  /// Admin: suspend / restore a mechanic or tow page (restore = back to
+  /// what the subscription allows).
+  static Future<bool> setPageSuspended(String kind, String id, String owner, bool on) async {
+    if (!hasSupabase) return true;
+    try {
+      if (kind == 'mechanic') {
+        await sb.from('mechanic_profiles').update({
+          'status': on ? 'suspended' : 'unpaid',
+          if (on) 'online': false,
+        }).eq('id', id);
+      } else {
+        await sb.from('tow_profiles').update({'suspended': on, if (on) 'verified': false}).eq('id', id);
+      }
+      await sb.rpc('billing_apply', params: {'o': owner});
+      return await _log('${kind}_${on ? 'suspend' : 'restore'}', id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Admin: every mechanic / tow page with its subscription.
+  static Future<List<Map<String, dynamic>>> adminPages() async {
+    if (!hasSupabase) return const [];
+    final mechs = await sb.from('mechanic_profiles').select('id,owner,display_name,status,phone,top_until,created_at').order('created_at', ascending: false).limit(200);
+    final tows = await sb.from('tow_profiles').select('id,owner,name,verified,suspended,phone,top_until,created_at').order('created_at', ascending: false).limit(200);
+    final subs = await sb.from('subscriptions').select('owner,kind,status,paid_until,auto_renew,trial,test');
+    final byKey = {for (final s in subs) '${s['owner']}|${s['kind']}': s};
+    return [
+      for (final m in mechs)
+        {
+          'kind': 'mechanic',
+          'id': m['id'],
+          'owner': m['owner'],
+          'name': m['display_name'],
+          'phone': m['phone'],
+          'suspended': m['status'] == 'suspended' || m['status'] == 'rejected',
+          'top': _tn(m['top_until'])?.isAfter(DateTime.now()) == true,
+          'sub': byKey['${m['owner']}|mechanic'],
+        },
+      for (final t in tows)
+        {
+          'kind': 'tow',
+          'id': t['id'],
+          'owner': t['owner'],
+          'name': t['name'],
+          'phone': t['phone'],
+          'suspended': t['suspended'] == true,
+          'top': _tn(t['top_until'])?.isAfter(DateTime.now()) == true,
+          'sub': byKey['${t['owner']}|tow'],
+        },
+    ];
+  }
+
   // ───────────────────────── Marketplace ─────────────────────────
 
   static Listing _listing(Map<String, dynamic> r) => Listing(
@@ -662,9 +889,27 @@ class Repo {
         year: (r['year'] as num?)?.toInt() ?? 0,
         mileage: (r['mileage'] as num?)?.toInt() ?? 0,
         cc: (r['cc'] as num?)?.toInt(),
-        type: (r['type'] as String?) ?? 'moto',
-        vip: r['vip'] == true,
+        // Legacy rows: "electro" was a type before it became the engine.
+        type: switch (r['type'] as String?) { 'electro' => 'scooter', final String t => t, null => 'moto' },
+        engine: r['engine'] == 'electric' || r['type'] == 'electro' ? 'electric' : 'petrol',
+        powerKw: (r['power_kw'] as num?)?.toDouble(),
+        batteryV: (r['battery_v'] as num?)?.toInt(),
+        batteryAh: (r['battery_ah'] as num?)?.toInt(),
+        batteryType: r['battery_type'] as String?,
+        rangeKm: (r['range_km'] as num?)?.toInt(),
+        chargeHours: (r['charge_hours'] as num?)?.toDouble(),
+        chargerIncluded: r['charger_included'] as bool?,
+        fuelSystem: r['fuel_system'] as String?,
+        strokes: (r['strokes'] as num?)?.toInt(),
+        gearbox: r['gearbox'] as String?,
+        powerHp: (r['power_hp'] as num?)?.toInt(),
+        condition: r['condition'] as String?,
+        accident: r['accident'] as bool?,
+        registered: r['registered'] as bool?,
+        vipUntil: _tn(r['vip_until']),
+        bumpedAt: _tn(r['bumped_at']),
         inspected: r['inspected'] == true,
+        blocked: r['blocked'] == true,
         desc: r['description'] as String?,
         phone: r['phone'] as String?,
         color: r['color'] as String?,
@@ -672,15 +917,20 @@ class Repo {
         createdAt: _t(r['created_at']),
       );
 
+  /// Active VIP listings (all of them) + the newest 300 (boosts count as new).
   static Future<List<Listing>> listings() async {
     if (!hasSupabase) return List.of(Demo.listings);
-    final rows = await sb
-        .from('listings')
-        .select()
-        .eq('blocked', false)
-        .order('created_at', ascending: false)
-        .limit(300);
-    return rows.map(_listing).toList();
+    final now = DateTime.now().toUtc().toIso8601String();
+    final res = await Future.wait([
+      sb.from('listings').select().eq('blocked', false).gt('vip_until', now).limit(200),
+      sb.from('listings').select().eq('blocked', false).order('sort_at', ascending: false).limit(300),
+    ]);
+    final byId = <String, Listing>{};
+    for (final r in [...res[0], ...res[1]]) {
+      final l = _listing(r);
+      byId[l.id] = l;
+    }
+    return byId.values.toList();
   }
 
   static Future<bool> saveListing(Listing l, {bool isNew = false}) async {
@@ -696,7 +946,23 @@ class Repo {
         'type': l.type,
         'year': l.year,
         'mileage': l.mileage,
-        'cc': l.cc,
+        'engine': l.engine,
+        // Specs of the other engine are cleared, not left stale.
+        'power_kw': l.electric ? l.powerKw : null,
+        'battery_v': l.electric ? l.batteryV : null,
+        'battery_ah': l.electric ? l.batteryAh : null,
+        'battery_type': l.electric ? l.batteryType : null,
+        'range_km': l.electric ? l.rangeKm : null,
+        'charge_hours': l.electric ? l.chargeHours : null,
+        'charger_included': l.electric ? l.chargerIncluded : null,
+        'cc': l.electric ? null : l.cc,
+        'fuel_system': l.electric ? null : l.fuelSystem,
+        'strokes': l.electric ? null : l.strokes,
+        'gearbox': l.electric ? null : l.gearbox,
+        'power_hp': l.electric ? null : l.powerHp,
+        'condition': l.condition,
+        'accident': l.accident,
+        'registered': l.registered,
         'price_azn': l.priceAzn,
         'city': l.city,
         'description': l.desc,
@@ -705,7 +971,8 @@ class Repo {
         'photos': l.photos,
       };
       if (isNew) {
-        await sb.from('listings').insert(row);
+        // Client id: the "promote" offer right after posting needs it.
+        await sb.from('listings').insert({'id': l.id, ...row});
       } else {
         await sb.from('listings').update(row).eq('id', l.id);
       }
@@ -801,31 +1068,11 @@ class Repo {
 
   static Future<Map<String, int>> adminStats() async {
     if (!hasSupabase) {
-      return {'users': 0, 'sos24': 0, 'orders24': 0, 'online': 0, 'queue': 0, 'complaints': 0};
+      return {'users': 0, 'sos24': 0, 'orders24': 0, 'online': 0, 'paying': 0, 'trial': 0, 'payIssue': 0, 'vip': 0, 'sales30': 0, 'refunds30': 0, 'complaints': 0};
     }
     final res = await sb.rpc('admin_stats');
     final m = Map<String, dynamic>.from(res as Map);
     return m.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0));
-  }
-
-  static Future<List<Map<String, dynamic>>> pendingMechanics() async {
-    if (!hasSupabase) return const [];
-    final rows = await sb
-        .from('mechanic_profiles')
-        .select()
-        .eq('status', 'review')
-        .order('created_at');
-    return List<Map<String, dynamic>>.from(rows);
-  }
-
-  static Future<List<Map<String, dynamic>>> pendingTows() async {
-    if (!hasSupabase) return const [];
-    final rows = await sb
-        .from('tow_profiles')
-        .select()
-        .eq('verified', false)
-        .order('created_at');
-    return List<Map<String, dynamic>>.from(rows);
   }
 
   static Future<bool> _log(String action, String ref) async {
@@ -835,31 +1082,6 @@ class Repo {
           .insert({'admin': myUid, 'action': action, 'ref': ref});
     } catch (_) {}
     return true;
-  }
-
-  static Future<bool> setMechanicStatus(String id, String status,
-      {String? reason}) async {
-    if (!hasSupabase) return true;
-    try {
-      await sb.from('mechanic_profiles').update({
-        'status': status,
-        'status_reason': reason,
-        if (status != 'approved') 'online': false,
-      }).eq('id', id);
-      return await _log('mechanic_$status', id);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> setTowVerified(String id, bool v) async {
-    if (!hasSupabase) return true;
-    try {
-      await sb.from('tow_profiles').update({'verified': v}).eq('id', id);
-      return await _log(v ? 'tow_verify' : 'tow_unverify', id);
-    } catch (_) {
-      return false;
-    }
   }
 
   static Future<List<AppUser>> users(String q) async {
@@ -905,14 +1127,17 @@ class Repo {
     return rows.map(_listing).toList();
   }
 
+  /// [vip]: true = 7 days of VIP from now (support / goodwill), false = off.
   static Future<bool> moderateListing(String id, {bool? blocked, bool? vip, bool? inspected}) async {
     if (!hasSupabase) return true;
     try {
-      await sb.from('listings').update({
+      final rows = await sb.from('listings').update({
         if (blocked != null) 'blocked': blocked,
-        if (vip != null) 'vip': vip,
+        if (vip != null) 'vip_until': vip ? DateTime.now().toUtc().add(const Duration(days: 7)).toIso8601String() : null,
         if (inspected != null) 'inspected': inspected,
-      }).eq('id', id);
+      }).eq('id', id).select('id');
+      // RLS turns a disallowed update into "0 rows" rather than an error.
+      if (rows.isEmpty) return false;
       return await _log('listing_moderate', id);
     } catch (_) {
       return false;

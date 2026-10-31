@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- YoldashMoto: map tiles + GPS + SOS alerts + crash detection -->
+    <!-- YoldashMoto: Google Maps + GPS + SOS alerts + crash detection -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -42,6 +42,10 @@
         </activity>
         <!-- Don't delete the meta-data below.
               This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <!-- Google Maps SDK key (GOOGLE_MAPS_ANDROID_KEY, see build.gradle.kts). -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${googleMapsKey}" />
         <!-- FCM: alerts use the max-importance channel created on first start. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"

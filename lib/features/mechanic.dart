@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
@@ -133,9 +132,7 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
           const SizedBox(height: YmSpace.xl),
           Text(l.t('whereAreYou'), style: context.text.labelMedium),
           const SizedBox(height: 8),
-          PinPicker(initial: here ?? bakuCenter, onChanged: (p) => pin = p),
-          const SizedBox(height: 6),
-          Text(l.t('dragMapHint'), style: context.text.bodySmall),
+          PinPicker(initial: here, onChanged: (p) => pin = p),
           const SizedBox(height: YmSpace.lg),
           YmField(hint: l.t('landmarkHint'), ctrl: landmark, maxLength: 150, prefix: const Icon(Icons.place_outlined, size: 20)),
           const SizedBox(height: YmSpace.md),
@@ -381,12 +378,12 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
           child: YmMap(
             center: m?.point ?? o.point ?? bakuCenter,
             zoom: 14,
-            layers: [
-              if (_route != null) PolylineLayer(polylines: [Polyline(points: _route!.points, strokeWidth: 4, color: YmColors.accent)]),
-              MarkerLayer(markers: [
-                if (o.point != null) Marker(point: o.point!, width: 48, height: 48, child: const MePuck()),
-                if (m?.point != null) Marker(point: m!.point!, width: 44, height: 44, child: const ProviderPin(icon: Icons.two_wheeler_rounded, selected: true)),
-              ]),
+            polylines: [
+              if (_route != null) YmPolyline(id: 'route', points: _route!.points, color: YmColors.accent),
+            ],
+            markers: [
+              if (o.point != null) YmMarker(id: 'me', point: o.point!, look: 'me', pin: const MePuck(), size: const Size(44, 44)),
+              if (m?.point != null) YmMarker(id: 'provider', point: m!.point!, look: 'provider', pin: const ProviderPin(), z: 1),
             ],
           ),
         ),
@@ -846,13 +843,17 @@ class _JobState extends ConsumerState<JobScreen> {
         if (j.point != null)
           SizedBox(
             height: 220,
-            child: YmMap(center: j.point!, zoom: 14, layers: [
-              if (route != null) PolylineLayer(polylines: [Polyline(points: route!.points, strokeWidth: 4, color: YmColors.accent)]),
-              MarkerLayer(markers: [
-                Marker(point: j.point!, width: 44, height: 44, child: const DestPin()),
-                if (me != null) Marker(point: me, width: 48, height: 48, child: const MePuck()),
-              ]),
-            ]),
+            child: YmMap(
+              center: j.point!,
+              zoom: 14,
+              polylines: [
+                if (route != null) YmPolyline(id: 'route', points: route!.points, color: YmColors.accent),
+              ],
+              markers: [
+                YmMarker(id: 'dest', point: j.point!, look: 'dest', pin: const DestPin(), size: const Size(44, 44), anchor: destAnchor),
+                if (me != null) YmMarker(id: 'me', point: me, look: 'me', pin: const MePuck(), size: const Size(44, 44), z: 1),
+              ],
+            ),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.xl, YmSpace.page, YmSpace.xl),
