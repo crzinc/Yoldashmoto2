@@ -298,11 +298,13 @@ class Backend {
   static String _cut(String s, int max) => s.length <= max ? s : s.substring(0, max);
 
   /// "I'm coming" on someone else's SOS — atomic + idempotent server-side.
-  /// true = joined, false = SOS no longer open, null = network error.
-  static Future<bool?> respondToSos(String sosId) async {
-    if (!hasSupabase) return true;
+  /// 'ok' = joined, 'closed' = SOS no longer open, 'taken' = another
+  /// mechanic / tow is already coming, null = network error.
+  static Future<String?> respondToSos(String sosId) async {
+    if (!hasSupabase) return 'ok';
     try {
-      return await sb.rpc('respond_to_sos', params: {'s': sosId}) == true;
+      final r = await sb.rpc('sos_respond', params: {'s': sosId});
+      return r is String ? r : 'closed';
     } catch (e, st) {
       if (errorCode(e) != 'errNetwork') reportError(e, st, 'respondToSos');
       return null;

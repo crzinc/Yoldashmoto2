@@ -11,6 +11,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'chat.dart' show ChatList, supportInboxProvider;
 import 'garage_history_profile.dart' show endSession;
 import 'marketplace.dart' show fmtPrice;
 
@@ -29,7 +30,7 @@ class _AdminState extends ConsumerState<AdminScreen> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final tabs = ['dash', 'pages', 'users', 'listings', 'complaints', 'settings'];
+    final tabs = ['dash', 'support', 'pages', 'users', 'listings', 'complaints', 'settings'];
     return Scaffold(
       appBar: AppBar(
         title: Text(l.t('adminPanel')),
@@ -49,6 +50,10 @@ class _AdminState extends ConsumerState<AdminScreen> {
         const SizedBox(height: YmSpace.sm),
         Expanded(
           child: switch (tab) {
+            'support' => RefreshIndicator(
+                onRefresh: () async => ref.invalidate(supportInboxProvider),
+                child: ChatList(provider: supportInboxProvider, empty: l.t('noSupportChats'), support: true),
+              ),
             'pages' => const _Pages(),
             'users' => const _Users(),
             'listings' => const _Listings(),

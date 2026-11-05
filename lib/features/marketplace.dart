@@ -15,6 +15,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show showPromoteListing;
+import 'chat.dart' show openChat;
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -91,6 +92,43 @@ class _MarketState extends ConsumerState<MarketScreen> {
   String q = '';
   bool favOnly = false;
 
+  /// Year of manufacture range (null = no limit).
+  int? yearFrom, yearTo;
+
+  Future<void> _pickYears() async {
+    final l = ref.read(l10nProvider);
+    final from = TextEditingController(text: yearFrom?.toString() ?? '');
+    final to = TextEditingController(text: yearTo?.toString() ?? '');
+    final digits = [FilteringTextInputFormatter.digitsOnly];
+    final res = await showDialog<(int?, int?)>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.t('yearMade')),
+        content: Row(children: [
+          Expanded(child: YmField(label: l.t('yearFrom'), hint: '$minListingYear', ctrl: from, keyboard: TextInputType.number, formatters: digits, maxLength: 4)),
+          const SizedBox(width: 10),
+          Expanded(child: YmField(label: l.t('yearTo'), hint: '${maxListingYear()}', ctrl: to, keyboard: TextInputType.number, formatters: digits, maxLength: 4)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, (null, null)), child: Text(l.t('reset'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, (int.tryParse(from.text), int.tryParse(to.text))),
+              child: Text(l.t('apply'))),
+        ],
+      ),
+    );
+    from.dispose();
+    to.dispose();
+    if (res == null || !mounted) return;
+    int? clamp(int? y) => y?.clamp(minListingYear, maxListingYear());
+    var (a, b) = (clamp(res.$1), clamp(res.$2));
+    if (a != null && b != null && a > b) (a, b) = (b, a);
+    setState(() {
+      yearFrom = a;
+      yearTo = b;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
@@ -102,6 +140,8 @@ class _MarketState extends ConsumerState<MarketScreen> {
     if (engine != 'all') list = list.where((e) => e.engine == engine).toList();
     if (q.isNotEmpty) list = list.where((e) => e.title.toLowerCase().contains(q.toLowerCase())).toList();
     if (favOnly) list = list.where((e) => favs.contains(e.id)).toList();
+    if (yearFrom != null) list = list.where((e) => e.year >= yearFrom!).toList();
+    if (yearTo != null) list = list.where((e) => e.year <= yearTo!).toList();
     list.sort((a, b) => switch (sort) {
           'cheap' => a.priceAzn.compareTo(b.priceAzn),
           'exp' => b.priceAzn.compareTo(a.priceAzn),
@@ -158,6 +198,13 @@ class _MarketState extends ConsumerState<MarketScreen> {
               selected: engine == g,
               onTap: () => setState(() => engine = engine == g ? 'all' : g),
             ),
+          YmChip(
+            label: yearFrom == null && yearTo == null
+                ? '📅 ${l.t('yearMade')}'
+                : '📅 ${yearFrom ?? minListingYear}–${yearTo ?? maxListingYear()}',
+            selected: yearFrom != null || yearTo != null,
+            onTap: _pickYears,
+          ),
         ]),
       ]),
       children: [
@@ -185,6 +232,10 @@ class _MarketState extends ConsumerState<MarketScreen> {
     );
   }
 }
+
+/// Year of manufacture limits (form + filter); next year's models are on sale.
+const minListingYear = 1950;
+int maxListingYear() => DateTime.now().year + 1;
 
 /// Demo `.lcard`.
 class ListingCard extends ConsumerWidget {
@@ -370,10 +421,18 @@ class ListingSheet extends ConsumerWidget {
         ])
       else
         Row(children: [
-          Expanded(child: YmBtn(e.phone == null ? l.t('noPhone') : l.t('call'), block: true, onTap: e.phone == null ? null : () => callPhone(e.phone))),
+          Expanded(
+            child: YmBtn(l.t('writeSeller'), block: true, kind: YmBtnKind.accent,
+                onTap: () => openChat(context, ref, 'listing', refId: e.id, title: e.title)),
+          ),
+          if (e.phone != null) ...[
+            const SizedBox(width: 8),
+            YmBtn(l.t('call'), onTap: () => callPhone(e.phone)),
+          ],
           const SizedBox(width: 8),
           YmBtn(fav ? l.t('faved') : l.t('addFav'), kind: YmBtnKind.ghost, onTap: () => toggleFavorite(ref, e.id)),
         ]),
+      _Comments(listing: e, mine: mine),
       if (!mine)
         Center(
           child: TextButton(
@@ -387,6 +446,136 @@ class ListingSheet extends ConsumerWidget {
             child: Text(l.t('report'), style: TextStyle(color: p.muted, fontSize: 13)),
           ),
         ),
+    ]);
+  }
+}
+
+/// Public questions under a listing. The seller (and admins) may remove any
+/// comment, everyone their own.
+class _Comments extends ConsumerStatefulWidget {
+  final Listing listing;
+  final bool mine;
+  const _Comments({required this.listing, required this.mine});
+  @override
+  ConsumerState<_Comments> createState() => _CommentsState();
+}
+
+class _CommentsState extends ConsumerState<_Comments> {
+  final input = TextEditingController();
+  List<ListingComment>? list;
+  bool failed = false, sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final c = await Repo.listingComments(widget.listing.id);
+      if (mounted) {
+        setState(() {
+          list = c;
+          failed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> _send() async {
+    final text = input.text.trim();
+    if (text.isEmpty || sending) return;
+    setState(() => sending = true);
+    final err = await Repo.addComment(widget.listing.id, text);
+    if (!mounted) return;
+    setState(() => sending = false);
+    if (err != null) return ymToast(context, ref.read(l10nProvider).t(err));
+    input.clear();
+    FocusScope.of(context).unfocus();
+    await _load();
+  }
+
+  Future<void> _delete(ListingComment c) async {
+    final l = ref.read(l10nProvider);
+    final ok = await ymConfirm(context,
+        title: l.t('deleteComment'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
+    if (!ok) return;
+    final done = await Repo.deleteComment(widget.listing.id, c.id);
+    if (!mounted) return;
+    if (!done) return ymToast(context, l.t('errNetwork'));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final admin = ref.watch(sessionProvider).isAdmin;
+    final items = list;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      YmLbl(items == null || items.isEmpty ? l.t('comments') : '${l.t('comments')} · ${items.length}'),
+      const SizedBox(height: 6),
+      if (items == null)
+        failed
+            ? TextButton(onPressed: _load, child: Text(l.t('retry')))
+            : const Padding(padding: EdgeInsets.all(12), child: Center(child: YmSpinner()))
+      else if (items.isEmpty)
+        Text(l.t('noComments'), style: TextStyle(fontSize: 13, color: p.muted))
+      else
+        for (final c in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              YmAvatar(c.authorName ?? '?', radius: 15),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text.rich(TextSpan(children: [
+                    TextSpan(text: c.authorName ?? '—', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                    if (c.authorId != null && c.authorId == widget.listing.sellerId)
+                      TextSpan(text: '  · ${l.t('seller')}', style: TextStyle(fontSize: 12, color: p.accent)),
+                    TextSpan(text: '  ${l.ago(c.at)}', style: TextStyle(fontSize: 12, color: p.muted)),
+                  ])),
+                  const SizedBox(height: 2),
+                  Text(c.text, style: const TextStyle(fontSize: 14.5, height: 1.3)),
+                ]),
+              ),
+              if (widget.mine || admin || (c.authorId != null && c.authorId == myUid))
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: l.t('delete'),
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
+                  onPressed: () => _delete(c),
+                ),
+            ]),
+          ),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: input,
+            minLines: 1,
+            maxLines: 4,
+            maxLength: 1000,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(hintText: l.t('listingCommentHint'), counterText: ''),
+          ),
+        ),
+        IconButton(
+          onPressed: sending ? null : _send,
+          tooltip: l.t('send'),
+          icon: sending ? const YmSpinner() : Icon(Icons.send_rounded, color: p.accent),
+        ),
+      ]),
     ]);
   }
 }
@@ -638,7 +827,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     if (title.text.trim().isEmpty) return ymToast(context, l.t('needTitle'));
     if (pr == null || pr <= 0) return ymToast(context, l.t('needPrice'));
     final y = int.tryParse(year.text);
-    if (y == null || y < 1950 || y > DateTime.now().year + 1) return ymToast(context, l.t('errYear'));
+    if (y == null || y < minListingYear || y > maxListingYear()) return ymToast(context, l.t('errYear'));
     if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
     final missing = _missingSpec(l);
     if (missing != null) return ymToast(context, l.f('needField', {'f': missing}));

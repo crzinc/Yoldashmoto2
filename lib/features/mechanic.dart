@@ -18,6 +18,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'chat.dart' show openChat;
 import 'home_map.dart' show setMechOnline;
 import 'directory_tow.dart' show MasterForm;
 import 'sos.dart' show PinPicker;
@@ -421,7 +422,16 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
                     '★ ${m.rating.toStringAsFixed(1)}',
                     if (m.ordersDone > 0) l.n('ordersDone', m.ordersDone),
                   ].join(' · '),
-                  trailing: m.phone == null ? null : YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    YmRoundAction(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        tooltip: l.t('chat'),
+                        onTap: () => openChat(context, ref, 'order', refId: o.id, title: m.name)),
+                    if (m.phone != null) ...[
+                      const SizedBox(width: 6),
+                      YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+                    ],
+                  ]),
                   onTap: () => context.push('/mechanic/${m.id}'),
                 ),
               ]),
@@ -891,7 +901,16 @@ class _JobState extends ConsumerState<JobScreen> {
                 leading: YmAvatar(rider?.name ?? '?', radius: 20),
                 title: rider?.name ?? l.t('rider'),
                 subtitle: rider?.phone == null ? l.t('noPhone') : fmtPhone(rider?.phone),
-                trailing: rider?.phone == null ? null : YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(rider?.phone)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  YmRoundAction(
+                      icon: Icons.chat_bubble_outline_rounded,
+                      tooltip: l.t('chat'),
+                      onTap: () => openChat(context, ref, 'order', refId: j.id, title: rider?.name ?? l.t('rider'))),
+                  if (rider?.phone != null) ...[
+                    const SizedBox(width: 6),
+                    YmRoundAction(icon: Icons.call_rounded, onTap: () => callPhone(rider?.phone)),
+                  ],
+                ]),
               ),
               if (j.point != null) YmRow(icon: Icons.map_outlined, title: 'Google Maps', onTap: () => openNav(j.point!)),
               if (j.point != null) YmRow(icon: Icons.navigation_outlined, title: 'Waze', onTap: () => openNav(j.point!, waze: true)),

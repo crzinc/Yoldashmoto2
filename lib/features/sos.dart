@@ -22,6 +22,7 @@ import '../core/store.dart';
 import '../core/telemetry.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'chat.dart' show openChat;
 import 'directory_tow.dart' show servicesFilterProvider, showTowListSheet;
 
 // ═════════════════════════ Entry points ═════════════════════════
@@ -234,7 +235,8 @@ class SosFormSheet extends ConsumerStatefulWidget {
 }
 
 class _SosFormState extends ConsumerState<SosFormSheet> {
-  String? type;
+  /// Picked problems, in tap order (the first is the main one).
+  final List<String> types = [];
   bool canMove = true;
   LatLng? pin;
   String? address;
@@ -286,7 +288,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
 
   Future<void> _send() async {
     final l = ref.read(l10nProvider);
-    if (type == null) {
+    if (types.isEmpty) {
       ymToast(context, l.t('pickType'));
       return;
     }
@@ -318,9 +320,9 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
         unawaited(Backend.updateProfile({'phone': p}));
       }
     }
-    final ids = [type!];
+    final ids = [...types];
     final text = note.text.trim();
-    final moves = canMove && type != 'accident';
+    final moves = canMove && !ids.contains('accident');
     final id = nid();
     var queued = false;
     if (hasSupabase) {
@@ -344,7 +346,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
     ref.read(mySosProvider.notifier).state = SosEvent(
       id: id,
       senderId: myUid,
-      problemId: type!,
+      problemId: ids.first,
       problemIds: ids,
       point: point,
       createdAt: DateTime.now(),
@@ -352,7 +354,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       landmark: address,
       canMove: moves,
     );
-    await loudPush(ref, l.t('sosSent'), queued ? l.t('sosQueued') : l.sosType(type!), route: '/sos/track');
+    await loudPush(ref, l.t('sosSent'), queued ? l.t('sosQueued') : ids.map(l.sosType).join(', '), route: '/sos/track');
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     _closeSheet(context, widget.asPage);
@@ -373,6 +375,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
         onAddress: (a) => address = a,
       ),
       Text(l.f('radiusNotice', {'km': radius.toStringAsFixed(0)}), style: TextStyle(fontSize: 13, color: p.muted)),
+      YmLbl(l.t('pickTypesHint')),
       GridView.count(
         crossAxisCount: 2,
         shrinkWrap: true,
@@ -385,12 +388,12 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
             _TypeTile(
               emoji: L10n.sosEmoji(id),
               label: l.sosType(id),
-              selected: type == id,
-              onTap: () => setState(() => type = id),
+              selected: types.contains(id),
+              onTap: () => setState(() => types.contains(id) ? types.remove(id) : types.add(id)),
             ),
         ],
       ),
-      if (type == 'accident')
+      if (types.contains('accident'))
         YmBtn(l.t('callAmbulance'), kind: YmBtnKind.ghost, block: true, emoji: '🚑', onTap: () => callPhone('103'))
       else
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -519,7 +522,7 @@ class _MySosState extends ConsumerState<MySosSheet> {
     final svc = L10n.sosService(s.problemId);
     final names = responders.map((e) => e.name).join(', ');
     return YmSheetBody(children: [
-      Text('${L10n.sosEmoji(s.problemId)} ${l.sosType(s.problemId)}',
+      Text('${L10n.sosEmoji(s.problemId)} ${s.allProblems.map(l.sosType).join(', ')}',
           style: context.text.headlineSmall?.copyWith(color: p.sos)),
       YmKv([
         (
@@ -535,11 +538,23 @@ class _MySosState extends ConsumerState<MySosSheet> {
           names.isNotEmpty ? names : (s.responders > 0 ? l.n('respondersComing', s.responders) : l.t('awaiting'))
         ),
       ]),
-      for (final r in responders.where((e) => e.phone != null))
+      for (final r in responders)
         YmCard(padding: const EdgeInsets.fromLTRB(14, 8, 8, 8), children: [
           Row(children: [
-            Expanded(child: Text(r.name, style: const TextStyle(fontWeight: FontWeight.w700))),
-            YmBtn(l.t('call'), small: true, onTap: () => callPhone(r.phone)),
+            Expanded(
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: r.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (r.kind == 'mechanic' || r.kind == 'tow')
+                  TextSpan(text: '  · ${l.t('helper_${r.kind}')}', style: TextStyle(color: p.muted, fontSize: 13)),
+              ])),
+            ),
+            if (r.id != null)
+              YmBtn(l.t('chat'), small: true, kind: YmBtnKind.ghost,
+                  onTap: () => openChat(context, ref, 'sos', refId: s.id, other: r.id, title: r.name)),
+            if (r.phone != null) ...[
+              const SizedBox(width: 6),
+              YmBtn(l.t('call'), small: true, onTap: () => callPhone(r.phone)),
+            ],
           ]),
         ]),
       YmBtn(l.t('nearTows'), kind: YmBtnKind.blue, block: true, onTap: () {
@@ -592,6 +607,9 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
   /// first load still running), so it is fetched by id.
   bool fetching = false;
 
+  /// Another mechanic / tow is already on the way (not for me any more).
+  bool taken = false;
+
   @override
   void initState() {
     super.initState();
@@ -603,8 +621,11 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
     setState(() => fetching = true);
     try {
       final s = await Repo.sosById(widget.id, hereOf(ref));
+      if (!mounted) return;
+      final kind = helperKindOf(ref.read(myMechProvider).valueOrNull, ref.read(myTowProvider).valueOrNull);
+      taken = s != null && s.open && s.takenFor(kind, myUid);
       // Into the feed: realtime keeps it up to date from now on.
-      if (s != null && s.open && mounted) ref.read(sosFeedProvider.notifier).upsert(s);
+      if (s != null && s.open && !taken) ref.read(sosFeedProvider.notifier).upsert(s);
     } catch (_) {}
     if (mounted) setState(() => fetching = false);
   }
@@ -617,12 +638,12 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
   Future<void> _go(SosEvent s) async {
     final l = ref.read(l10nProvider);
     setState(() => busy = true);
-    final ok = await Backend.respondToSos(s.id);
+    final r = await Backend.respondToSos(s.id);
     if (!mounted) return;
     setState(() => busy = false);
-    if (ok != true) {
-      if (ok == false) ref.read(sosFeedProvider.notifier).remove(s.id);
-      ymToast(context, l.t(ok == false ? 'sosClosedBody' : 'errNetwork'));
+    if (r != 'ok') {
+      if (r != null) ref.read(sosFeedProvider.notifier).remove(s.id);
+      ymToast(context, l.t(switch (r) { 'taken' => 'sosTakenBody', 'closed' => 'sosClosedBody', _ => 'errNetwork' }));
       return;
     }
     HapticFeedback.mediumImpact();
@@ -666,15 +687,15 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
     }
     if (s == null) {
       return YmSheetBody(children: [
-        Text(l.t('sosClosed'), style: context.text.headlineSmall),
-        Text(l.t('sosClosedBody'), style: TextStyle(color: p.muted)),
+        Text(l.t(taken ? 'sosTaken' : 'sosClosed'), style: context.text.headlineSmall),
+        Text(l.t(taken ? 'sosTakenBody' : 'sosClosedBody'), style: TextStyle(color: p.muted)),
         YmBtn(l.t('close'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
       ]);
     }
     final iGo = ref.watch(respondedSosProvider).contains(s.id);
     final svc = L10n.sosService(s.problemId);
     return YmSheetBody(children: [
-      Text('${L10n.sosEmoji(s.problemId)} ${l.sosType(s.problemId)}',
+      Text('${L10n.sosEmoji(s.problemId)} ${s.allProblems.map(l.sosType).join(', ')}',
           style: context.text.headlineSmall?.copyWith(color: p.sos)),
       YmKv([
         (l.t('riderLbl'), sender?.name),
@@ -705,6 +726,9 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
         YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, small: true, onTap: () => openNav(s.point, waze: true)),
         YmBtn('Google Maps', kind: YmBtnKind.ghost, small: true, onTap: () => openNav(s.point)),
         if (iGo && sender?.phone != null) YmBtn(l.t('call'), small: true, onTap: () => callPhone(sender!.phone)),
+        if (iGo)
+          YmBtn(l.t('chat'), small: true,
+              onTap: () => openChat(context, ref, 'sos', refId: s.id, title: sender?.name ?? l.t('riderLbl'))),
       ]),
       YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.problemName(svc)}' : ''), kind: YmBtnKind.ghost, block: true,
           onTap: () {

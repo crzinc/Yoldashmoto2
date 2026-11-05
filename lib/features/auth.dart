@@ -113,17 +113,6 @@ class WelcomeScreen extends ConsumerWidget {
                 kind: YmBtnKind.light,
                 block: true,
                 onTap: () => context.push('/login')),
-            const SizedBox(height: 6),
-            Center(
-              child: TextButton.icon(
-                onPressed: () => context.push('/admin-login'),
-                icon: const Icon(Icons.admin_panel_settings_outlined,
-                    size: 18, color: YmColors.welcomeMuted),
-                label: Text(l.t('adminLogin'),
-                    style: const TextStyle(
-                        fontSize: 13.5, color: YmColors.welcomeMuted)),
-              ),
-            ),
           ]),
         ),
       ),
@@ -221,10 +210,10 @@ class _AuthPage extends StatelessWidget {
 void _back(BuildContext context) =>
     context.canPop() ? context.pop() : context.go('/welcome');
 
+/// One entrance for everyone: accounts with is_admin also get the admin
+/// panel (map button + profile row).
 class LoginScreen extends ConsumerStatefulWidget {
-  /// Admin entrance: only accounts with is_admin get in, straight to /admin.
-  final bool admin;
-  const LoginScreen({super.key, this.admin = false});
+  const LoginScreen({super.key});
   @override
   ConsumerState<LoginScreen> createState() => _LoginState();
 }
@@ -249,11 +238,6 @@ class _LoginState extends ConsumerState<LoginScreen> {
     setState(() => busy = true);
     try {
       final row = await Backend.signIn(login.text, password.text);
-      if (widget.admin && row?['is_admin'] != true) {
-        await Backend.signOut();
-        if (mounted) ymToast(context, l.t('notAdmin'));
-        return;
-      }
       if (row?['blocked'] == true) {
         await Backend.signOut();
         if (mounted) ymToast(context, l.t('errBlocked'));
@@ -264,7 +248,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
       if (mounted) {
         ymToast(context,
             l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
-        context.go(widget.admin ? '/admin' : '/map');
+        context.go('/map');
       }
     } catch (e) {
       if (mounted) ymToast(context, l.t(errorCode(e)));
@@ -277,8 +261,8 @@ class _LoginState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     return _AuthPage(onBack: () => _back(context), children: [
-      YmH1(widget.admin ? l.t('adminLogin') : l.t('login')),
-      Text(widget.admin ? l.t('adminLoginSub') : l.t('loginSub'),
+      YmH1(l.t('login')),
+      Text(l.t('loginSub'),
           style: TextStyle(color: context.muted, fontSize: 15)),
       AutofillGroup(
         child: Column(children: [
@@ -302,34 +286,32 @@ class _LoginState extends ConsumerState<LoginScreen> {
           block: true,
           busy: busy,
           onTap: busy ? null : _login),
-      if (!widget.admin)
-        Center(
-          child: TextButton(
-            onPressed: () => ymAlert(context,
-                title: l.t('forgotPassword'),
-                body: l.t('resetBySupport'),
-                ok: l.t('ok')),
-            child: Text(l.t('forgotPassword'),
-                style: TextStyle(color: context.muted, fontSize: 14)),
-          ),
+      Center(
+        child: TextButton(
+          onPressed: () => ymAlert(context,
+              title: l.t('forgotPassword'),
+              body: l.t('resetBySupport'),
+              ok: l.t('ok')),
+          child: Text(l.t('forgotPassword'),
+              style: TextStyle(color: context.muted, fontSize: 14)),
         ),
+      ),
       if (!hasSupabase) YmNote(l.t('demoMode')),
       const Spacer(),
-      if (!widget.admin)
-        Center(
-          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text('${l.t('noAccountQ')} ',
-                style: TextStyle(fontSize: 13, color: context.muted)),
-            GestureDetector(
-              onTap: () => context.pushReplacement('/signup'),
-              child: Text(l.t('registerLink'),
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      decoration: TextDecoration.underline)),
-            ),
-          ]),
-        ),
+      Center(
+        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('${l.t('noAccountQ')} ',
+              style: TextStyle(fontSize: 13, color: context.muted)),
+          GestureDetector(
+            onTap: () => context.pushReplacement('/signup'),
+            child: Text(l.t('registerLink'),
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    decoration: TextDecoration.underline)),
+          ),
+        ]),
+      ),
     ]);
   }
 }

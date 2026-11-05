@@ -17,6 +17,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show PageTopCard, SubscriptionTile, openPlaySubscriptions;
+import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 
 const appVersion = '1.0.0';
@@ -111,6 +112,7 @@ class ProfileScreen extends ConsumerWidget {
           YmRow(icon: Icons.two_wheeler_outlined, title: l.t('garage'), onTap: () => context.push('/garage')),
           YmRow(icon: Icons.sell_outlined, title: l.t('myListings'), onTap: () => context.push('/my-listings')),
           YmRow(icon: Icons.history_rounded, title: l.t('activity'), onTap: () => context.push('/activity')),
+          YmRow(icon: Icons.chat_bubble_outline_rounded, title: l.t('messages'), onTap: () => context.push('/chats')),
           YmRow(icon: Icons.notifications_none_rounded, title: l.t('notifs'), onTap: () => context.push('/notifs')),
           YmRow(
             icon: Icons.contact_phone_outlined,
@@ -133,6 +135,11 @@ class ProfileScreen extends ConsumerWidget {
           ),
           if (hasSupabase)
             YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
+          YmRow(
+              icon: Icons.support_agent_rounded,
+              title: l.t('support'),
+              subtitle: l.t('supportSub'),
+              onTap: () => openChat(context, ref, 'support', title: l.t('support'))),
           YmRow(icon: Icons.description_outlined, title: l.t('terms'), onTap: () => context.push('/terms')),
           if (sess.isAdmin) YmRow(icon: Icons.admin_panel_settings_outlined, title: l.t('adminPanel'), onTap: () => context.push('/admin')),
         ]),

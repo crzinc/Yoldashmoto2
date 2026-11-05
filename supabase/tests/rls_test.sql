@@ -258,6 +258,91 @@ select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
 select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$insert into device_tokens(token,user_id) values ('t1','b0000000-0000-0000-0000-00000000000b')$$) is not null, 'cannot register token for others');
 
+-- v8: one mechanic + one tow per SOS
+select set_config('ym.trusted', '1', true);
+update mechanic_profiles set status = 'approved' where owner = 'b0000000-0000-0000-0000-00000000000b';
+insert into mechanic_profiles(owner,kind,status) values ('c0000000-0000-0000-0000-00000000000c','mobile','approved');
+update tow_profiles set verified = true, suspended = false where owner = 'a0000000-0000-0000-0000-00000000000a';
+update listings set blocked = false where id = '1a000000-0000-0000-0000-000000000001';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into sos_events(id,sender,problem_id,problem_ids,geom) values ('5d000000-0000-0000-0000-000000000001', auth.uid(),'tire','{tire,chain}','SRID=4326;POINT(49.86 40.40)')$$) is null, 'dave sos');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select sos_respond('5d000000-0000-0000-0000-000000000001')$$) = 'ok', 'first mechanic takes the sos');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select sos_respond('5d000000-0000-0000-0000-000000000001')$$) = 'taken', 'second mechanic is turned away');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select respond_to_sos('5d000000-0000-0000-0000-000000000001')$$) = 'false', 'old rpc follows the same rule');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select sos_respond('5d000000-0000-0000-0000-000000000001')$$) = 'ok', 'tow takes its own slot');
+select pg_temp.ok((select mech_taken = 'b0000000-0000-0000-0000-00000000000b' and tow_taken = 'a0000000-0000-0000-0000-00000000000a' from sos_events where id = '5d000000-0000-0000-0000-000000000001'), 'slots recorded');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select mech_taken::text from nearby_sos(40.40, 49.86, 5) where id = '5d000000-0000-0000-0000-000000000001'$$) = 'b0000000-0000-0000-0000-00000000000b', 'feed tells other mechanics');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$update sos_events set mech_taken = null where id = '5d000000-0000-0000-0000-000000000001'$$) like '%forbidden%', 'sender cannot free a slot');
+
+-- v8: chats
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select open_chat('sos', '5d000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b')::text$$)
+  = pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select open_chat('sos', '5d000000-0000-0000-0000-000000000001')::text$$), 'sos chat: both sides reach one chat');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d', $$select open_chat('sos', '5d000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-00000000000d')$$) like '%forbidden%', 'sender needs a real responder');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$insert into chat_messages(chat,sender,text) select id, auth.uid(), 'Еду, 5 минут' from chats where kind = 'sos'$$) is null, 'responder writes');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select count(*) from chat_messages$$) = '1', 'sender reads the message');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select count(*) from chat_messages$$) = '0', 'outsider reads nothing');
+select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c',
+  $$insert into chat_messages(chat,sender,text) select id, auth.uid(), 'x' from chats where kind = 'sos'$$) is null, 'outsider insert sees no chat');
+select pg_temp.ok((select count(*) from chat_messages) = 1, 'outsider cannot post');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into chat_messages(chat,sender,text) select id, 'b0000000-0000-0000-0000-00000000000b', 'fake' from chats where kind = 'sos'$$) is not null, 'cannot post as someone else');
+select pg_temp.ok((select last_text = 'Еду, 5 минут' and last_sender = 'b0000000-0000-0000-0000-00000000000b' from chats where kind = 'sos'), 'chat preview updated');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select peer_name from my_chats()$$) = 'Bob', 'my chats show the peer');
+select pg_temp.ok((select count(*) from net.calls where body->>'table' = 'chat_messages') = 1, 'message webhook');
+
+-- leaving frees the slot for the next mechanic
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$delete from sos_responders where sos = '5d000000-0000-0000-0000-000000000001' and rider = auth.uid()$$) is null, 'mechanic leaves');
+select pg_temp.ok((select mech_taken is null from sos_events where id = '5d000000-0000-0000-0000-000000000001'), 'slot freed');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select sos_respond('5d000000-0000-0000-0000-000000000001')$$) = 'ok', 'next mechanic takes it');
+
+-- support + listing chats
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d', $$select open_chat('support')$$) is null, 'support chat opened');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into chat_messages(chat,sender,text) select id, auth.uid(), 'Помогите' from chats where kind = 'support'$$) is null, 'support message');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select open_chat('support')::text$$)
+  = (select id::text from chats where kind = 'support' and a = 'd0000000-0000-0000-0000-00000000000d'), 'one support chat per user');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select count(*) from my_chats(true)$$) = '0', 'support inbox is admin-only');
+select set_config('ym.trusted', '1', true);
+update profiles set is_admin = true where name = 'Carl';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select peer_name from my_chats(true)$$) = 'D', 'admin sees the support inbox');
+select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c',
+  $$insert into chat_messages(chat,sender,text) select id, auth.uid(), 'Слушаем' from chats where kind = 'support'$$) is null, 'admin answers');
+select set_config('ym.trusted', '1', true);
+update profiles set is_admin = false where name = 'Carl';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select open_chat('listing', '1a000000-0000-0000-0000-000000000001')$$) is null, 'buyer writes to the seller');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$select open_chat('listing', '1a000000-0000-0000-0000-000000000001')$$) like '%forbidden%', 'no chat with yourself');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select open_chat('order', '0a000000-0000-0000-0000-000000000099')$$) like '%forbidden%', 'order chat needs the order');
+
+-- orders: taken reaches other mechanics
+select set_config('ym.trusted', '1', true);
+insert into mechanic_orders(id,rider,problem_id,geom,status) values
+  ('0a000000-0000-0000-0000-000000000077','d0000000-0000-0000-0000-00000000000d','tire','SRID=4326;POINT(49.86 40.40)','searching');
+update mechanic_orders set status = 'accepted', mechanic = (select id from mechanic_profiles where owner = 'c0000000-0000-0000-0000-00000000000c')
+ where id = '0a000000-0000-0000-0000-000000000077';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select count(*) from orders_taken where id = '0a000000-0000-0000-0000-000000000077'$$) = '1', 'mechanics learn the order is taken');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select count(*) from orders_taken$$) = '0', 'riders do not');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select open_chat('order', '0a000000-0000-0000-0000-000000000077')::text$$)
+  = pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select open_chat('order', '0a000000-0000-0000-0000-000000000077')::text$$), 'order chat rider ↔ mechanic');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select open_chat('order', '0a000000-0000-0000-0000-000000000077')$$) like '%forbidden%', 'other mechanic cannot join');
+
+-- listing comments
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$insert into listing_comments(listing,author,text) values ('1a000000-0000-0000-0000-000000000001', auth.uid(), 'Торг уместен?')$$) is null, 'comment posted');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select author_name from listing_comments_of('1a000000-0000-0000-0000-000000000001')$$) = 'Bob', 'comments with author names');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into listing_comments(listing,author,text) values ('1a000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-00000000000b', 'fake')$$) is not null, 'cannot comment as someone else');
+select pg_temp.try_as('d0000000-0000-0000-0000-00000000000d', $$delete from listing_comments$$);
+select pg_temp.ok((select count(*) from listing_comments) = 1, 'others cannot delete comments');
+select pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$delete from listing_comments$$);
+select pg_temp.ok((select count(*) from listing_comments) = 0, 'seller removes comments');
+
 -- housekeeping
 select public.expire_stale();
 rollback;

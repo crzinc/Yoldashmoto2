@@ -200,7 +200,7 @@ class SosFeedN extends StateNotifier<List<SosEvent>> {
         _again = false;
         final me = ref.read(coarseLocationProvider);
         final km = ref.read(settingsProvider).sosRadiusKm;
-        state = await Repo.nearbySos(me, km);
+        state = (await Repo.nearbySos(me, km)).where((e) => !_takenForMe(e)).toList();
       } while (_again);
     } catch (_) {
       // keep last known list
@@ -209,9 +209,12 @@ class SosFeedN extends StateNotifier<List<SosEvent>> {
     }
   }
 
+  /// Another mechanic / tow is already on the way: not for me any more.
+  bool _takenForMe(SosEvent e) => e.takenFor(helperKind(ref), myUid);
+
   void upsert(SosEvent e) {
     final i = state.indexWhere((x) => x.id == e.id);
-    if (!e.open) {
+    if (!e.open || _takenForMe(e)) {
       state = state.where((x) => x.id != e.id).toList();
     } else if (i < 0) {
       state = [e, ...state].take(100).toList();
@@ -232,6 +235,16 @@ class SosFeedN extends StateNotifier<List<SosEvent>> {
   }
 
   void remove(String id) => state = state.where((e) => e.id != id).toList();
+}
+
+/// How I come to an SOS: 'mechanic' (approved page), 'tow' (public page)
+/// or null (rider). The server decides the same way (helper_kind).
+String? helperKind(Ref ref) => helperKindOf(ref.read(myMechProvider).valueOrNull, ref.read(myTowProvider).valueOrNull);
+
+String? helperKindOf(MechProfile? mp, TowInfo? t) {
+  if (mp?.approved == true) return 'mechanic';
+  if (t != null && t.verified && !t.suspended) return 'tow';
+  return null;
 }
 
 final sosFeedProvider =

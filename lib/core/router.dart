@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../features/admin.dart';
 import '../features/billing.dart';
+import '../features/chat.dart';
 import '../features/auth.dart';
 import '../features/directory_tow.dart';
 import '../features/garage_history_profile.dart';
@@ -25,7 +26,7 @@ class SessionRefresh extends ValueNotifier<Session> {
   SessionRefresh(super.value);
 }
 
-const _publicRoutes = ['/welcome', '/login', '/admin-login', '/signup', '/terms'];
+const _publicRoutes = ['/welcome', '/login', '/signup', '/terms'];
 const tabRoutes = ['/map', '/masters', '/tow', '/market', '/profile'];
 
 final rootNavKey = GlobalKey<NavigatorState>();
@@ -39,7 +40,6 @@ GoRouter buildRouter(SessionRefresh refresh) {
       final s = refresh.value;
       final loc = state.uri.path;
       if (!s.loggedIn && !_publicRoutes.contains(loc)) return '/welcome';
-      if (s.loggedIn && loc == '/admin-login') return s.isAdmin ? '/admin' : '/map';
       if (s.loggedIn && ['/welcome', '/login', '/signup'].contains(loc)) return '/map';
       // Client-side convenience only — RLS is the real guard.
       if ((loc == '/admin' || loc.startsWith('/admin/')) && !s.isAdmin) return '/map';
@@ -50,7 +50,6 @@ GoRouter buildRouter(SessionRefresh refresh) {
     routes: [
       GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
-      GoRoute(path: '/admin-login', builder: (_, __) => const LoginScreen(admin: true)),
       GoRoute(path: '/signup', builder: (_, __) => const SignupScreen()),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       StatefulShellRoute.indexedStack(
@@ -83,6 +82,13 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),
       GoRoute(path: '/listing/:id', builder: (_, st) => ListingDetailScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
+      GoRoute(path: '/chats', builder: (_, __) => const ChatsScreen()),
+      GoRoute(
+          path: '/chat/:id',
+          builder: (ctx, st) => Consumer(
+              builder: (_, ref, __) => ChatScreen(
+                  id: st.pathParameters['id']!,
+                  title: st.uri.queryParameters['t'] ?? ref.read(l10nProvider).t('chat')))),
       GoRoute(
           path: '/billing/:kind',
           redirect: (_, st) => const ['mechanic', 'tow'].contains(st.pathParameters['kind']) ? null : '/map',

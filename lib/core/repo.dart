@@ -167,6 +167,8 @@ class Repo {
           ? (r['dist_km'] as num).toDouble()
           : kmBetween(me, p),
       photos: _strs(r['photos']),
+      mechTaken: r['mech_taken'] as String?,
+      towTaken: r['tow_taken'] as String?,
     );
   }
 
@@ -222,7 +224,8 @@ class Repo {
           await sb.rpc('sos_responders_list', params: {'s': sosId}) as List;
       return [
         for (final r in rows)
-          Contact('${(r as Map)['name'] ?? '—'}', r['phone'] as String?)
+          Contact('${(r as Map)['name'] ?? '—'}', r['phone'] as String?,
+              id: r['id'] as String?, kind: r['kind'] as String?)
       ];
     } catch (_) {
       return const [];
@@ -1031,6 +1034,135 @@ class Repo {
             .eq('user_id', uid);
       }
     } catch (_) {}
+  }
+
+  // ───────────────────────── Chats ─────────────────────────
+
+  static final _demoChats = <String, List<ChatMsg>>{};
+
+  /// Finds or creates a chat (server checks the two people are linked).
+  /// [kind]: sos | order | listing | support. Null when not allowed / offline.
+  static Future<String?> openChat(String kind, {String? ref, String? other}) async {
+    if (!hasSupabase) return 'demo-$kind-${ref ?? ''}-${other ?? ''}';
+    try {
+      final id = await sb.rpc('open_chat', params: {'k': kind, 'ref': ref, 'other': other});
+      return id as String?;
+    } catch (e, st) {
+      if (errorCode(e) != 'errNetwork') reportError(e, st, 'openChat');
+      return null;
+    }
+  }
+
+  /// My conversations, newest first; [supportInbox]: every user's support
+  /// chat (admins).
+  static Future<List<ChatThread>> myChats({bool supportInbox = false}) async {
+    if (!hasSupabase) return const [];
+    final rows = await sb.rpc('my_chats', params: {'support_inbox': supportInbox}) as List;
+    return [
+      for (final r in rows.cast<Map>())
+        ChatThread(
+          id: r['id'] as String,
+          kind: r['kind'] as String,
+          refId: r['ref_id'] as String?,
+          peerId: r['peer'] as String?,
+          peerName: r['peer_name'] as String?,
+          lastText: r['last_text'] as String?,
+          lastSender: r['last_sender'] as String?,
+          lastAt: _t(r['last_at']),
+        )
+    ];
+  }
+
+  static ChatMsg msgFromRow(Map<String, dynamic> r) => ChatMsg(
+        id: (r['id'] as num).toInt(),
+        chatId: r['chat'] as String,
+        text: '${r['text'] ?? ''}',
+        senderId: r['sender'] as String?,
+        at: _t(r['created_at']),
+      );
+
+  /// Last 200 messages, oldest first.
+  static Future<List<ChatMsg>> chatMessages(String chatId) async {
+    if (!hasSupabase) return [...?_demoChats[chatId]];
+    final rows = await sb
+        .from('chat_messages')
+        .select()
+        .eq('chat', chatId)
+        .order('id', ascending: false)
+        .limit(200);
+    return rows.reversed.map(msgFromRow).toList();
+  }
+
+  /// Null on success, else an l10n error key.
+  static Future<String?> sendMessage(String chatId, String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return null;
+    final body = t.length > 2000 ? t.substring(0, 2000) : t;
+    if (!hasSupabase) {
+      final list = _demoChats.putIfAbsent(chatId, () => []);
+      list.add(ChatMsg(id: list.length + 1, chatId: chatId, text: body, senderId: myUid, at: DateTime.now()));
+      return null;
+    }
+    try {
+      await sb.from('chat_messages').insert({'chat': chatId, 'sender': myUid, 'text': body});
+      return null;
+    } catch (e, st) {
+      final code = errorCode(e);
+      if (code == 'errGeneric') reportError(e, st, 'sendMessage');
+      return code;
+    }
+  }
+
+  // ───────────────────────── Listing comments ─────────────────────────
+
+  static final _demoComments = <String, List<ListingComment>>{};
+
+  static Future<List<ListingComment>> listingComments(String listingId) async {
+    if (!hasSupabase) return [...?_demoComments[listingId]];
+    final rows = await sb.rpc('listing_comments_of', params: {'l': listingId}) as List;
+    return [
+      for (final r in rows.cast<Map>())
+        ListingComment(
+          id: r['id'] as String,
+          text: '${r['text'] ?? ''}',
+          authorId: r['author'] as String?,
+          authorName: r['author_name'] as String?,
+          at: _t(r['created_at']),
+        )
+    ];
+  }
+
+  /// Null on success, else an l10n error key.
+  static Future<String?> addComment(String listingId, String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return null;
+    final body = t.length > 1000 ? t.substring(0, 1000) : t;
+    if (!hasSupabase) {
+      _demoComments.putIfAbsent(listingId, () => []).add(
+          ListingComment(id: nid(), text: body, authorId: myUid, authorName: 'Me', at: DateTime.now()));
+      return null;
+    }
+    try {
+      await sb.from('listing_comments').insert({'listing': listingId, 'author': myUid, 'text': body});
+      return null;
+    } catch (e, st) {
+      final code = errorCode(e);
+      if (code == 'errGeneric') reportError(e, st, 'addComment');
+      return code;
+    }
+  }
+
+  static Future<bool> deleteComment(String listingId, String id) async {
+    if (!hasSupabase) {
+      _demoComments[listingId]?.removeWhere((c) => c.id == id);
+      return true;
+    }
+    try {
+      final rows = await sb.from('listing_comments').delete().eq('id', id).select('id');
+      return rows.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   // ───────────────────────── Activity ─────────────────────────

@@ -35,7 +35,7 @@ void main() {
     });
   }
 
-  testWidgets('admin entrance opens the admin sign-in screen', (tester) async {
+  testWidgets('welcome has no separate admin entrance', (tester) async {
     const l = L10n('ru');
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
@@ -45,10 +45,8 @@ void main() {
       child: const YoldashApp(),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(l.t('adminLogin')));
-    await tester.pumpAndSettle();
-    expect(find.text(l.t('adminLoginSub')), findsOneWidget);
-    expect(find.text(l.t('forgotPassword')), findsNothing);
+    expect(find.text(l.t('login')), findsOneWidget);
+    expect(find.text(l.t('adminLogin')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

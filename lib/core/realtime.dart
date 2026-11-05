@@ -159,6 +159,12 @@ class LiveSync {
             schema: 'public',
             table: 'mechanic_orders',
             callback: _onOrderUpdate)
+        // Someone took an order: other mechanics cannot see that update (RLS).
+        ..onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'orders_taken',
+            callback: _onOrderTaken)
         ..subscribe();
     } catch (_) {}
   }
@@ -218,6 +224,15 @@ class LiveSync {
         unawaited(loudPushRef(ref, l.t('helpComing'), l.t('helpComingBody'),
             route: '/sos/track'));
       }
+    } catch (_) {}
+  }
+
+  void _onOrderTaken(PostgresChangePayload p) {
+    try {
+      final id = p.newRecord['id'] as String?;
+      if (id == null || ref.read(activeJobProvider)?.id == id) return;
+      final open = ref.read(openOrdersProvider).valueOrNull ?? const <MechOrder>[];
+      if (open.any((o) => o.id == id)) ref.invalidate(openOrdersProvider);
     } catch (_) {}
   }
 

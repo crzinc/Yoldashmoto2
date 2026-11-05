@@ -693,7 +693,9 @@ create policy "orders select open for mechanics" on mechanic_orders for select u
 
 -- ---------- RPCs ----------
 -- Open SOS within km of a point (last 12 h), with responder counts.
-create or replace function public.nearby_sos(lat double precision, lng double precision, km double precision)
+-- (v8 redefines it with more columns: drop first so re-runs can change the row type.)
+drop function if exists public.nearby_sos(double precision, double precision, double precision);
+create function public.nearby_sos(lat double precision, lng double precision, km double precision)
 returns table (
   id uuid, sender uuid, problem_id text, problem_ids text[], comment text, landmark text,
   can_move boolean, photos text[], status text, created_at timestamptz,
@@ -795,7 +797,8 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Responders of MY SOS (names + phones), for the sender only.
-create or replace function public.sos_responders_list(s uuid)
+drop function if exists public.sos_responders_list(uuid);
+create function public.sos_responders_list(s uuid)
 returns table (name text, phone text, created_at timestamptz)
 language sql stable security definer set search_path = public as $$
   select p.name, p.phone, r.created_at
@@ -1890,3 +1893,388 @@ begin
     end loop;
   end if;
 end $$;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v8 · one mechanic + one tow per SOS, instant "order taken", chats
+--      (SOS / order / listing / support), listing comments
+-- ═══════════════════════════════════════════════════════════════════════
+
+-- ---------- SOS: a single mechanic and a single tow truck ----------
+-- Riders may all come; a mechanic (approved page) or tow operator (public
+-- page) takes the slot of its kind, and the SOS leaves the feed of the others.
+alter table sos_events add column if not exists mech_taken uuid references profiles(id) on delete set null;
+alter table sos_events add column if not exists tow_taken uuid references profiles(id) on delete set null;
+alter table sos_responders add column if not exists kind text not null default 'rider';
+alter table sos_responders drop constraint if exists sos_responders_kind_chk;
+alter table sos_responders add constraint sos_responders_kind_chk check (kind in ('rider','mechanic','tow'));
+
+create or replace function public.guard_sos() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    if (select count(*) from sos_events
+        where sender = new.sender and created_at > now() - interval '1 hour') >= 5 then
+      raise exception 'rate_limit: too many SOS';
+    end if;
+    new.status := 'active';
+    new.created_at := now();
+    new.closed_at := null;
+    new.mech_taken := null;
+    new.tow_taken := null;
+    -- One open SOS per rider: a new one (e.g. crash) supersedes the old.
+    perform set_config('ym.trusted', '1', true);
+    update sos_events set status = 'expired', closed_at = now()
+     where sender = new.sender and status in ('active','responded','escalated');
+    perform set_config('ym.trusted', '', true);
+    return new;
+  end if;
+  if new.sender is distinct from old.sender or new.geom is distinct from old.geom
+     or new.created_at is distinct from old.created_at
+     or new.status is distinct from old.status or new.auto is distinct from old.auto
+     or new.mech_taken is distinct from old.mech_taken or new.tow_taken is distinct from old.tow_taken then
+    raise exception 'forbidden: use close_sos';
+  end if;
+  return new;
+end $$;
+
+-- What the caller comes as: 'mechanic' (approved page), 'tow' (public page), 'rider'.
+create or replace function public.helper_kind() returns text
+language sql stable security definer set search_path = public as $$
+  select case
+    when exists (select 1 from mechanic_profiles where owner = auth.uid() and status = 'approved') then 'mechanic'
+    when exists (select 1 from tow_profiles where owner = auth.uid() and verified and not suspended) then 'tow'
+    else 'rider' end;
+$$;
+
+-- 'ok' | 'closed' | 'taken' (another mechanic / tow is already coming).
+create or replace function public.sos_respond(s uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare k text := public.helper_kind(); taken uuid;
+begin
+  if auth.uid() is null or not public.is_not_blocked() then return 'closed'; end if;
+  select case k when 'mechanic' then mech_taken when 'tow' then tow_taken end into taken
+    from sos_events
+   where id = s and status in ('active','responded','escalated') and sender is distinct from auth.uid()
+   for update;
+  if not found then return 'closed'; end if;
+  if taken is not null and taken <> auth.uid() then return 'taken'; end if;
+  perform set_config('ym.trusted', '1', true);
+  insert into sos_responders(sos, rider, kind) values (s, auth.uid(), k)
+  on conflict (sos, rider) do update set kind = excluded.kind;
+  update sos_events set status = case when status = 'active' then 'responded' else status end,
+         mech_taken = case when k = 'mechanic' then auth.uid() else mech_taken end,
+         tow_taken = case when k = 'tow' then auth.uid() else tow_taken end,
+         updated_at = now()
+   where id = s;
+  perform set_config('ym.trusted', '', true);
+  return 'ok';
+end $$;
+
+-- Older apps call respond_to_sos: same rules, boolean answer.
+create or replace function public.respond_to_sos(s uuid) returns boolean
+language sql security definer set search_path = public as $$
+  select public.sos_respond(s) = 'ok';
+$$;
+
+-- "Can't come" frees the slot for the next mechanic / tow.
+create or replace function public.sos_responder_left() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('ym.trusted', '1', true);
+  update sos_events set mech_taken = null, updated_at = now() where id = old.sos and mech_taken = old.rider;
+  update sos_events set tow_taken = null, updated_at = now() where id = old.sos and tow_taken = old.rider;
+  perform set_config('ym.trusted', '', true);
+  return null;
+end $$;
+drop trigger if exists trg_sos_responder_left on sos_responders;
+create trigger trg_sos_responder_left after delete on sos_responders
+  for each row execute function public.sos_responder_left();
+
+drop function if exists public.nearby_sos(double precision, double precision, double precision);
+create function public.nearby_sos(lat double precision, lng double precision, km double precision)
+returns table (
+  id uuid, sender uuid, problem_id text, problem_ids text[], comment text, landmark text,
+  can_move boolean, photos text[], status text, created_at timestamptz,
+  lat double precision, lng double precision, dist_km double precision, responders int,
+  mech_taken uuid, tow_taken uuid)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.sender, s.problem_id, s.problem_ids, s.comment, s.landmark,
+         s.can_move, s.photos, s.status, s.created_at,
+         st_y(s.geom::geometry), st_x(s.geom::geometry),
+         st_distance(s.geom, st_setsrid(st_makepoint(lng, lat), 4326)::geography) / 1000.0,
+         (select count(*)::int from sos_responders r where r.sos = s.id),
+         s.mech_taken, s.tow_taken
+  from sos_events s
+  where auth.role() = 'authenticated'
+    and s.status in ('active','responded','escalated')
+    and s.created_at > now() - interval '12 hours'
+    and s.sender is distinct from auth.uid()
+    and st_dwithin(s.geom, st_setsrid(st_makepoint(lng, lat), 4326)::geography, least(km, 50) * 1000)
+  order by s.created_at desc
+  limit 100;
+$$;
+
+-- Responders of MY SOS, now with who they are (chat + mechanic / tow badge).
+drop function if exists public.sos_responders_list(uuid);
+create function public.sos_responders_list(s uuid)
+returns table (id uuid, name text, phone text, kind text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.name, p.phone, r.kind, r.created_at
+  from sos_responders r
+  join sos_events e on e.id = r.sos
+  join profiles p on p.id = r.rider
+  where r.sos = s and e.sender = auth.uid()
+  order by r.created_at;
+$$;
+
+-- ---------- orders: "taken" reaches every mechanic at once ----------
+-- A claimed order is invisible to other mechanics (RLS), so Realtime never
+-- tells them; this tiny table does.
+create table if not exists orders_taken (
+  id uuid primary key, at timestamptz not null default now()
+);
+alter table orders_taken enable row level security;
+drop policy if exists "orders taken mechanics" on orders_taken;
+create policy "orders taken mechanics" on orders_taken for select using (
+  exists (select 1 from mechanic_profiles mp where mp.owner = auth.uid() and mp.status = 'approved'));
+
+create or replace function public.order_taken_mark() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if old.status = 'searching' and new.status is distinct from 'searching' then
+    insert into orders_taken(id) values (new.id) on conflict (id) do update set at = now();
+    delete from orders_taken where at < now() - interval '1 day';
+  end if;
+  return null;
+end $$;
+drop trigger if exists trg_order_taken on mechanic_orders;
+create trigger trg_order_taken after update on mechanic_orders
+  for each row execute function public.order_taken_mark();
+
+-- ---------- chats ----------
+-- kind: sos (sender ↔ responder) · order (rider ↔ mechanic) ·
+-- listing (buyer ↔ seller) · support (user ↔ admins, b is null).
+create table if not exists chats (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('sos','order','listing','support')),
+  ref_id uuid,
+  a uuid not null references profiles(id) on delete cascade,
+  b uuid references profiles(id) on delete cascade,
+  last_text text, last_at timestamptz not null default now(), last_sender uuid,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists chats_pair_uq on chats
+  (kind, coalesce(ref_id, '00000000-0000-0000-0000-000000000000'::uuid), a,
+   coalesce(b, '00000000-0000-0000-0000-000000000000'::uuid));
+create index if not exists chats_a_idx on chats (a, last_at desc);
+create index if not exists chats_b_idx on chats (b, last_at desc);
+create index if not exists chats_support_idx on chats (last_at desc) where kind = 'support';
+
+create table if not exists chat_messages (
+  id bigint generated always as identity primary key,
+  chat uuid not null references chats(id) on delete cascade,
+  sender uuid references profiles(id) on delete set null,
+  text text not null check (char_length(text) between 1 and 2000),
+  created_at timestamptz not null default now()
+);
+create index if not exists chat_messages_chat_idx on chat_messages (chat, id desc);
+
+create or replace function public.is_chat_member(c uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from chats where id = c
+                 and (auth.uid() in (a, b) or (kind = 'support' and public.is_admin())));
+$$;
+revoke execute on function public.is_chat_member(uuid) from public;
+grant execute on function public.is_chat_member(uuid) to anon, authenticated, service_role;
+
+alter table chats enable row level security;
+alter table chat_messages enable row level security;
+drop policy if exists "chats members read" on chats;
+create policy "chats members read" on chats for select using (public.is_chat_member(id));
+drop policy if exists "chat messages read" on chat_messages;
+create policy "chat messages read" on chat_messages for select using (public.is_chat_member(chat));
+drop policy if exists "chat messages send" on chat_messages;
+create policy "chat messages send" on chat_messages for insert with check (
+  sender = auth.uid() and public.is_not_blocked() and public.is_chat_member(chat));
+
+create or replace function public.guard_chat_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select count(*) from chat_messages
+      where sender = new.sender and created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'rate_limit: too many messages';
+  end if;
+  new.created_at := now();
+  update chats set last_text = left(new.text, 120), last_at = now(), last_sender = new.sender
+   where id = new.chat;
+  return new;
+end $$;
+drop trigger if exists trg_chat_message_guard on chat_messages;
+create trigger trg_chat_message_guard before insert on chat_messages
+  for each row execute function public.guard_chat_message();
+
+-- Finds or creates the chat; checks that the two people really are linked.
+-- [other]: for the SOS sender, which responder to talk to.
+create or replace function public.open_chat(k text, ref uuid default null, other uuid default null)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); peer uuid; x uuid; y uuid; cid uuid;
+begin
+  if me is null or not public.is_not_blocked() then raise exception 'forbidden'; end if;
+  if k = 'support' then
+    peer := null;
+  elsif k = 'sos' then
+    if exists (select 1 from sos_events where id = ref and sender = me) then
+      if not exists (select 1 from sos_responders where sos = ref and rider = other) then
+        raise exception 'forbidden';
+      end if;
+      peer := other;
+    elsif exists (select 1 from sos_responders where sos = ref and rider = me) then
+      select sender into peer from sos_events where id = ref;
+    end if;
+  elsif k = 'order' then
+    select case when o.rider = me then mp.owner when mp.owner = me then o.rider end into peer
+      from mechanic_orders o join mechanic_profiles mp on mp.id = o.mechanic
+     where o.id = ref;
+  elsif k = 'listing' then
+    select seller into peer from listings
+     where id = ref and seller <> me and not blocked and not public.is_blocked_user(seller);
+  else
+    raise exception 'bad kind';
+  end if;
+  if k <> 'support' and (peer is null or peer = me) then raise exception 'forbidden'; end if;
+  -- Listing: a = buyer, b = seller. Others: ordered pair (either side opens it).
+  if k = 'listing' or k = 'support' then x := me; y := peer;
+  else x := least(me, peer); y := greatest(me, peer); end if;
+  select id into cid from chats
+   where kind = k and coalesce(ref_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                    = coalesce(ref, '00000000-0000-0000-0000-000000000000'::uuid)
+     and a = x and b is not distinct from y;
+  if cid is null then
+    insert into chats(kind, ref_id, a, b) values (k, case when k = 'support' then null else ref end, x, y)
+    on conflict do nothing returning id into cid;
+    if cid is null then
+      select id into cid from chats
+       where kind = k and coalesce(ref_id, '00000000-0000-0000-0000-000000000000'::uuid)
+                        = coalesce(case when k = 'support' then null else ref end, '00000000-0000-0000-0000-000000000000'::uuid)
+         and a = x and b is not distinct from y;
+    end if;
+  end if;
+  return cid;
+end $$;
+
+-- My chats (support chats of everyone for admins with all=true), with the peer's name.
+create or replace function public.my_chats(support_inbox boolean default false)
+returns table (id uuid, kind text, ref_id uuid, peer uuid, peer_name text,
+               last_text text, last_at timestamptz, last_sender uuid)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.kind, c.ref_id,
+         case when c.kind = 'support' and support_inbox then c.a
+              when c.a = auth.uid() then c.b else c.a end,
+         case when c.kind = 'support' and support_inbox then pa.name
+              when c.a = auth.uid() then pb.name else pa.name end,
+         c.last_text, c.last_at, c.last_sender
+  from chats c
+  left join profiles pa on pa.id = c.a
+  left join profiles pb on pb.id = c.b
+  where (case when support_inbox then c.kind = 'support' and public.is_admin()
+              else auth.uid() in (c.a, c.b) end)
+    and (c.last_sender is not null or c.kind = 'support' and not support_inbox)
+  order by c.last_at desc
+  limit 200;
+$$;
+
+-- ---------- listing comments (public questions under an ad) ----------
+create table if not exists listing_comments (
+  id uuid primary key default gen_random_uuid(),
+  listing uuid not null references listings(id) on delete cascade,
+  author uuid references profiles(id) on delete set null,
+  text text not null check (char_length(text) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+create index if not exists listing_comments_idx on listing_comments (listing, created_at);
+alter table listing_comments enable row level security;
+drop policy if exists "listing comments read" on listing_comments;
+create policy "listing comments read" on listing_comments for select using (
+  exists (select 1 from listings l where l.id = listing) and not public.is_blocked_user(author));
+drop policy if exists "listing comments write" on listing_comments;
+create policy "listing comments write" on listing_comments for insert with check (
+  author = auth.uid() and public.is_not_blocked()
+  and exists (select 1 from listings l where l.id = listing and not l.blocked));
+drop policy if exists "listing comments delete" on listing_comments;
+create policy "listing comments delete" on listing_comments for delete using (
+  author = auth.uid() or public.is_admin()
+  or exists (select 1 from listings l where l.id = listing and l.seller = auth.uid()));
+
+create or replace function public.guard_listing_comment() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select count(*) from listing_comments
+      where author = new.author and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'rate_limit: too many comments';
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists trg_listing_comment_guard on listing_comments;
+create trigger trg_listing_comment_guard before insert on listing_comments
+  for each row execute function public.guard_listing_comment();
+
+-- Comments with author names (profiles are private).
+create or replace function public.listing_comments_of(l uuid)
+returns table (id uuid, author uuid, author_name text, text text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.author, p.name, c.text, c.created_at
+  from listing_comments c
+  join listings li on li.id = c.listing
+  left join profiles p on p.id = c.author
+  where c.listing = l
+    and ((not li.blocked and not public.is_blocked_user(li.seller)) or li.seller = auth.uid() or public.is_admin())
+    and not public.is_blocked_user(c.author)
+  order by c.created_at
+  limit 300;
+$$;
+
+-- ---------- push for new messages / comments ----------
+drop trigger if exists trg_notify_chat on chat_messages;
+create trigger trg_notify_chat after insert on chat_messages
+  for each row execute function public.ym_notify();
+drop trigger if exists trg_notify_comment on listing_comments;
+create trigger trg_notify_comment after insert on listing_comments
+  for each row execute function public.ym_notify();
+
+-- Realtime for the new tables.
+do $$
+declare t text;
+begin
+  foreach t in array array['chat_messages','orders_taken'] loop
+    if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+       and not exists (select 1 from pg_publication_tables
+                       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+
+-- Privileges of the v8 functions.
+revoke execute on function public.helper_kind() from public, anon;
+grant execute on function public.helper_kind() to authenticated;
+revoke execute on function public.sos_respond(uuid) from public, anon;
+grant execute on function public.sos_respond(uuid) to authenticated;
+revoke execute on function public.respond_to_sos(uuid) from public, anon;
+grant execute on function public.respond_to_sos(uuid) to authenticated;
+revoke execute on function public.nearby_sos(double precision, double precision, double precision) from public, anon;
+grant execute on function public.nearby_sos(double precision, double precision, double precision) to authenticated;
+revoke execute on function public.sos_responders_list(uuid) from public, anon;
+grant execute on function public.sos_responders_list(uuid) to authenticated;
+revoke execute on function public.open_chat(text, uuid, uuid) from public, anon;
+grant execute on function public.open_chat(text, uuid, uuid) to authenticated;
+revoke execute on function public.my_chats(boolean) from public, anon;
+grant execute on function public.my_chats(boolean) to authenticated;
+revoke execute on function public.listing_comments_of(uuid) from public;
+grant execute on function public.listing_comments_of(uuid) to anon, authenticated;
+revoke execute on function public.sos_responder_left() from public, anon, authenticated;
+revoke execute on function public.order_taken_mark() from public, anon, authenticated;
+revoke execute on function public.guard_chat_message() from public, anon, authenticated;
+revoke execute on function public.guard_listing_comment() from public, anon, authenticated;

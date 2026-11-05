@@ -1,7 +1,8 @@
 // YoldashMoto · Edge Function: notify
 // Called by the ym_notify() DB trigger (pg_net) on:
 //   sos_events INSERT/status UPDATE, sos_responders INSERT,
-//   mechanic_orders INSERT/status UPDATE.
+//   mechanic_orders INSERT/status UPDATE, chat_messages INSERT,
+//   listing_comments INSERT.
 // Wakes up devices with FCM (works when the app is closed) and sends crash
 // SMS to emergency contacts.
 //
@@ -34,6 +35,8 @@ const T: Record<string, Record<Lang, string>> = {
   st_inProgress: { az: 'Təmir başladı', ru: 'Ремонт начат', en: 'Repair started' },
   st_completed: { az: 'İş bitdi — təsdiqləyin', ru: 'Работа выполнена — подтвердите', en: 'Work done — please confirm' },
   st_noMechanic: { az: 'Usta tapılmadı', ru: 'Мастер не найден', en: 'No mechanic found' },
+  support: { az: 'Dəstək', ru: 'Поддержка', en: 'Support' },
+  newComment: { az: 'Elanınıza yeni şərh', ru: 'Новый комментарий к объявлению', en: 'New comment on your ad' },
   st_searching: { az: 'Usta imtina etdi, yenisini axtarırıq', ru: 'Мастер отказался, ищем другого', en: 'The mechanic dropped out, searching again' },
 };
 
@@ -104,7 +107,7 @@ async function onSosInsert(db: SupabaseClient, p: Payload) {
   const { data: targets } = await db.rpc('sos_push_targets', { s: r.id });
   await fanout(db, (targets ?? []) as Target[], (t, l) => ({
     title: tr(auto ? 'crashNearby' : 'sosNearby', l),
-    body: [problem(r.problem_id, l), t.dist_km != null ? km(Number(t.dist_km)) : null].filter(Boolean).join(' · '),
+    body: [((r.problem_ids as string[] | null)?.length ? (r.problem_ids as string[]) : [r.problem_id]).map((x) => problem(x, l)).join(', '), t.dist_km != null ? km(Number(t.dist_km)) : null].filter(Boolean).join(' · '),
     route: `/sos/view/${r.id}`,
     urgent: true,
   }));
@@ -180,6 +183,46 @@ async function onOrderUpdate(db: SupabaseClient, p: Payload) {
   }
 }
 
+const cut = (v: unknown, n: number) => { const t = String(v ?? ''); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+
+/** New chat message → the other side (support: user → every admin, admin → user). */
+async function onChatMessage(db: SupabaseClient, p: Payload) {
+  const m = p.record;
+  const { data: c } = await db.from('chats').select('id,kind,a,b').eq('id', m.chat).maybeSingle();
+  if (!c) return;
+  let users: string[];
+  if (c.kind === 'support') {
+    if (m.sender === c.a) {
+      const { data } = await db.from('profiles').select('id').eq('is_admin', true);
+      users = (data ?? []).map((r) => r.id as string);
+    } else {
+      users = [c.a as string];
+    }
+  } else {
+    users = [c.a, c.b].filter((u) => u && u !== m.sender) as string[];
+  }
+  users = users.filter((u) => u !== m.sender);
+  if (!users.length) return;
+  const { data: from } = await db.from('profiles').select('name').eq('id', m.sender).maybeSingle();
+  const targets = await langsOf(db, users);
+  await fanout(db, targets, (_t, l) => ({
+    title: c.kind === 'support' && m.sender !== c.a ? tr('support', l) : String(from?.name ?? 'YoldashMoto'),
+    body: cut(m.text, 120),
+    route: `/chat/${c.id}`,
+  }));
+}
+
+/** Comment under an ad → the seller. */
+async function onListingComment(db: SupabaseClient, p: Payload) {
+  const r = p.record;
+  const { data: li } = await db.from('listings').select('seller').eq('id', r.listing).maybeSingle();
+  if (!li?.seller || li.seller === r.author) return;
+  const targets = await langsOf(db, [li.seller as string]);
+  await fanout(db, targets, (_t, l) => ({
+    title: tr('newComment', l), body: cut(r.text, 120), route: `/listing/${r.listing}`,
+  }));
+}
+
 Deno.serve(async (req) => {
   const secret = Deno.env.get('NOTIFY_SECRET');
   if (req.method !== 'POST' || !secret || req.headers.get('x-ym-secret') !== secret) {
@@ -201,6 +244,8 @@ Deno.serve(async (req) => {
     else if (p.table === 'sos_responders' && p.op === 'INSERT') await onResponder(db, p);
     else if (p.table === 'mechanic_orders' && p.op === 'INSERT') await onOrderInsert(db, p);
     else if (p.table === 'mechanic_orders' && p.op === 'UPDATE') await onOrderUpdate(db, p);
+    else if (p.table === 'chat_messages' && p.op === 'INSERT') await onChatMessage(db, p);
+    else if (p.table === 'listing_comments' && p.op === 'INSERT') await onListingComment(db, p);
     return Response.json({ ok: true });
   } catch (e) {
     console.error('notify failed', p.table, p.op, e);

@@ -163,7 +163,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               _Banner(
                 mine: true,
                 color: p.sos,
-                title: l.f('youCalledHelp', {'type': l.sosType(mySos.problemId)}),
+                title: l.f('youCalledHelp', {'type': mySos.allProblems.map(l.sosType).join(', ')}),
                 sub: mySos.responders > 0 ? l.n('respondersComing', mySos.responders) : l.t('waitingReply'),
                 action: (l.t('more'), () => showMySos(context)),
               ),
@@ -183,7 +183,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               const SizedBox(height: 8),
               _Banner(
                 color: p.sos,
-                title: '${L10n.sosEmoji(s.problemId)} ${l.sosType(s.problemId)}',
+                title: '${L10n.sosEmoji(s.problemId)} ${s.allProblems.map(l.sosType).join(', ')}',
                 sub: [
                   fmtKm(s.distKm ?? 0),
                   l.ago(s.createdAt),

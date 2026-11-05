@@ -87,6 +87,9 @@ class SosEvent {
   final int responders;
   final double? distKm;
   final List<String> photos;
+
+  /// The one mechanic / tow operator coming (others no longer see it).
+  final String? mechTaken, towTaken;
   const SosEvent({
     required this.id,
     required this.problemId,
@@ -101,11 +104,19 @@ class SosEvent {
     this.responders = 0,
     this.distKm,
     this.photos = const [],
+    this.mechTaken,
+    this.towTaken,
   });
 
   /// All selected problems (fallback to legacy single problemId).
   List<String> get allProblems =>
       problemIds.isEmpty ? [problemId] : problemIds;
+
+  /// Taken by another helper of [kind] ('mechanic' | 'tow'; null = rider).
+  bool takenFor(String? kind, String? me) {
+    final who = switch (kind) { 'mechanic' => mechTaken, 'tow' => towTaken, _ => null };
+    return who != null && who != me;
+  }
 
   bool get open =>
       status == SosStatus.active || status == SosStatus.responded;
@@ -125,6 +136,8 @@ class SosEvent {
         responders: responders ?? this.responders,
         distKm: distKm ?? this.distKm,
         photos: photos,
+        mechTaken: mechTaken,
+        towTaken: towTaken,
       );
 }
 
@@ -410,7 +423,44 @@ class MechOrder {
 class Contact {
   final String name;
   final String? phone;
-  const Contact(this.name, this.phone);
+
+  /// Profile id and how they come (SOS responders: rider | mechanic | tow).
+  final String? id, kind;
+  const Contact(this.name, this.phone, {this.id, this.kind});
+}
+
+/// A conversation: sos (sender ↔ helper), order (rider ↔ mechanic),
+/// listing (buyer ↔ seller), support (user ↔ admins).
+class ChatThread {
+  final String id, kind;
+  final String? refId, peerId, peerName, lastText, lastSender;
+  final DateTime lastAt;
+  const ChatThread({
+    required this.id,
+    required this.kind,
+    this.refId,
+    this.peerId,
+    this.peerName,
+    this.lastText,
+    this.lastSender,
+    required this.lastAt,
+  });
+}
+
+class ChatMsg {
+  final int id;
+  final String chatId, text;
+  final String? senderId;
+  final DateTime at;
+  const ChatMsg({required this.id, required this.chatId, required this.text, this.senderId, required this.at});
+}
+
+/// Public question / remark under a listing.
+class ListingComment {
+  final String id, text;
+  final String? authorId, authorName;
+  final DateTime at;
+  const ListingComment({required this.id, required this.text, this.authorId, this.authorName, required this.at});
 }
 
 /// History entry (SOS or order) for the Activity screen.
