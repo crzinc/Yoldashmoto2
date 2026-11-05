@@ -105,7 +105,10 @@ class _SubscriptionState extends ConsumerState<SubscriptionScreen> {
     final product = products.valueOrNull?[_productId];
     final sub = async.valueOrNull;
     final Widget body;
-    if (sub == null) {
+    final free = ref.watch(freeModeProvider);
+    if (free.valueOrNull ?? false) {
+      body = YmEmpty(l.t('freeModeBody'), icon: Icons.celebration_rounded);
+    } else if (sub == null || free.isLoading) {
       body = async.hasError
           ? YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: _refresh)
           : const Center(child: YmSpinner());
@@ -308,6 +311,9 @@ class SubscriptionTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
+    if (ref.watch(freeModeProvider).valueOrNull ?? true) {
+      return const SizedBox.shrink();
+    }
     final sub = ref.watch(subscriptionProvider(kind)).valueOrNull;
     if (sub == null) return const SizedBox.shrink();
     final until = sub.paidUntil;
@@ -478,7 +484,9 @@ class _PageTopCardState extends ConsumerState<PageTopCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (!PlayBilling.enabled) return const SizedBox.shrink();
+    if (!PlayBilling.enabled || (ref.watch(freeModeProvider).valueOrNull ?? true)) {
+      return const SizedBox.shrink();
+    }
     final l = ref.watch(l10nProvider);
     final price = ref.watch(storeProductsProvider).valueOrNull?[PlayIds.top7]?.price;
     if (price == null) return const SizedBox.shrink();

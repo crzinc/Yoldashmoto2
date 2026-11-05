@@ -1831,3 +1831,62 @@ begin
 end $$;
 revoke execute on function public.revoke_sessions(uuid) from public, anon, authenticated;
 grant execute on function public.revoke_sessions(uuid) to service_role;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v7 · free mode (closed testing: every paid feature is free)
+-- ═══════════════════════════════════════════════════════════════════════
+
+-- app_settings('free_mode') = {"on": true} opens every mechanic / tow page
+-- without a subscription; the app hides payments. Switching it off hides
+-- the pages that have no live subscription again:
+--   update app_settings set value = '{"on": false}' where key = 'free_mode';
+insert into app_settings(key,value) values ('free_mode','{"on": true}')
+on conflict (key) do nothing;
+
+create or replace function public.free_mode() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select (value->>'on')::boolean from app_settings where key = 'free_mode'), false);
+$$;
+revoke execute on function public.free_mode() from public;
+grant execute on function public.free_mode() to anon, authenticated, service_role;
+
+create or replace function public.billing_live(o uuid, k text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.free_mode() or exists (
+    select 1 from subscriptions s
+    where s.owner = o and s.kind = k
+      and s.status in ('active','grace','canceled')
+      and s.paid_until + interval '6 hours' > now());
+$$;
+
+-- Flipping the switch re-applies billing to every page owner at once.
+create or replace function public.free_mode_apply() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare o uuid;
+begin
+  if new.key <> 'free_mode' or (tg_op = 'UPDATE' and new.value is not distinct from old.value) then
+    return new;
+  end if;
+  for o in select owner from mechanic_profiles where owner is not null
+           union select owner from tow_profiles where owner is not null loop
+    perform public.billing_apply(o);
+  end loop;
+  return new;
+end $$;
+revoke execute on function public.free_mode_apply() from public, anon, authenticated;
+
+drop trigger if exists trg_free_mode on app_settings;
+create trigger trg_free_mode after insert or update on app_settings
+  for each row execute function public.free_mode_apply();
+
+-- Pages saved before this section ran open now (no-op when free mode is off).
+do $$
+declare o uuid;
+begin
+  if public.free_mode() then
+    for o in select owner from mechanic_profiles where owner is not null
+             union select owner from tow_profiles where owner is not null loop
+      perform public.billing_apply(o);
+    end loop;
+  end if;
+end $$;

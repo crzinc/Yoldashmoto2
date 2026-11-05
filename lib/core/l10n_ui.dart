@@ -495,6 +495,11 @@ const uiStrings = <String, Map<String, String>>{
     'ru': 'Отменить подписку можно в Google Play → Профиль → Платежи и подписки. Страница останется открытой до конца оплаченного срока.',
     'en': 'Cancel in Google Play → Profile → Payments & subscriptions. Your page stays live until the paid period ends.'
   },
+  'freeModeBody': {
+    'az': 'Test dövründə hər şey pulsuzdur: səhifəniz abunəsiz açıqdır.',
+    'ru': 'На время тестирования всё бесплатно: страница открыта без подписки.',
+    'en': 'Everything is free during testing: your page is live without a subscription.'
+  },
   'billTileStart': {'az': 'Səhifəni açın', 'ru': 'Откройте страницу', 'en': 'Open your page'},
   'billTileStartSub': {'az': 'Abunə olun — səhifə dərhal açılacaq', 'ru': 'Оформите подписку — страница сразу откроется', 'en': 'Subscribe and it goes live at once'},
   'billTileFix': {'az': 'Google Play-də ödəniş üsulunu yeniləyin', 'ru': 'Обновите способ оплаты в Google Play', 'en': 'Update the payment method in Google Play'},

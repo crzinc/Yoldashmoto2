@@ -276,6 +276,13 @@ final subscriptionProvider = FutureProvider.family<Subscription, String>((ref, k
   return Repo.mySubscription(kind);
 });
 
+/// Closed testing: app_settings('free_mode') opens every page without a
+/// subscription (server side) and hides payments here.
+final freeModeProvider = FutureProvider<bool>((ref) async {
+  ref.watch(sessionProvider.select((s) => s.loggedIn));
+  return (await Repo.appSetting('free_mode'))['on'] == true;
+});
+
 /// Localized Google Play products (empty when purchases are unavailable).
 final storeProductsProvider = FutureProvider<Map<String, StoreProduct>>((_) => PlayBilling.instance.products());
 

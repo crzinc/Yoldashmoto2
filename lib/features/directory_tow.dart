@@ -485,7 +485,7 @@ class _TowFormState extends ConsumerState<TowForm> {
     final isNew = id == null;
     final router = GoRouter.of(context);
     // New page: it goes public as soon as the subscription is active.
-    final needsSub = isNew && !(await Repo.mySubscription('tow')).live;
+    final needsSub = isNew && !await ref.read(freeModeProvider.future) && !(await Repo.mySubscription('tow')).live;
     if (!mounted) return;
     if (needsSub) {
       messenger.showSnackBar(SnackBar(content: Text(l.t('pageSavedSubscribe'))));
@@ -691,7 +691,7 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     final isNew = id == null;
     final router = GoRouter.of(context);
     // New page: it goes public as soon as the subscription is active.
-    final needsSub = isNew && !(await Repo.mySubscription('mechanic')).live;
+    final needsSub = isNew && !await ref.read(freeModeProvider.future) && !(await Repo.mySubscription('mechanic')).live;
     if (!mounted) return;
     if (needsSub) {
       messenger.showSnackBar(SnackBar(content: Text(l.t('pageSavedSubscribe'))));

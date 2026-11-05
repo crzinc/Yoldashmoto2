@@ -31,6 +31,8 @@ begin
 end $$;
 
 begin;
+-- Paid mode for the billing tests (free mode is tested on its own below).
+update app_settings set value = '{"on": false}' where key = 'free_mode';
 insert into private.config values ('notify_url', 'http://x/notify'), ('notify_secret', 's');
 insert into auth.users(id, phone, raw_user_meta_data) values
  ('a0000000-0000-0000-0000-00000000000a', '994501111111', '{"name":"Alice","role":"rider","riding":"courier","username":"Alice_1"}'),
@@ -163,6 +165,14 @@ select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-
 update subscriptions set paid_until = now() - interval '1 day', status = 'on_hold' where owner = 'b0000000-0000-0000-0000-00000000000b';
 select billing_apply('b0000000-0000-0000-0000-00000000000b');
 select pg_temp.ok((select status = 'unpaid' and not online from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b'), 'lapsed subscription hides the page');
+-- free mode (closed testing): every page opens without a subscription
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$update app_settings set value = '{"on": true}' where key = 'free_mode'$$) is null
+  and not public.free_mode(), 'only admins switch free mode');
+update app_settings set value = '{"on": true}' where key = 'free_mode';
+select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'approved', 'free mode opens unpaid pages');
+update app_settings set value = '{"on": false}' where key = 'free_mode';
+select pg_temp.ok((select status from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b') = 'unpaid', 'free mode off hides them again');
 select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
   $$update mechanic_profiles set top_until = now() + interval '1 year' where owner = auth.uid()$$) like '%forbidden%', 'TOP is server-managed');
 insert into subscriptions(owner,kind,status,paid_until)

@@ -338,7 +338,7 @@ class ListingSheet extends ConsumerWidget {
             }),
           ),
         ]),
-      if (mine)
+      if (mine && !(ref.watch(freeModeProvider).valueOrNull ?? true))
         YmCard(borderColor: e.vip ? p.accent : null, children: [
           Text(e.vip ? l.f('vipActiveUntil', {'date': l.day(e.vipUntil!)}) : l.t('promoteHint'),
               style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -691,7 +691,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     messenger.showSnackBar(SnackBar(
       content: Text(l.t(isNew ? 'adPosted' : 'saved')),
       // A fresh listing is the best moment to offer VIP.
-      action: isNew && PlayBilling.enabled
+      action: isNew && PlayBilling.enabled && !(ref.read(freeModeProvider).valueOrNull ?? true)
           ? SnackBarAction(label: l.t('promote'), onPressed: () {
               if (root.mounted) showPromoteListing(root, listing);
             })
