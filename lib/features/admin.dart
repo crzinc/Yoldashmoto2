@@ -364,7 +364,7 @@ class _SettingsState extends ConsumerState<_Settings> {
   final speed = TextEditingController();
   final countdown = TextEditingController();
   final timeout = TextEditingController();
-  bool loaded = false, saving = false;
+  bool loaded = false, saving = false, free = false, freeBusy = false;
 
   @override
   void initState() {
@@ -375,8 +375,10 @@ class _SettingsState extends ConsumerState<_Settings> {
   Future<void> _load() async {
     final crash = await Repo.appSetting('crash');
     final match = await Repo.appSetting('matching');
+    final fm = await Repo.appSetting('free_mode');
     if (!mounted) return;
     setState(() {
+      free = fm['on'] == true;
       g.text = '${crash['g'] ?? 3.5}';
       speed.text = '${crash['speed_kmh'] ?? 15}';
       countdown.text = '${crash['countdown_sec'] ?? 15}';
@@ -412,12 +414,46 @@ class _SettingsState extends ConsumerState<_Settings> {
     ymToast(context, ok1 && ok2 ? l.t('saved') : l.t('errGeneric'));
   }
 
+  // Applies at once on the server: pages open / hide for every owner.
+  Future<void> _setFree(bool v) async {
+    final l = ref.read(l10nProvider);
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.t(v ? 'freeOnQ' : 'freeOffQ')),
+        content: Text(l.t(v ? 'freeOnBody' : 'freeOffBody')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(l.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(l.t('confirm'))),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() => freeBusy = true);
+    final ok = await Repo.saveAppSetting('free_mode', {'on': v});
+    if (!mounted) return;
+    setState(() {
+      freeBusy = false;
+      if (ok) free = v;
+    });
+    ref.invalidate(freeModeProvider);
+    ymToast(context, ok ? l.t('saved') : l.t('errGeneric'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     if (!loaded) return const Center(child: YmSpinner());
     final num = [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))];
     return ListView(padding: _pad, children: [
+      YmCaption(l.t('freeMode')),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(l.t('freeModeSwitch')),
+        subtitle: Text(l.t(free ? 'freeModeOnSub' : 'freeModeOffSub')),
+        value: free,
+        onChanged: freeBusy || !hasSupabase ? null : _setFree,
+      ),
       YmCaption(l.t('crashDetection')),
       YmField(label: l.t('setG'), hint: '3.5', ctrl: g, keyboard: const TextInputType.numberWithOptions(decimal: true), formatters: num),
       const SizedBox(height: YmSpace.md),

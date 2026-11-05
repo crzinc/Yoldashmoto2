@@ -495,6 +495,14 @@ const uiStrings = <String, Map<String, String>>{
     'ru': 'Отменить подписку можно в Google Play → Профиль → Платежи и подписки. Страница останется открытой до конца оплаченного срока.',
     'en': 'Cancel in Google Play → Profile → Payments & subscriptions. Your page stays live until the paid period ends.'
   },
+  'freeMode': {'az': 'Pulsuz rejim', 'ru': 'Бесплатный режим', 'en': 'Free mode'},
+  'freeModeSwitch': {'az': 'Hər şey pulsuz (test)', 'ru': 'Всё бесплатно (тестирование)', 'en': 'Everything free (testing)'},
+  'freeModeOnSub': {'az': 'Səhifələr abunəsiz açıqdır, ödənişlər gizlidir', 'ru': 'Страницы открыты без подписки, оплата скрыта', 'en': 'Pages are live without a subscription, payments hidden'},
+  'freeModeOffSub': {'az': 'Səhifələr yalnız abunə ilə açıqdır', 'ru': 'Страницы открыты только по подписке', 'en': 'Pages are live only with a subscription'},
+  'freeOnQ': {'az': 'Pulsuz rejimi açmaq?', 'ru': 'Включить бесплатный режим?', 'en': 'Turn free mode on?'},
+  'freeOnBody': {'az': 'Bütün usta və evakuator səhifələri dərhal açılacaq.', 'ru': 'Все страницы механиков и эвакуаторов сразу откроются.', 'en': 'Every mechanic and tow page goes live at once.'},
+  'freeOffQ': {'az': 'Pulsuz rejimi bağlamaq?', 'ru': 'Выключить бесплатный режим?', 'en': 'Turn free mode off?'},
+  'freeOffBody': {'az': 'Abunəsi olmayan səhifələr dərhal gizlənəcək.', 'ru': 'Страницы без подписки сразу скроются.', 'en': 'Pages without a subscription are hidden at once.'},
   'freeModeBody': {
     'az': 'Test dövründə hər şey pulsuzdur: səhifəniz abunəsiz açıqdır.',
     'ru': 'На время тестирования всё бесплатно: страница открыта без подписки.',
