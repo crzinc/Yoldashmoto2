@@ -8,6 +8,7 @@ import '../features/chat.dart';
 import '../features/auth.dart';
 import '../features/directory_tow.dart';
 import '../features/electro_garage.dart';
+import '../features/fleet.dart';
 import '../features/forum.dart';
 import '../features/garage_history_profile.dart';
 import '../features/home_map.dart';
@@ -81,6 +82,7 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/notifs', builder: (_, __) => const NotifsScreen()),
       GoRoute(path: '/contacts', builder: (_, __) => const ContactsScreen()),
       GoRoute(path: '/eg/:id', builder: (_, st) => EgModelScreen(id: st.pathParameters['id']!)),
+      GoRoute(path: '/fleet', builder: (_, __) => const FleetScreen()),
       GoRoute(path: '/my-listings', builder: (_, __) => const MyListingsScreen()),
       GoRoute(path: '/listing/new', builder: (_, __) => const ListingEditScreen()),
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),

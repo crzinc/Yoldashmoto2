@@ -2821,3 +2821,280 @@ begin
   return new;
 end $$;
 revoke execute on function public.guard_chat_message() from public, anon, authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v9 · Fleets: courier agency dashboard (Readme §15, B2B). Idempotent.
+--
+-- An owner creates one fleet; couriers join it themselves with its code
+-- (that is their consent to be seen). A courier's position is shared
+-- only while their shift is on, and only with their fleet's owner.
+-- Kilometres are summed per Baku day for reports and the leaderboard.
+-- Tables have RLS on and no policies: everything goes through the
+-- security-definer functions below.
+-- ═══════════════════════════════════════════════════════════════════════
+create table if not exists fleets (
+  id uuid primary key default gen_random_uuid(),
+  owner uuid not null unique references profiles(id) on delete cascade,
+  name text not null check (char_length(name) between 2 and 60),
+  code text not null unique,
+  created_at timestamptz default now()
+);
+create table if not exists fleet_members (
+  fleet uuid not null references fleets(id) on delete cascade,
+  courier uuid not null unique references profiles(id) on delete cascade, -- one fleet per courier
+  joined_at timestamptz default now(),
+  primary key (fleet, courier)
+);
+create table if not exists fleet_live (
+  courier uuid primary key references profiles(id) on delete cascade,
+  lat double precision not null,
+  lng double precision not null,
+  speed_kmh real default 0,
+  on_shift boolean default true,
+  seen_at timestamptz default now()
+);
+create table if not exists fleet_days (
+  courier uuid not null references profiles(id) on delete cascade,
+  day date not null,
+  km numeric(8,2) not null default 0,
+  ride_sec int not null default 0,
+  max_kmh real not null default 0,
+  primary key (courier, day)
+);
+create index if not exists fleet_days_day_idx on fleet_days (day);
+create table if not exists fleet_join_tries (
+  who uuid not null references profiles(id) on delete cascade,
+  tried_at timestamptz not null default now()
+);
+create index if not exists fleet_join_tries_idx on fleet_join_tries (who, tried_at);
+alter table fleet_join_tries enable row level security;
+revoke all on fleet_join_tries from anon, authenticated;
+alter table fleets enable row level security;
+alter table fleet_members enable row level security;
+alter table fleet_live enable row level security;
+alter table fleet_days enable row level security;
+revoke all on fleets, fleet_members, fleet_live, fleet_days from anon, authenticated;
+
+create or replace function public.fleet_today() returns date
+language sql stable as $$ select (now() at time zone 'Asia/Baku')::date $$;
+
+-- Fleet the caller owns or rides for (null if none).
+create or replace function public.fleet_of_caller() returns uuid
+language sql stable security definer set search_path = public as $$
+  select coalesce((select id from fleets where owner = auth.uid()),
+                  (select fleet from fleet_members where courier = auth.uid()));
+$$;
+
+create or replace function public.fleet_mine() returns json
+language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); f fleets; n int; shift boolean;
+begin
+  select * into f from fleets where owner = me;
+  if found then
+    select count(*) into n from fleet_members where fleet = f.id;
+    return json_build_object('role', 'owner', 'id', f.id, 'name', f.name, 'code', f.code, 'members', n);
+  end if;
+  select fl.* into f from fleets fl join fleet_members m on m.fleet = fl.id where m.courier = me;
+  if found then
+    select count(*) into n from fleet_members where fleet = f.id;
+    select coalesce(on_shift and seen_at > now() - interval '15 minutes', false) into shift from fleet_live where courier = me;
+    return json_build_object('role', 'courier', 'id', f.id, 'name', f.name, 'members', n,
+      'owner_name', (select name from profiles where id = f.owner), 'on_shift', coalesce(shift, false));
+  end if;
+  return json_build_object('role', 'none');
+end $$;
+
+create or replace function public.fleet_new_code() returns text
+language sql volatile as $$ select upper(substr(md5(gen_random_uuid()::text), 1, 8)) $$;
+
+create or replace function public.fleet_create(p_name text) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); f fleets;
+begin
+  if me is null or not public.is_not_blocked() then raise exception 'not_allowed'; end if;
+  if public.fleet_of_caller() is not null then raise exception 'fleet_exists'; end if;
+  insert into fleets (owner, name, code) values (me, trim(p_name), public.fleet_new_code()) returning * into f;
+  return json_build_object('id', f.id, 'code', f.code);
+end $$;
+
+create or replace function public.fleet_rename(p_name text) returns void
+language sql security definer set search_path = public as $$
+  update fleets set name = trim(p_name) where owner = auth.uid();
+$$;
+
+create or replace function public.fleet_regen_code() returns text
+language sql security definer set search_path = public as $$
+  update fleets set code = public.fleet_new_code() where owner = auth.uid() returning code;
+$$;
+
+-- Deletes the caller's fleet; its couriers stop being tracked.
+create or replace function public.fleet_delete() returns void
+language plpgsql security definer set search_path = public as $$
+declare f uuid;
+begin
+  select id into f from fleets where owner = auth.uid();
+  if f is null then return; end if;
+  delete from fleet_live where courier in (select courier from fleet_members where fleet = f);
+  delete from fleets where id = f;
+end $$;
+
+create or replace function public.fleet_join(p_code text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); f uuid;
+begin
+  if me is null or not public.is_not_blocked() then raise exception 'not_allowed'; end if;
+  if public.fleet_of_caller() is not null then raise exception 'fleet_exists'; end if;
+  -- Codes can't be guessed in bulk: at most 10 wrong tries an hour.
+  -- Returns the fleet id, or null when no fleet has this code.
+  if (select count(*) from fleet_join_tries where who = me and tried_at > now() - interval '1 hour') >= 10 then
+    raise exception 'rate_limit: too many tries';
+  end if;
+  select id into f from fleets where code = upper(trim(p_code));
+  if f is null then
+    -- A raise would roll the logged try back; report "not found" as null.
+    insert into fleet_join_tries (who) values (me);
+    return null;
+  end if;
+  if (select count(*) from fleet_members where fleet = f) >= 500 then raise exception 'fleet_full'; end if;
+  insert into fleet_members (fleet, courier) values (f, me);
+  return f;
+end $$;
+
+create or replace function public.fleet_leave() returns void
+language sql security definer set search_path = public as $$
+  delete from fleet_members where courier = auth.uid();
+  delete from fleet_live where courier = auth.uid();
+$$;
+
+-- Owner removes a courier.
+create or replace function public.fleet_kick(c uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from fleet_live where courier = c
+    and exists (select 1 from fleet_members m join fleets f on f.id = m.fleet where m.courier = c and f.owner = auth.uid());
+  delete from fleet_members m using fleets f
+   where m.fleet = f.id and f.owner = auth.uid() and m.courier = c;
+$$;
+
+create or replace function public.fleet_shift(p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not p_on then update fleet_live set on_shift = false where courier = auth.uid(); end if;
+end $$;
+
+-- Courier's app, every ~30 s on shift: position + km since the last ping.
+-- km is capped at 2 km per elapsed minute (120 km/h) so a bad fix or a
+-- tampered client can't inflate the leaderboard.
+create or replace function public.fleet_ping(p_lat double precision, p_lng double precision, p_kmh real, p_km real)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); prev timestamptz; gap double precision; k double precision; secs int := 0;
+begin
+  if me is null or not exists (select 1 from fleet_members where courier = me) then return; end if;
+  if p_lat not between -90 and 90 or p_lng not between -180 and 180 then raise exception 'bad_point'; end if;
+  select seen_at into prev from fleet_live where courier = me and on_shift;
+  gap := extract(epoch from now() - coalesce(prev, now()));
+  k := greatest(0, least(coalesce(p_km, 0), case when prev is null then 0.5 else greatest(0.05, gap / 60.0 * 2) end));
+  if prev is not null and gap < 300 then secs := gap::int; end if;
+  insert into fleet_live (courier, lat, lng, speed_kmh, on_shift, seen_at)
+    values (me, p_lat, p_lng, least(greatest(coalesce(p_kmh, 0), 0), 200), true, now())
+    on conflict (courier) do update
+      set lat = excluded.lat, lng = excluded.lng, speed_kmh = excluded.speed_kmh, on_shift = true, seen_at = now();
+  insert into fleet_days (courier, day, km, ride_sec, max_kmh)
+    values (me, public.fleet_today(), k, secs, least(greatest(coalesce(p_kmh, 0), 0), 200))
+    on conflict (courier, day) do update
+      set km = fleet_days.km + excluded.km,
+          ride_sec = fleet_days.ride_sec + excluded.ride_sec,
+          max_kmh = greatest(fleet_days.max_kmh, excluded.max_kmh);
+end $$;
+
+-- Owner's live board: every courier, position only while on shift,
+-- today's km and their open SOS / crash, if any.
+create or replace function public.fleet_live_list()
+returns table (courier uuid, name text, phone text, lat double precision, lng double precision,
+               speed_kmh real, on_shift boolean, seen_at timestamptz, km_today numeric,
+               sos_id uuid, sos_lat double precision, sos_lng double precision, sos_at timestamptz, sos_auto boolean)
+language sql stable security definer set search_path = public as $$
+  select m.courier, p.name, p.phone,
+         case when l.on_shift then l.lat end, case when l.on_shift then l.lng end,
+         l.speed_kmh, coalesce(l.on_shift and l.seen_at > now() - interval '15 minutes', false), l.seen_at,
+         coalesce(d.km, 0),
+         s.id, st_y(s.geom::geometry), st_x(s.geom::geometry), s.created_at, coalesce(s.auto, false)
+  from fleets f
+  join fleet_members m on m.fleet = f.id
+  join profiles p on p.id = m.courier
+  left join fleet_live l on l.courier = m.courier
+  left join fleet_days d on d.courier = m.courier and d.day = public.fleet_today()
+  left join lateral (
+    select e.id, e.geom, e.created_at, e.auto from sos_events e
+     where e.sender = m.courier and e.status in ('active', 'responded', 'escalated')
+       and e.created_at > now() - interval '24 hours'
+     order by e.created_at desc limit 1) s on true
+  where f.owner = auth.uid()
+  order by s.created_at desc nulls last, p.name;
+$$;
+
+-- Leaderboard of the caller's fleet over the last `days` Baku days.
+-- Couriers see names and km only, never positions or phones.
+create or replace function public.fleet_board(days int)
+returns table (courier uuid, name text, km numeric, rank int)
+language sql stable security definer set search_path = public as $$
+  with t as (
+    select m.courier, p.name, coalesce(sum(d.km), 0) as km
+    from fleet_members m
+    join profiles p on p.id = m.courier
+    left join fleet_days d on d.courier = m.courier
+         and d.day > public.fleet_today() - least(greatest(days, 1), 93)
+    where m.fleet = public.fleet_of_caller()
+    group by m.courier, p.name)
+  select courier, name, km, (rank() over (order by km desc))::int from t order by km desc, name;
+$$;
+
+-- Owner's report: one row per courier per day with any riding.
+create or replace function public.fleet_report(p_from date, p_to date)
+returns table (courier uuid, name text, day date, km numeric, ride_sec int, max_kmh real)
+language sql stable security definer set search_path = public as $$
+  select d.courier, p.name, d.day, d.km, d.ride_sec, d.max_kmh
+  from fleets f
+  join fleet_members m on m.fleet = f.id
+  join fleet_days d on d.courier = m.courier and d.day between p_from and least(p_to, p_from + 92)
+  join profiles p on p.id = d.courier
+  where f.owner = auth.uid()
+  order by d.day, p.name;
+$$;
+
+-- Courier's own days (their screen).
+create or replace function public.fleet_my_days(days int)
+returns table (day date, km numeric, ride_sec int, max_kmh real)
+language sql stable security definer set search_path = public as $$
+  select day, km, ride_sec, max_kmh from fleet_days
+   where courier = auth.uid() and day > public.fleet_today() - least(greatest(days, 1), 93)
+   order by day;
+$$;
+
+-- Push: the fleet owner of an SOS / crash sender (service_role only).
+create or replace function public.fleet_sos_targets(s uuid)
+returns table (user_id uuid, lang text, courier_name text)
+language sql stable security definer set search_path = public as $$
+  select o.id, o.lang, p.name
+  from sos_events e
+  join fleet_members m on m.courier = e.sender
+  join fleets f on f.id = m.fleet
+  join profiles o on o.id = f.owner and not o.blocked
+  join profiles p on p.id = e.sender
+  where e.id = s;
+$$;
+
+do $$
+declare f record;
+begin
+  for f in
+    select p.oid::regprocedure as sig, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname like 'fleet\_%'
+  loop
+    execute format('revoke execute on function %s from public, anon', f.sig);
+    if f.proname in ('fleet_sos_targets', 'fleet_new_code') then
+      execute format('revoke execute on function %s from authenticated', f.sig);
+    else
+      execute format('grant execute on function %s to authenticated', f.sig);
+    end if;
+  end loop;
+end $$;

@@ -136,6 +136,11 @@ class ProfileScreen extends ConsumerWidget {
 
         // ── More ──
         YmSection(title: l.t('moreSettings'), children: [
+          YmRow(
+              icon: Icons.local_shipping_outlined,
+              title: l.t('flProfileRow'),
+              subtitle: l.t('flProfileSub'),
+              onTap: () => context.push('/fleet')),
           YmRow(icon: Icons.two_wheeler_outlined, title: l.t('garage'), onTap: () => context.push('/garage')),
           YmRow(icon: Icons.sell_outlined, title: l.t('myListings'), onTap: () => context.push('/my-listings')),
           YmRow(icon: Icons.history_rounded, title: l.t('activity'), onTap: () => context.push('/activity')),

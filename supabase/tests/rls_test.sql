@@ -433,6 +433,31 @@ select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
   $$delete from forum_posts where id = 'f0000000-0000-0000-0000-000000000001'$$) is null, 'author deletes the post');
 select pg_temp.ok((select count(*) from forum_votes) = 0, 'votes go with it');
 
+-- fleets: owner sees only own couriers; couriers see only the board
+-- Bob owns a fleet; Alice joins with its code; Carl stays outside.
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select fleet_create('Bob Kuryer')$$) is null, 'fleet created');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select fleet_create('Again')$$) like '%fleet_exists%', 'one fleet per owner');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_join('nope') is null$$) = 'true', 'wrong code: null');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a',
+  format('select fleet_join(%L) is not null', (select lower(code) from fleets)))::boolean, 'courier joins with the code');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_mine()->>'role'$$) = 'courier', 'courier role');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select (fleet_mine()->>'members')$$) = '1', 'owner sees member count');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_ping(40.40, 49.86, 30, 1.2)$$) is null, 'first ping');
+select pg_temp.ok((select km from fleet_days) = 0.5, 'first ping km capped');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_ping(40.41, 49.87, 30, 50)$$) is null, 'second ping');
+select pg_temp.ok((select km from fleet_days) < 1, 'km jump capped by time');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select count(*) from fleet_live_list() where lat is not null and on_shift$$) = '1', 'owner sees courier on the map');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select count(*) from fleet_live_list()$$) = '0', 'outsider sees no courier');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select count(*) from fleet_live_list()$$) = '0', 'courier cannot see positions');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select count(*) from fleet_board(7)$$) = '1', 'courier sees the board');
+select pg_temp.ok(pg_temp.val_as('c0000000-0000-0000-0000-00000000000c', $$select count(*) from fleet_board(7)$$) = '0', 'outsider sees no board');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$select * from fleet_live$$) like '%permission denied%', 'no direct table access');
+select pg_temp.ok(pg_temp.try_as('c0000000-0000-0000-0000-00000000000c', $$select fleet_sos_targets(gen_random_uuid())$$) like '%permission denied%', 'push targets are server-only');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_shift(false)$$) is null, 'shift off');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select count(*) from fleet_live_list() where lat is not null$$) = '0', 'off shift: position hidden');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b', $$select fleet_kick('a0000000-0000-0000-0000-00000000000a')$$) is null, 'owner removes courier');
+select pg_temp.ok(pg_temp.val_as('a0000000-0000-0000-0000-00000000000a', $$select fleet_mine()->>'role'$$) = 'none', 'removed courier is out');
+
 -- housekeeping
 select public.expire_stale();
 rollback;

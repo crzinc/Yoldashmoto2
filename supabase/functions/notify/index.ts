@@ -21,6 +21,9 @@ type Payload = { table: string; op: 'INSERT' | 'UPDATE'; record: Row; old?: Row 
 const T: Record<string, Record<Lang, string>> = {
   sosNearby: { az: 'Yaxınlıqda SOS', ru: 'SOS рядом', en: 'SOS nearby' },
   crashNearby: { az: '🚨 Yaxınlıqda qəza', ru: '🚨 Авария рядом', en: '🚨 Crash nearby' },
+  fleetCrash: { az: '🚨 Kuryerin qəzası', ru: '🚨 Авария курьера', en: '🚨 Courier crash' },
+  fleetSos: { az: 'Kuryerin SOS-u', ru: 'SOS курьера', en: 'Courier SOS' },
+  fleetBody: { az: '{name} kömək istəyir. Xəritədə açın.', ru: '{name} просит помощи. Откройте карту.', en: '{name} needs help. Open the map.' },
   helpComing: { az: 'Kömək gəlir', ru: 'Помощь едет', en: 'Help is coming' },
   helpComingBody: { az: 'Bir motosikletçi sizə tərəf gəlir', ru: 'Райдер едет к вам', en: 'A rider is on the way to you' },
   sosClosed: { az: 'SOS bağlandı', ru: 'SOS закрыт', en: 'SOS closed' },
@@ -70,7 +73,7 @@ const tr = (k: string, l: Lang) => T[k]?.[l] ?? T[k]?.en ?? k;
 const problem = (id: unknown, l: Lang) => PROBLEMS[String(id)]?.[l] ?? String(id ?? '');
 const km = (d: number) => (d < 1 ? `${Math.round(d * 1000)} m` : `${d.toFixed(d < 10 ? 1 : 0)} km`);
 
-type Target = { user_id: string; lang: string | null; dist_km?: number | null };
+type Target = { user_id: string; lang: string | null; dist_km?: number | null; courier_name?: string | null };
 
 async function tokensOf(db: SupabaseClient, users: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
@@ -115,6 +118,15 @@ async function onSosInsert(db: SupabaseClient, p: Payload) {
     title: tr(auto ? 'crashNearby' : 'sosNearby', l),
     body: [((r.problem_ids as string[] | null)?.length ? (r.problem_ids as string[]) : [r.problem_id]).map((x) => problem(x, l)).join(', '), t.dist_km != null ? km(Number(t.dist_km)) : null].filter(Boolean).join(' · '),
     route: `/sos/view/${r.id}`,
+    urgent: true,
+  }));
+
+  // The sender's fleet owner (courier agency) hears about it too.
+  const { data: owners } = await db.rpc('fleet_sos_targets', { s: r.id });
+  await fanout(db, (owners ?? []) as Target[], (t, l) => ({
+    title: tr(auto ? 'fleetCrash' : 'fleetSos', l),
+    body: tr('fleetBody', l).replace('{name}', t.courier_name ?? ''),
+    route: '/fleet',
     urgent: true,
   }));
 
