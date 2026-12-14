@@ -535,7 +535,7 @@ class _ForumPostState extends ConsumerState<ForumPostScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(l.t('forumTitle').toUpperCase())),
+      appBar: AppBar(title: Text(l.up(l.t('forumTitle')))),
       body: SafeArea(bottom: false, child: body),
       bottomNavigationBar: x == null
           ? null

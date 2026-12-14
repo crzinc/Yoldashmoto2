@@ -2,6 +2,10 @@ import 'engine.dart' show engineEmoji;
 import 'l10n_features.dart';
 import 'l10n_ui.dart';
 
+/// Upper case for [lang]. Azerbaijani has a dotted capital: i → İ
+/// (Dart's toUpperCase() gives "I"); ı → I is already right.
+String upperFor(String lang, String s) => (lang == 'az' ? s.replaceAll('i', 'İ') : s).toUpperCase();
+
 // AZ / RU / EN. No codegen — one table, easy to extend with a 4th language:
 // add the code to [L10n.langs] and a column to every entry.
 class L10n {
@@ -27,6 +31,9 @@ class L10n {
   }
 
   static String sosEmoji(String id) => engineEmoji(id);
+
+  /// Upper case in this language (see [upperFor]).
+  String up(String s) => upperFor(lang, s);
 
   /// Template with {placeholders}.
   String f(String key, Map<String, String> args) {

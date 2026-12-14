@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -24,7 +25,18 @@ Future<void> _pump(WidgetTester tester, String lang, Widget home, {String path =
   ]);
   await tester.pumpWidget(ProviderScope(
     overrides: [settingsProvider.overrideWith((_) => SettingsN(Settings(lang: lang)))],
-    child: MaterialApp.router(theme: YmTheme.light, routerConfig: router),
+    // Same locale setup as the app (upper case follows the language).
+    child: MaterialApp.router(
+      theme: YmTheme.light,
+      routerConfig: router,
+      locale: Locale(lang),
+      supportedLocales: const [Locale('az'), Locale('ru'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+    ),
   ));
   await tester.pump();
   await tester.pump(const Duration(seconds: 1));
@@ -57,12 +69,12 @@ void main() {
 
     testWidgets('forum feed + thread ($lang)', (tester) async {
       await _pump(tester, lang, const ForumScreen());
-      expect(find.text(l.t('forumTitle').toUpperCase()), findsOneWidget);
+      expect(find.text(l.up(l.t('forumTitle'))), findsOneWidget);
       expect(find.byType(ForumPostCard), findsWidgets);
       // Open the solved demo thread: best answer on top, usta badge.
       await tester.tap(find.text('Moped soyuq havada işə düşmür'));
       await tester.pumpAndSettle();
-      expect(find.text(l.t('bestAnswer').toUpperCase()), findsOneWidget);
+      expect(find.text(l.up(l.t('bestAnswer'))), findsOneWidget);
       expect(find.text(l.t('ustaBadge')), findsWidgets);
       expect(tester.takeException(), isNull);
     });
@@ -92,7 +104,7 @@ void main() {
 
     testWidgets('workshops tab with the call card ($lang)', (tester) async {
       await _pump(tester, lang, const MastersScreen());
-      expect(find.text(l.t('callHeroKicker').toUpperCase()), findsOneWidget);
+      expect(find.text(l.up(l.t('callHeroKicker'))), findsOneWidget);
       expect(find.text(l.t('callHeroBtn')), findsOneWidget);
       expect(find.byType(MasterCard), findsWidgets);
       expect(tester.takeException(), isNull);
@@ -100,9 +112,9 @@ void main() {
 
     testWidgets('call a mechanic: engine first ($lang)', (tester) async {
       await _pump(tester, lang, const CallMechanicScreen());
-      expect(find.text(l.t('engT_petrol').toUpperCase()), findsOneWidget);
-      expect(find.text(l.t('engT_electric').toUpperCase()), findsOneWidget);
-      await tester.tap(find.text(l.t('engT_electric').toUpperCase()));
+      expect(find.text(l.up(l.t('engT_petrol'))), findsOneWidget);
+      expect(find.text(l.up(l.t('engT_electric'))), findsOneWidget);
+      await tester.tap(find.text(l.up(l.t('engT_electric'))));
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text(l.t('callNowBtn')), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -118,7 +130,7 @@ void main() {
         debugPrint('ERR ${e.exceptionAsString()} :: ${e.informationCollector?.call().take(2).join(' ')}');
       }
       expect(errors, isEmpty);
-      expect(find.text(l.t('engT_petrol').toUpperCase()), findsOneWidget);
+      expect(find.text(l.up(l.t('engT_petrol'))), findsOneWidget);
       expect(find.text(l.t('sos_chain')), findsNothing);
       expect(tester.takeException(), isNull);
     });

@@ -499,7 +499,7 @@ class _BoostHero extends ConsumerWidget {
           const Text('⚡', style: TextStyle(fontSize: 22)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(l.t(extend ? 'boostExtendTitle' : 'boostTitle').toUpperCase(),
+            child: Text(l.up(l.t(extend ? 'boostExtendTitle' : 'boostTitle')),
                 style: const TextStyle(fontFamily: YmFonts.display, fontSize: 21, fontWeight: FontWeight.w700, color: fg, letterSpacing: .4)),
           ),
         ]),

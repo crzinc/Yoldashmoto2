@@ -138,7 +138,7 @@ class CallHeroCard extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l.t('callHeroKicker').toUpperCase(),
+                Text(l.up(l.t('callHeroKicker')),
                     style: const TextStyle(color: YmColors.amberBright, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
                 const SizedBox(height: 8),
                 Text(l.t('callHeroTitle'),

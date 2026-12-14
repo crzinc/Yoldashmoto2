@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'l10n.dart' show upperFor;
 import 'theme.dart';
 
 /// YoldashMoto UI kit — the component vocabulary of "Yoldaş Moto Demo.html":
 /// h1 / lbl / card / tag / pill / chip / btn / cta / kv / sheet.
 
 // ───────────────────────────── Typography ─────────────────────────────
+
+/// Upper case in the app's language ("i" → "İ" in Azerbaijani).
+extension YmUpper on BuildContext {
+  String upper(String s) => upperFor(Localizations.maybeLocaleOf(this)?.languageCode ?? 'en', s);
+}
 
 /// Oswald uppercase headline (demo `h1`).
 class YmH1 extends StatelessWidget {
@@ -15,7 +21,7 @@ class YmH1 extends StatelessWidget {
   const YmH1(this.text, {super.key, this.size = 30, this.color});
   @override
   Widget build(BuildContext context) =>
-      Text(text.toUpperCase(), style: context.text.displaySmall?.copyWith(fontSize: size, color: color));
+      Text(context.upper(text), style: context.text.displaySmall?.copyWith(fontSize: size, color: color));
 }
 
 /// Small uppercase label (demo `.lbl`).
@@ -23,7 +29,7 @@ class YmLbl extends StatelessWidget {
   final String text;
   const YmLbl(this.text, {super.key});
   @override
-  Widget build(BuildContext context) => Text(text.toUpperCase(), style: context.text.labelMedium);
+  Widget build(BuildContext context) => Text(context.upper(text), style: context.text.labelMedium);
 }
 
 // ───────────────────────────── Scaffolds ─────────────────────────────
@@ -38,7 +44,7 @@ class YmScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(title.toUpperCase()), actions: actions),
+        appBar: AppBar(title: Text(context.upper(title)), actions: actions),
         body: SafeArea(bottom: bottomBar == null, child: body),
         bottomNavigationBar: bottomBar == null ? null : YmBottomBar(child: bottomBar!),
       );
@@ -471,7 +477,7 @@ class YmStatusPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
           color: bg, borderRadius: BorderRadius.circular(6), border: br == null ? null : Border.all(color: br)),
-      child: Text(text.toUpperCase(),
+      child: Text(context.upper(text),
           style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: .6, color: fg)),
     );
   }

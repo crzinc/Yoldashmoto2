@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'theme.dart';
+import 'widgets.dart' show YmUpper;
 
 /// The only "category" left in the app: what powers the bike. SOS, mechanic
 /// calls and mechanic pages are matched by it (no more chain / tire / …).
@@ -157,7 +158,7 @@ class _EngineTileState extends State<_EngineTile> {
                 ),
               ]),
               const SizedBox(height: 12),
-              Text(widget.title.toUpperCase(),
+              Text(context.upper(widget.title),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontFamily: YmFonts.display, fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: .4, color: p.ink)),

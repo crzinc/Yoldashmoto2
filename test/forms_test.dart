@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
@@ -97,9 +98,19 @@ void main() {
     tester.view.physicalSize = const Size(390 * 3, 2400 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: ListingForm())))));
+    // Same locale setup as the app, so labels are upper-cased for az ("İ").
+    await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(
+            locale: Locale('az'),
+            supportedLocales: [Locale('az'), Locale('ru'), Locale('en')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: Scaffold(body: SingleChildScrollView(child: ListingForm())))));
     await tester.pump();
-    String lbl(String k) => '${l.t(k)} *'.toUpperCase();
+    String lbl(String k) => l.up('${l.t(k)} *');
     expect(find.text(lbl('ccLbl')), findsOneWidget);
     expect(find.text(lbl('fuelSystemLbl')), findsOneWidget);
     expect(find.text(lbl('voltageLbl')), findsNothing);
@@ -111,7 +122,7 @@ void main() {
     expect(find.text(lbl('capacityLbl')), findsOneWidget);
     expect(find.text(lbl('batteryTypeLbl')), findsOneWidget);
     expect(find.text(lbl('rangeLbl')), findsOneWidget);
-    expect(find.text(l.t('chargerLbl').toUpperCase()), findsOneWidget);
+    expect(find.text(l.up(l.t('chargerLbl'))), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
