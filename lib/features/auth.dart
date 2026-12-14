@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/services.dart';
@@ -45,6 +47,108 @@ class LangSwitch extends ConsumerWidget {
   }
 }
 
+/// Riding photos from electrogarage.az behind the welcome screen
+/// (file, horizontal focus so the bike stays in a phone-width crop).
+const welcomeSlides = <(String, double)>[
+  ('tcmax-perf.webp', .1),
+  ('tssh-banner.webp', 0),
+  ('tsx-ride.webp', -.1),
+  ('tcw-banner.webp', 0),
+  ('tc-banner.webp', 0),
+  ('tsx-banner.webp', 0),
+];
+
+/// Cross-fading slideshow with a slow zoom; a new photo every 5 s
+/// (a still photo when the system asks to reduce motion).
+class _WelcomeSlides extends StatefulWidget {
+  const _WelcomeSlides();
+  @override
+  State<_WelcomeSlides> createState() => _WelcomeSlidesState();
+}
+
+class _WelcomeSlidesState extends State<_WelcomeSlides> {
+  static const _every = Duration(seconds: 5);
+  int i = 0;
+  Timer? timer;
+  bool cached = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // "Reduce motion" on: keep the first photo still.
+    if (MediaQuery.of(context).disableAnimations) {
+      timer?.cancel();
+      timer = null;
+    } else {
+      timer ??= Timer.periodic(_every, (_) => setState(() => i = (i + 1) % welcomeSlides.length));
+    }
+    if (cached) return;
+    cached = true;
+    for (final (f, _) in welcomeSlides.skip(1)) {
+      precacheImage(AssetImage(egImg(f)), context);
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.of(context).disableAnimations;
+    final (file, x) = welcomeSlides[i];
+    final photo = Image.asset(egImg(file), fit: BoxFit.cover, alignment: Alignment(x, 0), gaplessPlayback: true);
+    return Stack(fit: StackFit.expand, children: [
+      ClipRect(
+        child: AnimatedSwitcher(
+          duration: Duration(milliseconds: still ? 0 : 1200),
+          layoutBuilder: (cur, prev) => Stack(fit: StackFit.expand, children: [...prev, if (cur != null) cur]),
+          child: still
+              ? KeyedSubtree(key: ValueKey(i), child: photo)
+              : TweenAnimationBuilder<double>(
+                  key: ValueKey(i),
+                  tween: Tween(begin: 1, end: 1.08),
+                  duration: _every + const Duration(milliseconds: 1200),
+                  builder: (_, scale, child) => Transform.scale(scale: scale, child: child),
+                  child: photo,
+                ),
+        ),
+      ),
+      // Fade into the page background.
+      const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0, .3, .8, 1],
+            colors: [Color(0x80000000), Color(0x00000000), Color(0xC015181C), YmColors.welcomeBg],
+          ),
+        ),
+      ),
+      // Which photo is showing.
+      Positioned(
+        right: 20,
+        bottom: 14,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var k = 0; k < welcomeSlides.length; k++)
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              margin: const EdgeInsets.only(left: 5),
+              width: k == i ? 18 : 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: k == i ? context.ym.accent : Colors.white38,
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+        ]),
+      ),
+    ]);
+  }
+}
+
 /// Demo welcome: dark hero, bike art, huge YOLDAŞ / MOTO.
 class WelcomeScreen extends ConsumerWidget {
   const WelcomeScreen({super.key});
@@ -58,17 +162,7 @@ class WelcomeScreen extends ConsumerWidget {
         // ── Photo with brand bar; fades into the background ──
         Expanded(
           child: Stack(fit: StackFit.expand, children: [
-            Image.asset(egImg('tcmax-perf.webp'), fit: BoxFit.cover, alignment: const Alignment(.1, 0)),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: [0, .35, .8, 1],
-                  colors: [Color(0x40000000), Color(0x00000000), Color(0xC015181C), YmColors.welcomeBg],
-                ),
-              ),
-            ),
+            const _WelcomeSlides(),
             Positioned(
               left: 20,
               right: 12,
