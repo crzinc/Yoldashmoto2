@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:vibration/vibration.dart';
 import '../core/backend.dart';
+import '../core/engine.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
 import '../core/map_view.dart';
@@ -27,7 +29,12 @@ import 'directory_tow.dart' show servicesFilterProvider, showTowListSheet;
 
 // ═════════════════════════ Entry points ═════════════════════════
 
-Future<void> showSosForm(BuildContext context) => showYmSheet(context, const SosFormSheet());
+/// iOS: a page, not a sheet. Over the home map a sheet would add a second
+/// native map view, and UIKit then draws the sheet's Flutter content under
+/// the big map: only the small map stays visible.
+Future<void> showSosForm(BuildContext context) => defaultTargetPlatform == TargetPlatform.iOS
+    ? context.push<void>('/sos/new')
+    : showYmSheet(context, const SosFormSheet());
 Future<void> showMySos(BuildContext context) => showYmSheet(context, const MySosSheet());
 Future<void> showOtherSos(BuildContext context, String id) => showYmSheet(context, OtherSosSheet(id: id));
 
@@ -190,7 +197,7 @@ class _PinPickerState extends ConsumerState<PinPicker> {
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         const YmSpinner(size: 18),
                         const SizedBox(width: 10),
-                        Text(l.t('locating'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Flexible(child: Text(l.t('locating'), overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
                       ]),
                     ),
                   ),
@@ -235,8 +242,8 @@ class SosFormSheet extends ConsumerStatefulWidget {
 }
 
 class _SosFormState extends ConsumerState<SosFormSheet> {
-  /// Picked problems, in tap order (the first is the main one).
-  final List<String> types = [];
+  /// petrol | electric — the only thing asked about the bike.
+  String? engine;
   bool canMove = true;
   LatLng? pin;
   String? address;
@@ -288,8 +295,8 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
 
   Future<void> _send() async {
     final l = ref.read(l10nProvider);
-    if (types.isEmpty) {
-      ymToast(context, l.t('pickType'));
+    if (engine == null) {
+      ymToast(context, l.t('pickEngine'));
       return;
     }
     HapticFeedback.heavyImpact();
@@ -320,9 +327,9 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
         unawaited(Backend.updateProfile({'phone': p}));
       }
     }
-    final ids = [...types];
+    final ids = [engine!];
     final text = note.text.trim();
-    final moves = canMove && !ids.contains('accident');
+    final moves = canMove;
     final id = nid();
     var queued = false;
     if (hasSupabase) {
@@ -375,79 +382,35 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
         onAddress: (a) => address = a,
       ),
       Text(l.f('radiusNotice', {'km': radius.toStringAsFixed(0)}), style: TextStyle(fontSize: 13, color: p.muted)),
-      YmLbl(l.t('pickTypesHint')),
-      GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 3.1,
-        children: [
-          for (final id in L10n.problemIds)
-            _TypeTile(
-              emoji: L10n.sosEmoji(id),
-              label: l.sosType(id),
-              selected: types.contains(id),
-              onTap: () => setState(() => types.contains(id) ? types.remove(id) : types.add(id)),
-            ),
-        ],
+      YmLbl(l.t('whichBike')),
+      EnginePicker(
+        selected: {?engine},
+        tone: p.sos,
+        title: (e) => l.t('engT_$e'),
+        subtitle: (e) => l.t('engSub_$e'),
+        onTap: (e) => setState(() => engine = e),
       ),
-      if (types.contains('accident'))
-        YmBtn(l.t('callAmbulance'), kind: YmBtnKind.ghost, block: true, emoji: '🚑', onTap: () => callPhone('103'))
-      else
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          YmLbl(l.t('bikeMovesQ')),
-          const SizedBox(height: 6),
-          YmSegmented<bool>(
-            value: canMove,
-            onChanged: (v) => setState(() => canMove = v),
-            options: [(true, l.t('yes')), (false, l.t('noTow'))],
-          ),
-        ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('bikeMovesQ')),
+        const SizedBox(height: 6),
+        YmSegmented<bool>(
+          value: canMove,
+          onChanged: (v) => setState(() => canMove = v),
+          options: [(true, l.t('yes')), (false, l.t('noTow'))],
+        ),
+      ]),
+      Row(children: [
+        Icon(Icons.local_hospital_outlined, size: 18, color: p.sos),
+        const SizedBox(width: 8),
+        Expanded(child: Text(l.t('injuredQ'), style: TextStyle(fontSize: 13, color: p.muted))),
+        YmBtn(l.t('callAmbulance'), small: true, kind: YmBtnKind.ghost, onTap: () => callPhone('103')),
+      ]),
       YmField(label: l.t('sosNoteLbl'), hint: l.t('sosNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
       YmPhoneField(label: l.t('phone'), ctrl: phone),
       if (ref.watch(profilePhoneProvider).isEmpty) Text(l.t('addPhoneHint'), style: TextStyle(fontSize: 12.5, color: p.muted)),
       YmBtn(l.t('sendSignal'), kind: YmBtnKind.sos, block: true, busy: sending, onTap: sending ? null : _send),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
     ]);
-  }
-}
-
-/// Demo `.type` tile: emoji + label, red border when selected.
-class _TypeTile extends StatelessWidget {
-  final String emoji, label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _TypeTile({required this.emoji, required this.label, required this.selected, required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    final p = context.ym;
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected ? Color.alphaBlend(p.sos.withValues(alpha: .10), p.soft) : p.soft,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: selected ? p.sos : p.line, width: 2),
-        ),
-        child: Row(children: [
-          Text(emoji, style: const TextStyle(fontSize: 18)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, height: 1.2)),
-          ),
-        ]),
-      ),
-    );
   }
 }
 
@@ -519,7 +482,7 @@ class _MySosState extends ConsumerState<MySosSheet> {
       ]);
     }
     final contacts = ref.watch(emergencyContactsProvider);
-    final svc = L10n.sosService(s.problemId);
+    final svc = engineOf(s.allProblems);
     final names = responders.map((e) => e.name).join(', ');
     return YmSheetBody(children: [
       Text('${L10n.sosEmoji(s.problemId)} ${s.allProblems.map(l.sosType).join(', ')}',
@@ -561,7 +524,7 @@ class _MySosState extends ConsumerState<MySosSheet> {
         _closeSheet(context, widget.asPage);
         showTowListSheet(context);
       }),
-      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.problemName(svc)}' : ''), kind: YmBtnKind.ghost, block: true,
+      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.t('eng_$svc')}' : ''), kind: YmBtnKind.ghost, block: true,
           onTap: () {
         ref.read(servicesFilterProvider.notifier).state = svc;
         _closeSheet(context, widget.asPage);
@@ -693,7 +656,7 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
       ]);
     }
     final iGo = ref.watch(respondedSosProvider).contains(s.id);
-    final svc = L10n.sosService(s.problemId);
+    final svc = engineOf(s.allProblems);
     return YmSheetBody(children: [
       Text('${L10n.sosEmoji(s.problemId)} ${s.allProblems.map(l.sosType).join(', ')}',
           style: context.text.headlineSmall?.copyWith(color: p.sos)),
@@ -730,7 +693,7 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
           YmBtn(l.t('chat'), small: true,
               onTap: () => openChat(context, ref, 'sos', refId: s.id, title: sender?.name ?? l.t('riderLbl'))),
       ]),
-      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.problemName(svc)}' : ''), kind: YmBtnKind.ghost, block: true,
+      YmBtn(l.t('nearMasters') + (svc != null ? ' · ${l.t('eng_$svc')}' : ''), kind: YmBtnKind.ghost, block: true,
           onTap: () {
         ref.read(servicesFilterProvider.notifier).state = svc;
         _closeSheet(context, widget.asPage);

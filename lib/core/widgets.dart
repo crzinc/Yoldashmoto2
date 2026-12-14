@@ -339,7 +339,7 @@ class YmBtn extends StatelessWidget {
             padding: small
                 ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
                 : const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-            child: block ? Center(child: content) : content,
+            child: block ? Center(heightFactor: 1, child: content) : content,
           ),
         ),
       ),
@@ -381,7 +381,10 @@ class YmChip extends StatelessWidget {
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (icon != null) ...[Icon(icon, size: 15, color: fg), const SizedBox(width: 5)],
-            Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg)),
+            Flexible(
+              child: Text(label,
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: fg)),
+            ),
             if (onRemove != null) ...[
               const SizedBox(width: 6),
               GestureDetector(
@@ -445,7 +448,7 @@ class YmTag extends StatelessWidget {
       );
 }
 
-enum YmPillKind { vip, chk, free, busy, ink, sos }
+enum YmPillKind { vip, chk, free, busy, ink, sos, blue }
 
 /// Demo `.pill`: uppercase status badge (VIP / ✓ / free / busy / mine).
 class YmStatusPill extends StatelessWidget {
@@ -462,6 +465,7 @@ class YmStatusPill extends StatelessWidget {
       YmPillKind.busy => (p.soft, p.muted, p.line),
       YmPillKind.ink => (p.ink, p.surface, null),
       YmPillKind.sos => (p.sos, p.onSos, null),
+      YmPillKind.blue => (p.blue, Colors.white, null),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -958,6 +962,114 @@ class YmOpt extends StatelessWidget {
       ),
     );
   }
+}
+
+// ───────────────────────────── Motion ─────────────────────────────
+
+/// Entrance: fades in and slides up once, [index] staggers list items.
+/// Respects the system "reduce motion" setting.
+class YmAppear extends StatefulWidget {
+  final Widget child;
+  final int index;
+  final double dy;
+  const YmAppear({super.key, required this.child, this.index = 0, this.dy = 18});
+  @override
+  State<YmAppear> createState() => _YmAppearState();
+}
+
+class _YmAppearState extends State<YmAppear> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+  late final Animation<double> _a = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = Duration(milliseconds: 45 * widget.index.clamp(0, 8));
+    Future.delayed(delay, () {
+      if (mounted) _c.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return widget.child;
+    return AnimatedBuilder(
+      animation: _a,
+      child: widget.child,
+      builder: (_, child) => Opacity(
+        opacity: _a.value,
+        child: Transform.translate(offset: Offset(0, widget.dy * (1 - _a.value)), child: child),
+      ),
+    );
+  }
+}
+
+/// Number that rolls up / down when it changes (votes, counters).
+class YmCount extends StatelessWidget {
+  final int value;
+  final TextStyle? style;
+  const YmCount(this.value, {super.key, this.style});
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        transitionBuilder: (w, a) {
+          final up = (w.key as ValueKey<int>).value >= value;
+          return ClipRect(
+            child: SlideTransition(
+              position: Tween(begin: Offset(0, up ? .6 : -.6), end: Offset.zero).animate(a),
+              child: FadeTransition(opacity: a, child: w),
+            ),
+          );
+        },
+        child: Text('$value', key: ValueKey(value), style: style),
+      );
+}
+
+/// Soft breathing glow behind a child (live / "searching" states).
+class YmPulse extends StatefulWidget {
+  final Widget child;
+  final Color color;
+  final double size;
+  const YmPulse({super.key, required this.child, required this.color, this.size = 56});
+  @override
+  State<YmPulse> createState() => _YmPulseState();
+}
+
+class _YmPulseState extends State<YmPulse> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: widget.size * 1.7,
+        height: widget.size * 1.7,
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, child) => Stack(alignment: Alignment.center, children: [
+            for (final k in const [0.0, .5])
+              Builder(builder: (_) {
+                final v = (_c.value + k) % 1;
+                return Container(
+                  width: widget.size * (1 + .7 * v),
+                  height: widget.size * (1 + .7 * v),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: widget.color.withValues(alpha: .28 * (1 - v))),
+                );
+              }),
+            child!,
+          ]),
+          child: widget.child,
+        ),
+      );
 }
 
 // ───────────────────────────── States ─────────────────────────────

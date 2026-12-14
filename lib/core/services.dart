@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'backend.dart';
+import 'engine.dart';
 import 'geo.dart';
 import 'repo.dart';
 import 'store.dart';
@@ -379,24 +380,26 @@ final crashServiceProvider = Provider<CrashService>((ref) {
 // ───────────────────────── Matching ─────────────────────────
 
 /// Broadcast matching (MVP §12): first to accept wins (claim_order RPC).
-/// No mechanic in [searchTimeoutSec] → widen once → directory / SOS.
+/// A call reaches mechanics on call (kind mobile / both) who are online
+/// and serve the bike's engine; workshops are for riding over.
+/// No mechanic in [searchTimeoutSec] → widen once → workshops / tow / SOS.
 class MatchingService {
   static const searchTimeoutSec = 60;
   static const widenKm = 10;
   static const baseRadiusKm = 10.0;
 
-  /// Pure helper (unit-tested): eligible mechanics filter.
+  /// Pure helper (unit-tested), mirrors open_orders_near on the server.
   static List<Map<String, dynamic>> eligible(
     List<Map<String, dynamic>> all, {
     required double radiusKm,
-    required String problem,
+    required String engine,
   }) {
     return all.where((m) {
       if (m['online'] != true) return false;
       if (m['blocked'] == true) return false;
+      if (m['kind'] == 'garage') return false;
       if ((m['distKm'] as num) > radiusKm) return false;
-      final sv = (m['services'] as List).cast<String>();
-      return sv.contains(problem);
+      return servesEngine((m['services'] as List).cast<String>(), engine);
     }).toList();
   }
 }

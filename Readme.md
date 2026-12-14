@@ -288,7 +288,7 @@ Revenue streams (in order of launch)
 Courier agency dashboard (B2B SaaS): the agency sees its own couriers' live location, SOS and crash alerts, and safety reports. Proposed price: ~2–3 ₼ per courier per month. Sold by contract and invoice.
 Mechanic and tow operator page subscription (Google Play, monthly, free first month via a Play free-trial offer): the page is public in the directory and on the map while the subscription is live; no admin review. Products ym_mechanic_page / ym_tow_page.
 TOP placement for a mechanic or tow page: first in the directory with a TOP badge, 7 days (ym_page_top_7d).
-VIP listings in the marketplace: top of the market, VIP badge and highlight, 7 or 30 days, periods add up (ym_listing_vip_7d / ym_listing_vip_30d). Boost: lifts a listing to the top of "Newest" once (ym_listing_boost).
+VIP listings in the marketplace: top of the market, VIP badge and highlight, 7 or 30 days, periods add up (ym_listing_vip_7d / ym_listing_vip_30d). Boost: keeps a listing above all regular listings for 30 days, 1 ₼, periods add up (ym_listing_boost).
 Prices are set in Play Console only and shown localized by Google Play.
 Mechanic order commission or inspection fee: once card payments are enabled (Stage 3).
 Insurance partnerships around crash detection (referral fees). Liberty Rider proves insurers will pay for this.

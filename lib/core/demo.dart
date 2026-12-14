@@ -22,7 +22,7 @@ class Demo {
         rating: 4.9,
         distKm: 0,
         kind: 'both',
-        services: ['engine', 'chain', 'brake'],
+        services: ['petrol'],
         area: 'Nizami',
         hours: '09:00–21:00',
         phone: '+994000000001',
@@ -34,7 +34,7 @@ class Demo {
         rating: 4.7,
         distKm: 0,
         kind: 'mobile',
-        services: ['tire', 'battery', 'start'],
+        services: ['petrol', 'electric'],
         area: 'Yasamal',
         phone: '+994000000002',
         point: LatLng(40.3990, 49.8420),
@@ -45,7 +45,7 @@ class Demo {
         rating: 4.8,
         distKm: 0,
         kind: 'garage',
-        services: ['engine', 'overheat', 'cable'],
+        services: ['electric'],
         online: false,
         area: '28 May',
         hours: '10:00–19:00',
@@ -150,8 +150,8 @@ class Demo {
   static final sos = <SosEvent>[
     SosEvent(
         id: 's1',
-        problemId: 'tire',
-        problemIds: const ['tire'],
+        problemId: 'petrol',
+        problemIds: const ['petrol'],
         point: const LatLng(40.4150, 49.8750),
         createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
         comment: 'Flat rear tire near Sahil',
@@ -161,8 +161,8 @@ class Demo {
   static final openOrders = <MechOrder>[
     MechOrder(
         id: 'o1',
-        problemId: 'start',
-        problemIds: const ['start'],
+        problemId: 'electric',
+        problemIds: const ['electric'],
         status: OrderStatus.searching,
         createdAt: DateTime.now().subtract(const Duration(seconds: 30)),
         point: const LatLng(40.4120, 49.8610),

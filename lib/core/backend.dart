@@ -78,6 +78,7 @@ String errorCode(Object e) {
       s.contains('connection')) {
     return 'errNetwork';
   }
+  if (s.contains('chat_closed')) return 'errChatClosed';
   if (s.contains('blocked') || s.contains('forbidden') || s.contains('42501')) {
     return 'errForbidden';
   }

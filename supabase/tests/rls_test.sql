@@ -343,6 +343,96 @@ select pg_temp.ok((select count(*) from listing_comments) = 1, 'others cannot de
 select pg_temp.try_as('a0000000-0000-0000-0000-00000000000a', $$delete from listing_comments$$);
 select pg_temp.ok((select count(*) from listing_comments) = 0, 'seller removes comments');
 
+-- v9: 30-day boost through verified purchases only
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update listings set boost_until = now() + interval '1 year' where seller = auth.uid()$$) like '%forbidden%', 'update cannot grant a boost');
+select pg_temp.ok(billing_grant('t-boost-1','GPA.11','a0000000-0000-0000-0000-00000000000a','ym_listing_boost','boost','1a000000-0000-0000-0000-000000000001',30,false) = 'granted', 'boost granted');
+select pg_temp.ok((select boost_until between now() + interval '29 days' and now() + interval '31 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'boost lasts 30 days');
+select pg_temp.ok(billing_grant('t-boost-2','GPA.12','a0000000-0000-0000-0000-00000000000a','ym_listing_boost','boost','1a000000-0000-0000-0000-000000000001',0,false) = 'granted', 'boost from an old billing function');
+select pg_temp.ok((select boost_until > now() + interval '59 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'boosts add up (0 days = 30)');
+select billing_void('t-boost-2');
+select pg_temp.ok((select boost_until < now() + interval '31 days' from listings where id = '1a000000-0000-0000-0000-000000000001'), 'refunded boost is taken back');
+
+-- v9: calls reach mechanics on call who serve the engine
+select set_config('ym.trusted', '1', true);
+update mechanic_profiles set online = true, cur_lat = 40.40, cur_lng = 49.86, kind = 'mobile', services = '{petrol}'
+ where owner = 'b0000000-0000-0000-0000-00000000000b';
+insert into mechanic_orders(id,rider,problem_id,problem_ids,geom,status) values
+  ('0a000000-0000-0000-0000-0000000000e1',null,'electric','{electric}','SRID=4326;POINT(49.861 40.401)','searching'),
+  ('0a000000-0000-0000-0000-0000000000e2',null,'petrol','{petrol}','SRID=4326;POINT(49.861 40.401)','searching');
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select string_agg(problem_id, ',' order by problem_id) from open_orders_near(40.40, 49.86, 10) where problem_id in ('petrol','electric')$$) = 'petrol', 'petrol mechanic sees petrol calls only');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from open_orders_near(40.40, 49.86, 10) where problem_id = 'tire'$$) = '1', 'calls from before engine types reach everyone');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select claim_order('0a000000-0000-0000-0000-0000000000e1', (select id from mechanic_profiles where owner = auth.uid()))::text$$) = 'false', 'cannot take an electric call');
+select set_config('ym.trusted', '1', true);
+update mechanic_profiles set kind = 'garage', services = '{}' where owner = 'b0000000-0000-0000-0000-00000000000b';
+select set_config('ym.trusted', '', true);
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from open_orders_near(40.40, 49.86, 10)$$) = '0', 'workshops get no calls');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select claim_order('0a000000-0000-0000-0000-0000000000e2', (select id from mechanic_profiles where owner = auth.uid()))::text$$) = 'false', 'workshop cannot take a call');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$update mechanic_profiles set online = true where owner = auth.uid()$$) is null, 'workshop toggles online');
+select pg_temp.ok((select not online from mechanic_profiles where owner = 'b0000000-0000-0000-0000-00000000000b'), 'workshop is never online for calls');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$update mechanic_profiles set kind = 'both', online = true, cur_lat = 40.40, cur_lng = 49.86 where owner = auth.uid()$$) is null, 'turn call-outs on');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select count(*) from open_orders_near(40.40, 49.86, 10) where problem_id in ('petrol','electric')$$) = '2', 'page without engine types serves both');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b',
+  $$select claim_order('0a000000-0000-0000-0000-0000000000e1', (select id from mechanic_profiles where owner = auth.uid()))::text$$) = 'true', 'takes the electric call');
+
+-- v9: forum
+select pg_temp.ok(pg_temp.try_as(null, $$select * from forum_posts$$) is not null
+  or (select count(*) from forum_posts) = 0, 'anon reads nothing');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$insert into forum_posts(id,author,cat,title,body,votes,replies) values ('f0000000-0000-0000-0000-000000000001',auth.uid(),'repair','Не заводится на холоде','Свеча новая',100,9)$$) is null, 'post created');
+select pg_temp.ok((select votes = 0 and replies = 0 from forum_posts where id = 'f0000000-0000-0000-0000-000000000001'), 'counters forced to 0');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$insert into forum_posts(author,cat,title) values (auth.uid(),'repair','abc')$$) like '%forum_posts_title_check%', 'title too short');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into forum_posts(author,cat,title) values ('a0000000-0000-0000-0000-00000000000a','repair','Чужой пост')$$) is not null, 'cannot post as someone else');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$insert into forum_replies(id,post,author,text) values ('f1000000-0000-0000-0000-000000000001','f0000000-0000-0000-0000-000000000001',auth.uid(),'Почистите карбюратор')$$) is null, 'mechanic answers');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into forum_replies(id,post,parent,author,text) values ('f1000000-0000-0000-0000-000000000002','f0000000-0000-0000-0000-000000000001','f1000000-0000-0000-0000-000000000001',auth.uid(),'+1')$$) is null, 'reply to an answer');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$insert into forum_replies(id,post,parent,author,text) values ('f1000000-0000-0000-0000-000000000003','f0000000-0000-0000-0000-000000000001','f1000000-0000-0000-0000-000000000002',auth.uid(),'Спасибо')$$) is null, 'reply to a reply');
+select pg_temp.ok((select parent from forum_replies where id = 'f1000000-0000-0000-0000-000000000003') = 'f1000000-0000-0000-0000-000000000001', 'one level deep');
+select pg_temp.ok((select replies from forum_posts where id = 'f0000000-0000-0000-0000-000000000001') = 3, 'reply counter');
+select pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$update forum_posts set best_reply = 'f1000000-0000-0000-0000-000000000001'$$);
+select pg_temp.ok((select best_reply is null from forum_posts where id = 'f0000000-0000-0000-0000-000000000001'), 'only the author marks the best answer');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update forum_posts set best_reply = gen_random_uuid() where id = 'f0000000-0000-0000-0000-000000000001'$$) like '%forbidden%', 'best answer must belong to the post');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update forum_posts set best_reply = 'f1000000-0000-0000-0000-000000000001' where id = 'f0000000-0000-0000-0000-000000000001'$$) is null, 'author marks the best answer');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$update forum_posts set votes = 50 where id = 'f0000000-0000-0000-0000-000000000001'$$) like '%forbidden%', 'votes are server-managed');
+select pg_temp.ok(pg_temp.try_as('d0000000-0000-0000-0000-00000000000d',
+  $$insert into forum_votes(user_id,target,kind,value) values (auth.uid(),'f0000000-0000-0000-0000-000000000001','post',1)$$) is not null, 'no direct votes');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select forum_vote('f0000000-0000-0000-0000-000000000001','post',1)::text$$) = '1', 'upvote');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select forum_vote('f0000000-0000-0000-0000-000000000001','post',1)::text$$) = '1', 'same vote twice counts once');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select forum_vote('f0000000-0000-0000-0000-000000000001','post',-1)::text$$) = '-1', 'switch to downvote');
+select pg_temp.ok(pg_temp.val_as('b0000000-0000-0000-0000-00000000000b', $$select forum_vote('f1000000-0000-0000-0000-000000000001','reply',1)::text$$) = '1', 'vote on an answer');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select forum_vote('f0000000-0000-0000-0000-000000000001','post',0)::text$$) = '0', 'clear the vote');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d',
+  $$select author_name || ':' || (author_usta is null) || ':' || usta_replied from forum_feed()$$) = 'Alice B:true:true', 'feed: names, usta answered');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d',
+  $$select count(*) from forum_thread('f0000000-0000-0000-0000-000000000001') where author_usta is not null$$) = '1', 'thread: usta badge');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select count(*) from forum_feed(p_q => 'холоде')$$) = '1', 'search');
+select pg_temp.ok(pg_temp.val_as('d0000000-0000-0000-0000-00000000000d', $$select count(*) from forum_feed(p_mine => true)$$) = '0', 'my posts only');
+select pg_temp.try_as('d0000000-0000-0000-0000-00000000000d', $$delete from forum_posts$$);
+select pg_temp.ok((select count(*) from forum_posts) = 1, 'others cannot delete a post');
+select pg_temp.ok(pg_temp.try_as('b0000000-0000-0000-0000-00000000000b',
+  $$delete from forum_replies where id = 'f1000000-0000-0000-0000-000000000001'$$) is null, 'author deletes own answer');
+select pg_temp.ok((select replies = 0 and best_reply is null from forum_posts where id = 'f0000000-0000-0000-0000-000000000001'), 'answers under it go too, counter and best answer follow');
+select pg_temp.ok(pg_temp.try_as('a0000000-0000-0000-0000-00000000000a',
+  $$delete from forum_posts where id = 'f0000000-0000-0000-0000-000000000001'$$) is null, 'author deletes the post');
+select pg_temp.ok((select count(*) from forum_votes) = 0, 'votes go with it');
+
 -- housekeeping
 select public.expire_stale();
 rollback;

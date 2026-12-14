@@ -796,8 +796,9 @@ class Repo {
         final i = Demo.listings.indexWhere((x) => x.id == target);
         if (i < 0) return BuyResult.refunded;
         final e = Demo.listings[i];
-        final days = productId == PlayIds.vip30 ? 30 : 7;
-        Demo.listings[i] = e.copyWith(vipUntil: productId == PlayIds.boost ? e.vipUntil : plus(e.vipUntil, days), bumpedAt: now);
+        Demo.listings[i] = productId == PlayIds.boost
+            ? e.copyWith(boostUntil: plus(e.boostUntil, PlayIds.boostDays), bumpedAt: now)
+            : e.copyWith(vipUntil: plus(e.vipUntil, productId == PlayIds.vip30 ? 30 : 7), bumpedAt: now);
       case PlayIds.top7:
         final m = _demoMech, t = _demoTow;
         if (m != null && m.id == target) {
@@ -922,6 +923,7 @@ class Repo {
         accident: r['accident'] as bool?,
         registered: r['registered'] as bool?,
         vipUntil: _tn(r['vip_until']),
+        boostUntil: _tn(r['boost_until']),
         bumpedAt: _tn(r['bumped_at']),
         inspected: r['inspected'] == true,
         blocked: r['blocked'] == true,
@@ -932,18 +934,20 @@ class Repo {
         createdAt: _t(r['created_at']),
       );
 
-  /// Active VIP listings (all of them) + the newest 300 (boosts count as new).
+  /// Active VIP and boosted listings (all of them) + the newest 300.
   static Future<List<Listing>> listings() async {
     if (!hasSupabase) return List.of(Demo.listings);
     final now = DateTime.now().toUtc().toIso8601String();
     final res = await Future.wait([
       sb.from('listings').select().eq('blocked', false).gt('vip_until', now).limit(200),
+      sb.from('listings').select().eq('blocked', false).gt('boost_until', now).limit(300),
       sb.from('listings').select().eq('blocked', false).order('sort_at', ascending: false).limit(300),
     ]);
+    await _loadBlocks();
     final byId = <String, Listing>{};
-    for (final r in [...res[0], ...res[1]]) {
+    for (final r in res.expand((e) => e)) {
       final l = _listing(r);
-      byId[l.id] = l;
+      if (_shown(l.sellerId)) byId[l.id] = l;
     }
     return byId.values.toList();
   }
@@ -1058,8 +1062,9 @@ class Repo {
   static Future<List<ChatThread>> myChats({bool supportInbox = false}) async {
     if (!hasSupabase) return const [];
     final rows = await sb.rpc('my_chats', params: {'support_inbox': supportInbox}) as List;
+    await _loadBlocks();
     return [
-      for (final r in rows.cast<Map>())
+      for (final r in rows.cast<Map>().where((r) => _shown(r['peer'] as String?)))
         ChatThread(
           id: r['id'] as String,
           kind: r['kind'] as String,
@@ -1071,6 +1076,18 @@ class Repo {
           lastAt: _t(r['last_at']),
         )
     ];
+  }
+
+  /// Who I talk to in [chatId]; null for support chats (and offline).
+  static Future<String?> chatPeer(String chatId) async {
+    if (!hasSupabase) return null;
+    try {
+      final r = await sb.from('chats').select('kind,a,b').eq('id', chatId).maybeSingle();
+      if (r == null || r['kind'] == 'support') return null;
+      return r['a'] == myUid ? r['b'] as String? : r['a'] as String?;
+    } catch (_) {
+      return null;
+    }
   }
 
   static ChatMsg msgFromRow(Map<String, dynamic> r) => ChatMsg(
@@ -1113,6 +1130,60 @@ class Repo {
     }
   }
 
+  // ───────────────────────── Blocked users ─────────────────────────
+
+  /// People I blocked: their listings, comments, forum posts and chats are
+  /// hidden here, and the server stops messages between us.
+  static Set<String> blocked = {};
+  static String? _blocksOf;
+
+  static bool _shown(String? author) => author == null || !blocked.contains(author);
+
+  /// Loads my block list once per signed-in user.
+  static Future<void> _loadBlocks() async {
+    final uid = myUid;
+    if (!hasSupabase || uid == null || _blocksOf == uid) return;
+    try {
+      final rows = await sb.from('user_blocks').select('blocked');
+      blocked = {for (final r in rows) r['blocked'] as String};
+      _blocksOf = uid;
+    } catch (e, st) {
+      reportError(e, st, 'loadBlocks');
+    }
+  }
+
+  static Future<bool> isBlocked(String userId) async {
+    await _loadBlocks();
+    return blocked.contains(userId);
+  }
+
+  static Future<bool> blockUser(String userId, bool v) async {
+    if (!hasSupabase) {
+      v ? blocked.add(userId) : blocked.remove(userId);
+      return true;
+    }
+    try {
+      if (v) {
+        await sb.from('user_blocks').upsert({'blocker': myUid, 'blocked': userId});
+        blocked.add(userId);
+      } else {
+        await sb.from('user_blocks').delete().eq('blocker', myUid!).eq('blocked', userId);
+        blocked.remove(userId);
+      }
+      return true;
+    } catch (e, st) {
+      reportError(e, st, 'blockUser');
+      return false;
+    }
+  }
+
+  /// (id, name) of the people I blocked, newest first.
+  static Future<List<(String, String)>> myBlocks() async {
+    if (!hasSupabase) return [for (final id in blocked) (id, '—')];
+    final rows = await sb.rpc('my_blocks') as List;
+    return [for (final r in rows.cast<Map>()) (r['id'] as String, (r['name'] as String?) ?? '—')];
+  }
+
   // ───────────────────────── Listing comments ─────────────────────────
 
   static final _demoComments = <String, List<ListingComment>>{};
@@ -1120,8 +1191,9 @@ class Repo {
   static Future<List<ListingComment>> listingComments(String listingId) async {
     if (!hasSupabase) return [...?_demoComments[listingId]];
     final rows = await sb.rpc('listing_comments_of', params: {'l': listingId}) as List;
+    await _loadBlocks();
     return [
-      for (final r in rows.cast<Map>())
+      for (final r in rows.cast<Map>().where((r) => _shown(r['author'] as String?)))
         ListingComment(
           id: r['id'] as String,
           text: '${r['text'] ?? ''}',
@@ -1159,6 +1231,204 @@ class Repo {
     }
     try {
       final rows = await sb.from('listing_comments').delete().eq('id', id).select('id');
+      return rows.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ───────────────────────── Forum ─────────────────────────
+
+  /// Me as a forum author (local preview has no account).
+  static String get forumMe => myUid ?? 'demo-me';
+
+  static ForumPost _post(Map r) => ForumPost(
+    id: r['id'] as String,
+    cat: (r['cat'] as String?) ?? 'other',
+    title: '${r['title'] ?? ''}',
+    body: '${r['body'] ?? ''}',
+    authorId: r['author'] as String?,
+    authorName: r['author_name'] as String?,
+    ustaPage: r['author_usta'] as String?,
+    bike: r['bike'] as String?,
+    bestReply: r['best_reply'] as String?,
+    photos: _strs(r['photos']),
+    votes: (r['votes'] as num?)?.toInt() ?? 0,
+    replies: (r['replies'] as num?)?.toInt() ?? 0,
+    myVote: (r['my_vote'] as num?)?.toInt() ?? 0,
+    ustaReplied: r['usta_replied'] == true,
+    at: _t(r['created_at']),
+  );
+
+  /// Feed: newest or top, optional category / search / my posts.
+  static Future<List<ForumPost>> forumFeed({String? cat, String q = '', String sort = 'new', bool mine = false}) async {
+    if (!hasSupabase) {
+      final s = q.toLowerCase();
+      final list = [
+        for (final p in _ForumDemo.posts)
+          if ((cat == null || p.cat == cat) &&
+              (!mine || p.authorId == forumMe) &&
+              (s.isEmpty || '${p.title} ${p.body}'.toLowerCase().contains(s)))
+            p,
+      ];
+      list.sort(sort == 'top' ? (a, b) => b.votes.compareTo(a.votes) : (a, b) => b.at.compareTo(a.at));
+      return list;
+    }
+    final rows =
+        await sb.rpc('forum_feed', params: {'p_cat': cat, 'p_q': q.trim().isEmpty ? null : q.trim(), 'p_sort': sort, 'p_mine': mine})
+            as List;
+    await _loadBlocks();
+    return rows.cast<Map>().map(_post).where((p) => _shown(p.authorId)).toList();
+  }
+
+  static Future<ForumPost?> forumPost(String id) async {
+    if (!hasSupabase) return _ForumDemo.posts.where((p) => p.id == id).firstOrNull;
+    final rows = await sb.rpc('forum_feed', params: {'p_id': id}) as List;
+    return rows.isEmpty ? null : _post(rows.first as Map);
+  }
+
+  /// Answers of a post, oldest first.
+  static Future<List<ForumReply>> forumThread(String postId) async {
+    if (!hasSupabase) return [...?_ForumDemo.replies[postId]];
+    final rows = await sb.rpc('forum_thread', params: {'p': postId}) as List;
+    await _loadBlocks();
+    return [
+      for (final r in rows.cast<Map>().where((r) => _shown(r['author'] as String?)))
+        ForumReply(
+          id: r['id'] as String,
+          parent: r['parent'] as String?,
+          authorId: r['author'] as String?,
+          authorName: r['author_name'] as String?,
+          ustaPage: r['author_usta'] as String?,
+          text: '${r['text'] ?? ''}',
+          votes: (r['votes'] as num?)?.toInt() ?? 0,
+          myVote: (r['my_vote'] as num?)?.toInt() ?? 0,
+          at: _t(r['created_at']),
+        ),
+    ];
+  }
+
+  /// New post ([id] null) or an edit of mine. Null on success, else an
+  /// l10n error key.
+  static Future<String?> saveForumPost({
+    String? id,
+    required String cat,
+    required String title,
+    required String body,
+    String? bike,
+    List<String> photos = const [],
+  }) async {
+    final row = {
+      'cat': cat,
+      'title': title.trim(),
+      'body': body.trim(),
+      'bike': (bike?.trim().isEmpty ?? true) ? null : bike!.trim(),
+      'photos': photos.where((u) => u.startsWith('http')).take(3).toList(),
+    };
+    if (!hasSupabase) {
+      final i = _ForumDemo.posts.indexWhere((p) => p.id == id);
+      final cur = i < 0 ? null : _ForumDemo.posts[i];
+      final p = ForumPost(
+        id: id ?? nid(),
+        cat: cat,
+        title: row['title'] as String,
+        body: row['body'] as String,
+        bike: row['bike'] as String?,
+        authorId: forumMe,
+        authorName: 'Me',
+        photos: row['photos'] as List<String>,
+        votes: cur?.votes ?? 0,
+        replies: cur?.replies ?? 0,
+        bestReply: cur?.bestReply,
+        at: cur?.at ?? DateTime.now(),
+      );
+      i < 0 ? _ForumDemo.posts.insert(0, p) : _ForumDemo.posts[i] = p;
+      return null;
+    }
+    try {
+      if (id == null) {
+        await sb.from('forum_posts').insert({...row, 'author': myUid});
+      } else {
+        await sb.from('forum_posts').update(row).eq('id', id);
+      }
+      return null;
+    } catch (e, st) {
+      final code = errorCode(e);
+      if (code == 'errGeneric') reportError(e, st, 'saveForumPost');
+      return code;
+    }
+  }
+
+  static Future<bool> deleteForumPost(String id) async {
+    if (!hasSupabase) {
+      _ForumDemo.posts.removeWhere((p) => p.id == id);
+      return true;
+    }
+    try {
+      final rows = await sb.from('forum_posts').delete().eq('id', id).select('id');
+      return rows.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Null on success, else an l10n error key.
+  static Future<String?> addForumReply(String postId, String text, {String? parent}) async {
+    final t = text.trim();
+    if (t.isEmpty) return null;
+    final body = t.length > 400 ? t.substring(0, 400) : t;
+    if (!hasSupabase) {
+      _ForumDemo.replies
+          .putIfAbsent(postId, () => [])
+          .add(ForumReply(id: nid(), text: body, parent: parent, authorId: forumMe, authorName: 'Me', at: DateTime.now()));
+      final i = _ForumDemo.posts.indexWhere((p) => p.id == postId);
+      if (i >= 0) _ForumDemo.posts[i] = _ForumDemo.posts[i].copyWith(replies: _ForumDemo.posts[i].replies + 1);
+      return null;
+    }
+    try {
+      await sb.from('forum_replies').insert({'post': postId, 'parent': parent, 'author': myUid, 'text': body});
+      return null;
+    } catch (e, st) {
+      final code = errorCode(e);
+      if (code == 'errGeneric') reportError(e, st, 'addForumReply');
+      return code;
+    }
+  }
+
+  static Future<bool> deleteForumReply(String postId, String id) async {
+    if (!hasSupabase) {
+      _ForumDemo.replies[postId]?.removeWhere((r) => r.id == id || r.parent == id);
+      return true;
+    }
+    try {
+      final rows = await sb.from('forum_replies').delete().eq('id', id).select('id');
+      return rows.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// ▲ 1 / ▼ -1 / clear 0 on a post ('post') or an answer ('reply').
+  /// Returns the new score, null when it failed.
+  static Future<int?> forumVote(String target, String kind, int v) async {
+    if (!hasSupabase) return null; // the UI already shows the local result
+    try {
+      return (await sb.rpc('forum_vote', params: {'t': target, 'k': kind, 'v': v}) as num?)?.toInt();
+    } catch (e, st) {
+      if (errorCode(e) == 'errGeneric') reportError(e, st, 'forumVote');
+      return null;
+    }
+  }
+
+  /// The post author marks an answer as the best one.
+  static Future<bool> markBestReply(String postId, String replyId) async {
+    if (!hasSupabase) {
+      final i = _ForumDemo.posts.indexWhere((p) => p.id == postId);
+      if (i >= 0) _ForumDemo.posts[i] = _ForumDemo.posts[i].copyWith(bestReply: replyId);
+      return true;
+    }
+    try {
+      final rows = await sb.from('forum_posts').update({'best_reply': replyId}).eq('id', postId).select('id');
       return rows.isNotEmpty;
     } catch (_) {
       return false;
@@ -1369,3 +1639,87 @@ class Repo {
 /// Is the PostgREST error a "function not found" (schema not migrated)?
 bool isMissingRpc(Object e) =>
     e is PostgrestException && (e.code == 'PGRST202' || e.code == '42883');
+
+/// Local preview forum (the examples of forum.html).
+class _ForumDemo {
+  static DateTime _ago(int min) => DateTime.now().subtract(Duration(minutes: min));
+  static final posts = <ForumPost>[
+    ForumPost(
+      id: 'p1',
+      cat: 'repair',
+      authorName: 'Tural',
+      bike: 'Haojue 110',
+      title: 'Moped soyuq havada işə düşmür',
+      body: 'Səhərlər 10–15 dəqiqə basıram, ancaq sonra işləyir. Şam yenidir. Nə ola bilər?',
+      votes: 14,
+      replies: 2,
+      bestReply: 'c1',
+      ustaReplied: true,
+      at: _ago(35),
+    ),
+    ForumPost(
+      id: 'p2',
+      cat: 'route',
+      authorName: 'Nihad',
+      bike: 'KTM Duke 390',
+      title: 'Həftəsonu Quba yolu: kim gəlir?',
+      body: 'Şənbə 08:00-da Sumqayıt dairəsindən çıxırıq. Qrup halında, sürət 90–100.',
+      votes: 22,
+      replies: 1,
+      at: _ago(120),
+    ),
+    ForumPost(
+      id: 'p3',
+      cat: 'parts',
+      authorName: 'Leyla',
+      bike: 'Honda PCX 125',
+      title: 'PCX üçün orijinal əyləc kolodkası haradan?',
+      body: 'Bakıda orijinal kolodka satan yer bilən var?',
+      votes: 6,
+      replies: 1,
+      ustaReplied: true,
+      at: _ago(300),
+    ),
+    ForumPost(
+      id: 'p4',
+      cat: 'question',
+      authorName: 'Murad',
+      bike: 'Yamaha MT-07',
+      title: 'Zənciri nə qədər tez-tez yağlamaq lazımdır?',
+      body: 'Gündə 40–50 km sürürəm, şəhər içi.',
+      votes: 9,
+      at: _ago(600),
+    ),
+  ];
+  static final replies = <String, List<ForumReply>>{
+    'p1': [
+      ForumReply(
+        id: 'c1',
+        authorName: 'Kamran Usta',
+        ustaPage: 'm1',
+        text: 'Karbüratorda jiklyor tutulub, ya da hava qapağı (choke) işləmir. Karbüratoru təmizlətmək lazımdır, 15–20 dəqiqəlik işdir.',
+        votes: 11,
+        at: _ago(20),
+      ),
+      ForumReply(
+        id: 'c2',
+        parent: 'c1',
+        authorName: 'Kamran',
+        text: 'Məndə də eyni idi, karbüratoru təmizlətdim, düzəldi.',
+        votes: 4,
+        at: _ago(12),
+      ),
+    ],
+    'p2': [ForumReply(id: 'c3', authorName: 'Orxan', text: 'Mən varam, GS ilə gələcəm.', votes: 3, at: _ago(90))],
+    'p3': [
+      ForumReply(
+        id: 'c4',
+        authorName: 'Elvin Moto',
+        ustaPage: 'm2',
+        text: 'Bizdə var, həm orijinal, həm analoq. Gəlin, yerində taxarıq.',
+        votes: 5,
+        at: _ago(250),
+      ),
+    ],
+  };
+}

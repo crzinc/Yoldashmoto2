@@ -2278,3 +2278,546 @@ revoke execute on function public.sos_responder_left() from public, anon, authen
 revoke execute on function public.order_taken_mark() from public, anon, authenticated;
 revoke execute on function public.guard_chat_message() from public, anon, authenticated;
 revoke execute on function public.guard_listing_comment() from public, anon, authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v9 · engine types instead of repair categories, mechanic calls go to
+--      mechanics on call only, 30-day listing boost, forum
+--      (idempotent, safe to re-run)
+-- ═══════════════════════════════════════════════════════════════════════
+
+-- ---------- engine types ----------
+-- SOS, mechanic calls and mechanic pages only say what powers the bike:
+-- problem_id / problem_ids = 'petrol' | 'electric' ('accident' = crash
+-- detection); mechanic_profiles.services ⊆ {'petrol','electric'}.
+-- Old rows keep their categories (history); pages without an engine type
+-- serve both until edited.
+insert into problem_types(id,az,ru,en) values
+ ('petrol','Benzinli','Бензиновый','Petrol'),
+ ('electric','Elektrikli','Электрический','Electric')
+on conflict (id) do nothing;
+
+-- Does a mechanic with [services] work on [engine]?
+create or replace function public.mech_serves(services text[], engine text) returns boolean
+language sql immutable set search_path = public as $$
+  select engine is null or engine not in ('petrol','electric')
+      or not (coalesce(services, '{}') && array['petrol','electric'])
+      or engine = any(services);
+$$;
+grant execute on function public.mech_serves(text[], text) to anon, authenticated, service_role;
+
+-- ---------- calls: "don't want to ride to a workshop? call a mechanic" ----------
+-- Workshops (kind = 'garage') are ridden to; a call reaches only mechanics
+-- on call (mobile / both), online, serving the bike's engine.
+create or replace function public.open_orders_near(lat double precision, lng double precision, km double precision)
+returns table (
+  id uuid, rider uuid, problem_id text, problem_ids text[], comment text, landmark text,
+  bike_title text, price_approx int, status text, created_at timestamptz, radius_km numeric,
+  lat double precision, lng double precision, dist_km double precision)
+language sql stable security definer set search_path = public as $$
+  select o.id, o.rider, o.problem_id, o.problem_ids, o.comment, o.landmark,
+         o.bike_title, o.price_approx, o.status, o.created_at, o.radius_km,
+         st_y(o.geom::geometry), st_x(o.geom::geometry),
+         st_distance(o.geom, st_setsrid(st_makepoint(lng, lat), 4326)::geography) / 1000.0
+  from mechanic_orders o
+  join mechanic_profiles mp on mp.owner = auth.uid() and mp.status = 'approved'
+  where public.is_not_blocked()
+    and mp.kind in ('mobile','both')
+    and public.mech_serves(coalesce(mp.services, '{}') || coalesce(mp.specs, '{}'), o.problem_id)
+    and o.status = 'searching' and o.mechanic is null
+    and o.rider is distinct from auth.uid()
+    and o.created_at > now() - interval '2 hours'
+    and st_dwithin(o.geom, st_setsrid(st_makepoint(lng, lat), 4326)::geography,
+                   least(km, coalesce(o.radius_km, 10), 50) * 1000)
+  order by o.created_at desc
+  limit 50;
+$$;
+
+create or replace function public.order_push_targets(o uuid)
+returns table (user_id uuid, lang text)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.lang
+  from mechanic_orders mo
+  join mechanic_profiles mp on mp.online and mp.status = 'approved' and mp.kind in ('mobile','both')
+  join profiles p on p.id = mp.owner and not p.blocked
+  where mo.id = o
+    and mp.owner is distinct from mo.rider
+    and public.mech_serves(coalesce(mp.services, '{}') || coalesce(mp.specs, '{}'), mo.problem_id)
+    and mp.cur_lat is not null
+    and st_dwithin(st_setsrid(st_makepoint(mp.cur_lng, mp.cur_lat), 4326)::geography,
+                   mo.geom, least(coalesce(mp.radius_km, 10), coalesce(mo.radius_km, 10), 50) * 1000);
+$$;
+
+create or replace function public.claim_order(o uuid, m uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare ok boolean;
+begin
+  if not public.is_not_blocked() then return false; end if;
+  if not exists (select 1 from mechanic_profiles mp join mechanic_orders mo on mo.id = o
+                 where mp.id = m and mp.owner = auth.uid() and mp.status = 'approved'
+                   and mp.kind in ('mobile','both')
+                   and public.mech_serves(coalesce(mp.services, '{}') || coalesce(mp.specs, '{}'), mo.problem_id)) then
+    return false;
+  end if;
+  -- One active job per mechanic.
+  if exists (select 1 from mechanic_orders where mechanic = m
+             and status in ('accepted','onTheWay','arrived','inProgress')) then
+    return false;
+  end if;
+  perform set_config('ym.trusted', '1', true);
+  update mechanic_orders set mechanic = m, status = 'accepted', updated_at = now()
+  where id = o and status = 'searching' and mechanic is null;
+  ok := found;
+  perform set_config('ym.trusted', '', true);
+  return ok;
+end $$;
+
+-- Workshops are never "online" for calls.
+create or replace function public.guard_mechanic_profile() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    new.status := case when public.billing_live(new.owner, 'mechanic') then 'approved' else 'unpaid' end;
+    new.rating := 5.0;
+    new.orders_done := 0;
+    new.top_until := null;
+    if new.kind = 'garage' then new.online := false; end if;
+    return new;
+  end if;
+  if new.status is distinct from old.status then
+    raise exception 'forbidden: status is admin-only';
+  end if;
+  -- Owner edits of a rejected profile put it back behind the subscription.
+  if old.status = 'rejected' then
+    new.status := case when public.billing_live(new.owner, 'mechanic') then 'approved' else 'unpaid' end;
+    new.status_reason := null;
+  end if;
+  if new.rating is distinct from old.rating or new.orders_done is distinct from old.orders_done then
+    raise exception 'forbidden: rating is server-managed';
+  end if;
+  if new.top_until is distinct from old.top_until then
+    raise exception 'forbidden: paid placement is server-managed';
+  end if;
+  if new.online and (new.status <> 'approved' or new.kind = 'garage') then new.online := false; end if;
+  return new;
+end $$;
+
+-- ---------- listing boost: 30 days above the regular feed ----------
+-- ym_listing_boost (1 ₼ in Play Console) now lasts 30 days; buying again
+-- adds 30 more. VIP stays above boosted listings.
+alter table listings add column if not exists boost_until timestamptz;
+create index if not exists listings_boost_idx on listings (boost_until) where boost_until is not null;
+
+create or replace function public.guard_listing() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then return new; end if;
+  if tg_op = 'INSERT' then
+    new.inspected := false; new.blocked := false;
+    new.vip_until := null; new.boost_until := null; new.bumped_at := null;
+    return new;
+  end if;
+  if new.inspected is distinct from old.inspected or new.blocked is distinct from old.blocked
+     or new.vip_until is distinct from old.vip_until or new.boost_until is distinct from old.boost_until
+     or new.bumped_at is distinct from old.bumped_at then
+    raise exception 'forbidden: badges and paid placement are server-managed';
+  end if;
+  return new;
+end $$;
+
+create or replace function public.billing_grant(
+  p_token text, p_order text, p_owner uuid, p_product text, p_effect text,
+  p_target uuid, p_days int, p_test boolean) returns text
+language plpgsql security definer set search_path = public as $$
+declare n int := 0; st text;
+        -- A billing function deployed before v9 sends 0 days for a boost.
+        d int := case when p_effect = 'boost' and coalesce(p_days, 0) <= 0 then 30
+                      else greatest(coalesce(p_days, 0), 0) end;
+begin
+  insert into play_purchases (purchase_token, order_id, owner, product_id, effect, target_id, days, test)
+  values (p_token, p_order, p_owner, p_product, p_effect, p_target, d, coalesce(p_test, false))
+  on conflict (purchase_token) do nothing;
+  if not found then
+    select status into st from play_purchases where purchase_token = p_token;
+    return st;
+  end if;
+
+  perform set_config('ym.trusted', '1', true);
+  if p_effect = 'vip' then
+    update listings
+       set vip_until = greatest(coalesce(vip_until, now()), now()) + make_interval(days => d),
+           bumped_at = now()
+     where id = p_target and seller = p_owner and not blocked;
+    get diagnostics n = row_count;
+  elsif p_effect = 'boost' then
+    update listings
+       set boost_until = greatest(coalesce(boost_until, now()), now()) + make_interval(days => d),
+           bumped_at = now()
+     where id = p_target and seller = p_owner and not blocked;
+    get diagnostics n = row_count;
+  elsif p_effect = 'top' then
+    update mechanic_profiles
+       set top_until = greatest(coalesce(top_until, now()), now()) + make_interval(days => d)
+     where id = p_target and owner = p_owner;
+    get diagnostics n = row_count;
+    if n = 0 then
+      update tow_profiles
+         set top_until = greatest(coalesce(top_until, now()), now()) + make_interval(days => d)
+       where id = p_target and owner = p_owner;
+      get diagnostics n = row_count;
+    end if;
+  end if;
+  perform set_config('ym.trusted', '', true);
+
+  if n = 0 then
+    update play_purchases set status = 'refunded' where purchase_token = p_token;
+    return 'refunded';
+  end if;
+  return 'granted';
+end $$;
+
+create or replace function public.billing_void(p_token text) returns void
+language plpgsql security definer set search_path = public as $$
+declare r play_purchases;
+begin
+  update play_purchases set status = 'voided'
+   where purchase_token = p_token and status = 'granted'
+  returning * into r;
+  if not found or r.days <= 0 then return; end if;
+  perform set_config('ym.trusted', '1', true);
+  if r.effect = 'vip' then
+    update listings set vip_until = nullif(greatest(vip_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and vip_until is not null;
+  elsif r.effect = 'boost' then
+    update listings set boost_until = nullif(greatest(boost_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and boost_until is not null;
+  elsif r.effect = 'top' then
+    update mechanic_profiles set top_until = nullif(greatest(top_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and top_until is not null;
+    update tow_profiles set top_until = nullif(greatest(top_until - make_interval(days => r.days), now()), now())
+     where id = r.target_id and top_until is not null;
+  end if;
+  perform set_config('ym.trusted', '', true);
+end $$;
+revoke execute on function public.billing_grant(text, text, uuid, text, text, uuid, int, boolean) from public, anon, authenticated;
+revoke execute on function public.billing_void(text) from public, anon, authenticated;
+
+-- ---------- forum ----------
+-- Riders ask, mechanics (approved page = "usta" badge) and riders answer.
+-- One level of replies; the author marks the best answer; ▲▼ votes.
+create table if not exists forum_posts (
+  id uuid primary key default gen_random_uuid(),
+  author uuid references profiles(id) on delete set null,
+  cat text not null check (cat in ('repair','parts','route','question','other')),
+  title text not null check (char_length(title) between 5 and 90),
+  body text not null default '' check (char_length(body) <= 1000),
+  bike text check (char_length(coalesce(bike, '')) <= 40),
+  photos text[] not null default '{}' check (cardinality(photos) <= 3),
+  best_reply uuid,
+  votes int not null default 0,
+  replies int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists forum_posts_new_idx on forum_posts (created_at desc);
+create index if not exists forum_posts_top_idx on forum_posts (votes desc, created_at desc);
+create index if not exists forum_posts_author_idx on forum_posts (author, created_at desc);
+
+create table if not exists forum_replies (
+  id uuid primary key default gen_random_uuid(),
+  post uuid not null references forum_posts(id) on delete cascade,
+  parent uuid references forum_replies(id) on delete cascade,
+  author uuid references profiles(id) on delete set null,
+  text text not null check (char_length(text) between 1 and 400),
+  votes int not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists forum_replies_post_idx on forum_replies (post, created_at);
+
+create table if not exists forum_votes (
+  user_id uuid not null references profiles(id) on delete cascade,
+  target uuid not null,
+  kind text not null check (kind in ('post','reply')),
+  value smallint not null check (value in (-1, 1)),
+  created_at timestamptz not null default now(),
+  primary key (user_id, target)
+);
+
+-- Approved mechanic page of a user (the "usta" badge links to it).
+create or replace function public.usta_page(u uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select id from mechanic_profiles where owner = u and status = 'approved' limit 1;
+$$;
+revoke execute on function public.usta_page(uuid) from public, anon;
+grant execute on function public.usta_page(uuid) to authenticated, service_role;
+
+alter table forum_posts enable row level security;
+alter table forum_replies enable row level security;
+alter table forum_votes enable row level security;
+
+drop policy if exists "forum posts read" on forum_posts;
+create policy "forum posts read" on forum_posts for select using (
+  auth.role() = 'authenticated' and (not public.is_blocked_user(author) or author = auth.uid() or public.is_admin()));
+drop policy if exists "forum posts insert" on forum_posts;
+create policy "forum posts insert" on forum_posts for insert with check (
+  author = auth.uid() and public.is_not_blocked());
+drop policy if exists "forum posts update" on forum_posts;
+create policy "forum posts update" on forum_posts for update
+  using (author = auth.uid() or public.is_admin()) with check (author = auth.uid() or public.is_admin());
+drop policy if exists "forum posts delete" on forum_posts;
+create policy "forum posts delete" on forum_posts for delete using (author = auth.uid() or public.is_admin());
+
+drop policy if exists "forum replies read" on forum_replies;
+create policy "forum replies read" on forum_replies for select using (
+  auth.role() = 'authenticated' and (not public.is_blocked_user(author) or author = auth.uid() or public.is_admin()));
+drop policy if exists "forum replies insert" on forum_replies;
+create policy "forum replies insert" on forum_replies for insert with check (
+  author = auth.uid() and public.is_not_blocked() and exists (select 1 from forum_posts p where p.id = post));
+drop policy if exists "forum replies delete" on forum_replies;
+create policy "forum replies delete" on forum_replies for delete using (author = auth.uid() or public.is_admin());
+-- forum_votes: no direct access (forum_vote() only).
+
+create or replace function public.guard_forum_post() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.is_admin() or public.ym_trusted() then
+    new.updated_at := now();
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if (select count(*) from forum_posts
+        where author = new.author and created_at > now() - interval '1 hour') >= 5 then
+      raise exception 'rate_limit: too many posts';
+    end if;
+    new.votes := 0; new.replies := 0; new.best_reply := null;
+    new.created_at := now(); new.updated_at := now();
+    return new;
+  end if;
+  if new.author is distinct from old.author or new.votes is distinct from old.votes
+     or new.replies is distinct from old.replies or new.created_at is distinct from old.created_at then
+    raise exception 'forbidden: server-managed forum fields';
+  end if;
+  if new.best_reply is not null and new.best_reply is distinct from old.best_reply
+     and not exists (select 1 from forum_replies where id = new.best_reply and post = new.id) then
+    raise exception 'forbidden: best answer must be a reply to this post';
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists trg_forum_post_guard on forum_posts;
+create trigger trg_forum_post_guard before insert or update on forum_posts
+  for each row execute function public.guard_forum_post();
+
+create or replace function public.guard_forum_reply() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare top uuid;
+begin
+  if not public.is_admin() and (select count(*) from forum_replies
+      where author = new.author and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'rate_limit: too many replies';
+  end if;
+  if new.parent is not null then
+    -- One level deep: an answer to an answer hangs under the top one.
+    select coalesce(parent, id) into top from forum_replies where id = new.parent and post = new.post;
+    if top is null then raise exception 'forbidden: parent is not in this post'; end if;
+    new.parent := top;
+  end if;
+  new.votes := 0;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists trg_forum_reply_guard on forum_replies;
+create trigger trg_forum_reply_guard before insert on forum_replies
+  for each row execute function public.guard_forum_reply();
+
+-- Reply counter + best answer cleanup.
+create or replace function public.on_forum_reply() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('ym.trusted', '1', true);
+  if tg_op = 'INSERT' then
+    update forum_posts set replies = replies + 1 where id = new.post;
+  else
+    update forum_posts set replies = greatest(replies - 1, 0),
+           best_reply = case when best_reply = old.id then null else best_reply end
+     where id = old.post;
+    delete from forum_votes where target = old.id;
+  end if;
+  perform set_config('ym.trusted', '', true);
+  return null;
+end $$;
+drop trigger if exists trg_forum_reply_count on forum_replies;
+create trigger trg_forum_reply_count after insert or delete on forum_replies
+  for each row execute function public.on_forum_reply();
+
+create or replace function public.on_forum_post_deleted() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from forum_votes where target = old.id;
+  return null;
+end $$;
+drop trigger if exists trg_forum_post_deleted on forum_posts;
+create trigger trg_forum_post_deleted after delete on forum_posts
+  for each row execute function public.on_forum_post_deleted();
+
+-- ▲ (1) / ▼ (-1) / clear (0). Returns the new score.
+create or replace function public.forum_vote(t uuid, k text, v int) returns int
+language plpgsql security definer set search_path = public as $$
+declare cur int; total int;
+begin
+  if auth.uid() is null or not public.is_not_blocked() then raise exception 'forbidden'; end if;
+  if v not in (-1, 0, 1) or k not in ('post','reply') then raise exception 'bad vote'; end if;
+  select value into cur from forum_votes where user_id = auth.uid() and target = t;
+  cur := coalesce(cur, 0);
+  if v = cur then
+    if k = 'post' then select votes into total from forum_posts where id = t;
+    else select votes into total from forum_replies where id = t; end if;
+    return coalesce(total, 0);
+  end if;
+  if v = 0 then
+    delete from forum_votes where user_id = auth.uid() and target = t;
+  else
+    insert into forum_votes (user_id, target, kind, value) values (auth.uid(), t, k, v)
+    on conflict (user_id, target) do update set value = excluded.value, created_at = now();
+  end if;
+  perform set_config('ym.trusted', '1', true);
+  if k = 'post' then
+    update forum_posts set votes = votes + (v - cur) where id = t returning votes into total;
+  else
+    update forum_replies set votes = votes + (v - cur) where id = t returning votes into total;
+  end if;
+  perform set_config('ym.trusted', '', true);
+  if total is null then raise exception 'not found'; end if;
+  return total;
+end $$;
+
+-- Feed (or one post with p_id), with author names, usta badge, my vote.
+create or replace function public.forum_feed(
+  p_cat text default null, p_q text default null, p_sort text default 'new',
+  p_mine boolean default false, p_id uuid default null, p_limit int default 100)
+returns table (id uuid, author uuid, author_name text, author_usta uuid, cat text, title text, body text,
+               bike text, photos text[], best_reply uuid, votes int, replies int, my_vote int,
+               usta_replied boolean, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.author, pr.name, public.usta_page(p.author), p.cat, p.title, p.body,
+         p.bike, p.photos, p.best_reply, p.votes, p.replies,
+         coalesce((select v.value from forum_votes v where v.user_id = auth.uid() and v.target = p.id), 0)::int,
+         exists (select 1 from forum_replies r where r.post = p.id and public.usta_page(r.author) is not null),
+         p.created_at
+  from forum_posts p
+  left join profiles pr on pr.id = p.author
+  where auth.role() = 'authenticated'
+    and (not public.is_blocked_user(p.author) or p.author = auth.uid())
+    and (p_id is null or p.id = p_id)
+    and (p_cat is null or p.cat = p_cat)
+    and (not p_mine or p.author = auth.uid())
+    and (coalesce(p_q, '') = ''
+         or p.title ilike '%' || replace(replace(p_q, '%', '\%'), '_', '\_') || '%'
+         or p.body ilike '%' || replace(replace(p_q, '%', '\%'), '_', '\_') || '%')
+  order by case when p_sort = 'top' then p.votes end desc nulls last, p.created_at desc
+  limit least(greatest(coalesce(p_limit, 100), 1), 200);
+$$;
+
+create or replace function public.forum_thread(p uuid)
+returns table (id uuid, parent uuid, author uuid, author_name text, author_usta uuid,
+               text text, votes int, my_vote int, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.id, r.parent, r.author, pr.name, public.usta_page(r.author), r.text, r.votes,
+         coalesce((select v.value from forum_votes v where v.user_id = auth.uid() and v.target = r.id), 0)::int,
+         r.created_at
+  from forum_replies r
+  left join profiles pr on pr.id = r.author
+  where auth.role() = 'authenticated' and r.post = p
+    and (not public.is_blocked_user(r.author) or r.author = auth.uid())
+  order by r.created_at
+  limit 500;
+$$;
+
+revoke execute on function public.forum_vote(uuid, text, int) from public, anon;
+grant execute on function public.forum_vote(uuid, text, int) to authenticated;
+revoke execute on function public.forum_feed(text, text, text, boolean, uuid, int) from public, anon;
+grant execute on function public.forum_feed(text, text, text, boolean, uuid, int) to authenticated;
+revoke execute on function public.forum_thread(uuid) from public, anon;
+grant execute on function public.forum_thread(uuid) to authenticated;
+revoke execute on function public.guard_forum_post() from public, anon, authenticated;
+revoke execute on function public.guard_forum_reply() from public, anon, authenticated;
+revoke execute on function public.on_forum_reply() from public, anon, authenticated;
+revoke execute on function public.on_forum_post_deleted() from public, anon, authenticated;
+
+-- Push: a reply → the post author (and the author of the answer replied to).
+drop trigger if exists trg_notify_forum on forum_replies;
+create trigger trg_notify_forum after insert on forum_replies
+  for each row execute function public.ym_notify();
+
+-- Forum photos: public bucket, own folder only (same rules as the others).
+insert into storage.buckets (id, name, public) values ('forum','forum', true)
+on conflict (id) do nothing;
+update storage.buckets set file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg','image/png','image/webp','image/heic']
+  where id = 'forum';
+drop policy if exists "storage public read media" on storage.objects;
+create policy "storage public read media" on storage.objects
+  for select using (bucket_id in ('avatars','sos-photos','listings','forum'));
+drop policy if exists "storage auth insert own folder" on storage.objects;
+create policy "storage auth insert own folder" on storage.objects for insert with check (
+  bucket_id in ('avatars','sos-photos','listings','docs','forum')
+  and auth.role() = 'authenticated' and public.is_not_blocked()
+  and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- v10 · user blocks (App Store guideline 1.2): anyone can block another
+--       user. The app hides their posts, answers, comments, listings and
+--       chats; the server stops messages between the two.
+--       Idempotent, safe to re-run.
+-- ═══════════════════════════════════════════════════════════════════════
+create table if not exists user_blocks (
+  blocker uuid not null references profiles(id) on delete cascade,
+  blocked uuid not null references profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+alter table user_blocks enable row level security;
+drop policy if exists "user blocks own read" on user_blocks;
+create policy "user blocks own read" on user_blocks for select using (blocker = auth.uid());
+drop policy if exists "user blocks own insert" on user_blocks;
+create policy "user blocks own insert" on user_blocks for insert with check (blocker = auth.uid());
+drop policy if exists "user blocks own delete" on user_blocks;
+create policy "user blocks own delete" on user_blocks for delete using (blocker = auth.uid());
+
+-- People I blocked, with names (Profile → Blocked users).
+create or replace function public.my_blocks()
+returns table (id uuid, name text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select b.blocked, p.name, b.created_at
+  from user_blocks b left join profiles p on p.id = b.blocked
+  where b.blocker = auth.uid()
+  order by b.created_at desc;
+$$;
+revoke execute on function public.my_blocks() from public, anon;
+grant execute on function public.my_blocks() to authenticated;
+
+-- Chat messages: no message once either side blocked the other
+-- (support chats stay open).
+create or replace function public.guard_chat_message() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare peer uuid;
+begin
+  select case when c.a = new.sender then c.b else c.a end into peer
+    from chats c where c.id = new.chat and c.kind <> 'support';
+  if peer is not null and exists (
+       select 1 from user_blocks
+        where (blocker = new.sender and blocked = peer)
+           or (blocker = peer and blocked = new.sender)) then
+    raise exception 'chat_closed: user blocked';
+  end if;
+  if (select count(*) from chat_messages
+      where sender = new.sender and created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'rate_limit: too many messages';
+  end if;
+  new.created_at := now();
+  update chats set last_text = left(new.text, 120), last_at = now(), last_sender = new.sender
+   where id = new.chat;
+  return new;
+end $$;
+revoke execute on function public.guard_chat_message() from public, anon, authenticated;

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/backend.dart';
+import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/geo.dart';
@@ -19,6 +20,7 @@ import '../core/widgets.dart';
 import 'billing.dart' show PageTopCard, SubscriptionTile, openPlaySubscriptions;
 import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
+import 'forum.dart' show MyForumPostsCard;
 
 const appVersion = '1.0.0';
 
@@ -79,6 +81,9 @@ class ProfileScreen extends ConsumerWidget {
           _ => const _RiderCard(),
         },
 
+        // ── Forum ──
+        const MyForumPostsCard(),
+
         // ── Radius ──
         YmLbl(l.t('notifRadius')),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -113,6 +118,7 @@ class ProfileScreen extends ConsumerWidget {
           YmRow(icon: Icons.sell_outlined, title: l.t('myListings'), onTap: () => context.push('/my-listings')),
           YmRow(icon: Icons.history_rounded, title: l.t('activity'), onTap: () => context.push('/activity')),
           YmRow(icon: Icons.chat_bubble_outline_rounded, title: l.t('messages'), onTap: () => context.push('/chats')),
+          YmRow(icon: Icons.block_rounded, title: l.t('blockedUsers'), onTap: () => context.push('/blocked')),
           YmRow(icon: Icons.notifications_none_rounded, title: l.t('notifs'), onTap: () => context.push('/notifs')),
           YmRow(
             icon: Icons.contact_phone_outlined,
@@ -338,10 +344,12 @@ class _MasterCard extends ConsumerWidget {
         (l.t('hours'), mp.hours),
         (l.t('note'), mp.note),
       ]),
-      Text(l.f('servicesN', {'n': '${mp.services.length}'}), style: TextStyle(fontSize: 12, color: context.muted, fontWeight: FontWeight.w600)),
-      Wrap(spacing: 8, runSpacing: 8, children: [for (final s in mp.services) YmTag(l.problemName(s))]),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        YmBtn(l.t('addService'), small: true, kind: YmBtnKind.accent, onTap: () => showMasterForm(context)),
+        YmTag(l.t('kindTag_${mp.kind}')),
+        for (final e in servedEngines(mp.services)) YmTag(l.t('eng_$e')),
+      ]),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        YmBtn(l.t('editProfile'), small: true, kind: YmBtnKind.accent, onTap: () => showMasterForm(context)),
         if (public != null) YmBtn(l.t('viewMyPage'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, public)),
         if (mp.approved) YmBtn(l.t('workCtaBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => context.push('/work')),
       ]),

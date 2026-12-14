@@ -8,7 +8,7 @@ void main() {
       final at = DateTime.utc(2026, 10, 16, 12);
       final op = Backend.encodeSosOp(
         id: 'a1b2',
-        problemIds: const ['tire', 'chain'],
+        problemIds: const ['petrol'],
         point: const LatLng(40.4093, 49.8671),
         comment: 'flat | near Sahil',
         auto: true,
@@ -17,7 +17,7 @@ void main() {
       final d = Backend.decodeSosOp(op)!;
       expect(d.id, 'a1b2');
       expect(d.at, at);
-      expect(d.problemIds, ['tire', 'chain']);
+      expect(d.problemIds, ['petrol']);
       expect(d.point.latitude, closeTo(40.4093, 1e-9));
       expect(d.point.longitude, closeTo(49.8671, 1e-9));
       expect(d.comment, 'flat | near Sahil');
@@ -32,7 +32,7 @@ void main() {
 
     test('landmark and "can move" survive the outbox', () {
       final op = Backend.encodeSosOp(
-          id: 'x', problemIds: const ['tire'], point: const LatLng(1, 2), landmark: 'Neftçilər 12', canMove: false);
+          id: 'x', problemIds: const ['electric'], point: const LatLng(1, 2), landmark: 'Neftçilər 12', canMove: false);
       final d = Backend.decodeSosOp(op)!;
       expect(d.landmark, 'Neftçilər 12');
       expect(d.canMove, isFalse);
@@ -54,8 +54,8 @@ void main() {
 
     test('dropQueuedSos removes only the matching SOS', () {
       final q = OfflineQueueN();
-      final a = Backend.encodeSosOp(id: 'a', problemIds: const ['tire'], point: const LatLng(1, 2));
-      final b = Backend.encodeSosOp(id: 'b', problemIds: const ['fuel'], point: const LatLng(1, 2));
+      final a = Backend.encodeSosOp(id: 'a', problemIds: const ['electric'], point: const LatLng(1, 2));
+      final b = Backend.encodeSosOp(id: 'b', problemIds: const ['petrol'], point: const LatLng(1, 2));
       q.enqueue(a);
       q.enqueue(b);
       expect(Backend.dropQueuedSos(q, 'a'), isTrue);

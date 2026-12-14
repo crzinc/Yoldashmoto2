@@ -2,7 +2,7 @@
 // Called by the ym_notify() DB trigger (pg_net) on:
 //   sos_events INSERT/status UPDATE, sos_responders INSERT,
 //   mechanic_orders INSERT/status UPDATE, chat_messages INSERT,
-//   listing_comments INSERT.
+//   listing_comments INSERT, forum_replies INSERT.
 // Wakes up devices with FCM (works when the app is closed) and sends crash
 // SMS to emergency contacts.
 //
@@ -38,9 +38,15 @@ const T: Record<string, Record<Lang, string>> = {
   support: { az: 'Dəstək', ru: 'Поддержка', en: 'Support' },
   newComment: { az: 'Elanınıza yeni şərh', ru: 'Новый комментарий к объявлению', en: 'New comment on your ad' },
   st_searching: { az: 'Usta imtina etdi, yenisini axtarırıq', ru: 'Мастер отказался, ищем другого', en: 'The mechanic dropped out, searching again' },
+  forumReply: { az: 'Yazınıza cavab', ru: 'Ответ на ваш вопрос', en: 'New answer to your post' },
+  forumReplyUsta: { az: '🔧 Usta yazınıza cavab verdi', ru: '🔧 Мастер ответил на ваш вопрос', en: '🔧 A mechanic answered your post' },
+  forumReplyToYou: { az: 'Cavabınıza cavab yazdılar', ru: 'Вам ответили на форуме', en: 'Someone replied to you' },
 };
 
 const PROBLEMS: Record<string, Record<Lang, string>> = {
+  petrol: { az: '⛽ Benzinli', ru: '⛽ Бензиновый', en: '⛽ Petrol' },
+  electric: { az: '⚡ Elektrikli', ru: '⚡ Электрический', en: '⚡ Electric' },
+  // Rows saved before engine types.
   chain: { az: 'Zəncir', ru: 'Цепь', en: 'Chain' },
   fuel: { az: 'Yanacaq bitdi', ru: 'Кончился бензин', en: 'Out of fuel' },
   tire: { az: 'Təkər', ru: 'Шина', en: 'Flat tire' },
@@ -223,6 +229,31 @@ async function onListingComment(db: SupabaseClient, p: Payload) {
   }));
 }
 
+/** Forum reply → the post author, and the author of the answer replied to. */
+async function onForumReply(db: SupabaseClient, p: Payload) {
+  const r = p.record;
+  const { data: post } = await db.from('forum_posts').select('author').eq('id', r.post).maybeSingle();
+  let parentAuthor: string | null = null;
+  if (r.parent) {
+    const { data: pr } = await db.from('forum_replies').select('author').eq('id', r.parent).maybeSingle();
+    parentAuthor = (pr?.author as string | null) ?? null;
+  }
+  const { data: usta } = await db.from('mechanic_profiles').select('id')
+    .eq('owner', r.author).eq('status', 'approved').maybeSingle();
+  const route = `/forum/${r.post}`;
+  const owner = post?.author as string | undefined;
+  if (owner && owner !== r.author) {
+    await fanout(db, await langsOf(db, [owner]), (_t, l) => ({
+      title: tr(usta ? 'forumReplyUsta' : 'forumReply', l), body: cut(r.text, 120), route,
+    }));
+  }
+  if (parentAuthor && parentAuthor !== r.author && parentAuthor !== owner) {
+    await fanout(db, await langsOf(db, [parentAuthor]), (_t, l) => ({
+      title: tr('forumReplyToYou', l), body: cut(r.text, 120), route,
+    }));
+  }
+}
+
 Deno.serve(async (req) => {
   const secret = Deno.env.get('NOTIFY_SECRET');
   if (req.method !== 'POST' || !secret || req.headers.get('x-ym-secret') !== secret) {
@@ -246,6 +277,7 @@ Deno.serve(async (req) => {
     else if (p.table === 'mechanic_orders' && p.op === 'UPDATE') await onOrderUpdate(db, p);
     else if (p.table === 'chat_messages' && p.op === 'INSERT') await onChatMessage(db, p);
     else if (p.table === 'listing_comments' && p.op === 'INSERT') await onListingComment(db, p);
+    else if (p.table === 'forum_replies' && p.op === 'INSERT') await onForumReply(db, p);
     return Response.json({ ok: true });
   } catch (e) {
     console.error('notify failed', p.table, p.op, e);

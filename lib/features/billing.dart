@@ -386,7 +386,7 @@ class _Offer extends StatelessWidget {
 
 Future<void> showPromoteListing(BuildContext context, Listing e) => showYmSheet(context, PromoteListingSheet(listing: e));
 
-/// VIP 7 / 30 days and boost for one of my listings.
+/// Boost for 30 days (the main offer), plus VIP when configured in Play.
 class PromoteListingSheet extends ConsumerStatefulWidget {
   final Listing listing;
   const PromoteListingSheet({super.key, required this.listing});
@@ -417,45 +417,133 @@ class _PromoteListingState extends ConsumerState<PromoteListingSheet> {
     final l = ref.watch(l10nProvider);
     final products = ref.watch(storeProductsProvider);
     final pr = products.valueOrNull ?? const <String, StoreProduct>{};
-    // Fresh copy: VIP may have just been extended.
+    final testing = ref.watch(freeModeProvider).valueOrNull ?? false;
+    // Fresh copy: the boost / VIP may have just been extended.
     final e = ref.watch(listingsProvider).valueOrNull?.where((x) => x.id == widget.listing.id).firstOrNull ?? widget.listing;
     return YmSheetBody(children: [
       Text(l.t('promoteTitle'), style: context.text.headlineSmall),
       Text(e.title, style: TextStyle(fontSize: 13, color: context.muted)),
+      if (testing) YmNotice(l.t('payTestMode'), tone: YmTone.info, icon: Icons.science_outlined),
       if (e.vip) YmNotice(l.f('vipActiveUntil', {'date': l.day(e.vipUntil!)}), tone: YmTone.success),
+      if (e.boosted) YmNotice(l.f('boostActiveUntil', {'date': l.day(e.boostUntil!)}), tone: YmTone.info),
       if (!PlayBilling.enabled)
         YmNotice(l.t('payUnavailable'), tone: YmTone.neutral)
       else if (products.isLoading)
         const Center(child: Padding(padding: EdgeInsets.all(20), child: YmSpinner()))
-      else if (pr.isEmpty)
+      else if (pr[PlayIds.boost] == null && pr[PlayIds.vip7] == null && pr[PlayIds.vip30] == null)
         YmNotice(l.t('payNotConfigured'), tone: YmTone.warn)
       else ...[
-        _Offer(
-          title: l.t(e.vip ? 'vip7Extend' : 'vip7'),
-          subtitle: l.t('vipSub'),
-          price: pr[PlayIds.vip7]?.price,
-          busy: buying == PlayIds.vip7,
-          onTap: buying == null ? () => _buy(PlayIds.vip7) : null,
-        ),
-        _Offer(
-          title: l.t(e.vip ? 'vip30Extend' : 'vip30'),
-          subtitle: l.t('vip30Sub'),
-          price: pr[PlayIds.vip30]?.price,
-          badge: l.t('bestValue'),
-          busy: buying == PlayIds.vip30,
-          onTap: buying == null ? () => _buy(PlayIds.vip30) : null,
-        ),
-        _Offer(
-          title: l.t('boost'),
-          subtitle: l.t('boostSub'),
-          price: pr[PlayIds.boost]?.price,
-          busy: buying == PlayIds.boost,
-          onTap: buying == null ? () => _buy(PlayIds.boost) : null,
-        ),
+        if (pr[PlayIds.boost] case final boost?)
+          YmAppear(
+            child: _BoostHero(
+              price: boost.price,
+              extend: e.boosted,
+              busy: buying == PlayIds.boost,
+              onTap: buying == null ? () => _buy(PlayIds.boost) : null,
+            ),
+          ),
+        if (pr[PlayIds.vip7] case final vip?)
+          YmAppear(
+            index: 1,
+            child: _Offer(
+              title: l.t(e.vip ? 'vip7Extend' : 'vip7'),
+              subtitle: l.t('vipSub'),
+              price: vip.price,
+              busy: buying == PlayIds.vip7,
+              onTap: buying == null ? () => _buy(PlayIds.vip7) : null,
+            ),
+          ),
+        if (pr[PlayIds.vip30] case final vip?)
+          YmAppear(
+            index: 2,
+            child: _Offer(
+              title: l.t(e.vip ? 'vip30Extend' : 'vip30'),
+              subtitle: l.t('vip30Sub'),
+              price: vip.price,
+              badge: l.t('bestValue'),
+              busy: buying == PlayIds.vip30,
+              onTap: buying == null ? () => _buy(PlayIds.vip30) : null,
+            ),
+          ),
         Text(l.t('promoteFine'), style: TextStyle(fontSize: 12, color: context.muted, height: 1.35)),
       ],
       YmBtn(l.t('close'), kind: YmBtnKind.ghost, block: true, onTap: () => Navigator.of(context).maybePop()),
     ]);
+  }
+}
+
+/// The boost offer: blue card, what you get, one big button.
+class _BoostHero extends ConsumerWidget {
+  final String price;
+  final bool extend, busy;
+  final VoidCallback? onTap;
+  const _BoostHero({required this.price, required this.extend, required this.busy, this.onTap});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    const fg = Colors.white;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [p.blue, Color.lerp(p.blue, Colors.black, .35)!],
+        ),
+        boxShadow: [BoxShadow(color: p.blue.withValues(alpha: .35), blurRadius: 22, offset: const Offset(0, 10))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Text('⚡', style: TextStyle(fontSize: 22)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(l.t(extend ? 'boostExtendTitle' : 'boostTitle').toUpperCase(),
+                style: const TextStyle(fontFamily: YmFonts.display, fontSize: 21, fontWeight: FontWeight.w700, color: fg, letterSpacing: .4)),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.end, spacing: 6, children: [
+          Text(price, style: ymDisplay(context, 40, color: fg)),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(l.f('boostPer', {'n': '${PlayIds.boostDays}'}), style: TextStyle(color: fg.withValues(alpha: .85), fontWeight: FontWeight.w600)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        for (final k in const ['boostPoint1', 'boostPoint2', 'boostPoint3'])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.check_rounded, size: 18, color: fg),
+              const SizedBox(width: 8),
+              Expanded(child: Text(l.t(k), style: TextStyle(color: fg.withValues(alpha: .95), fontSize: 13.5, height: 1.3))),
+            ]),
+          ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(YmRadii.md),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(YmRadii.md),
+              onTap: busy ? null : onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Center(
+                  child: busy
+                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2, color: p.blue))
+                      : Text(l.f(extend ? 'boostCtaExtend' : 'boostCta', {'price': price}),
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color.lerp(p.blue, Colors.black, .2))),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
   }
 }
 

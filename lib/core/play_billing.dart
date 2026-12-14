@@ -17,7 +17,11 @@ class PlayIds {
   // One-time consumables.
   static const vip7 = 'ym_listing_vip_7d';
   static const vip30 = 'ym_listing_vip_30d';
+
+  /// Boost: the listing stays above the regular feed for [boostDays]
+  /// (1 ₼ in Play Console; buying again adds another month).
   static const boost = 'ym_listing_boost';
+  static const boostDays = 30;
   static const top7 = 'ym_page_top_7d';
 
   static const subs = {mechanicPage, towPage};
@@ -236,7 +240,7 @@ class PlayBilling {
     PlayIds.towPage: StoreProduct(id: PlayIds.towPage, price: '14,99 ₼', trial: 'P1M', period: 'P1M'),
     PlayIds.vip7: StoreProduct(id: PlayIds.vip7, price: '4,99 ₼'),
     PlayIds.vip30: StoreProduct(id: PlayIds.vip30, price: '14,99 ₼'),
-    PlayIds.boost: StoreProduct(id: PlayIds.boost, price: '1,99 ₼'),
+    PlayIds.boost: StoreProduct(id: PlayIds.boost, price: '1,00 ₼'),
     PlayIds.top7: StoreProduct(id: PlayIds.top7, price: '7,99 ₼'),
   };
 }

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/backend.dart';
 import '../core/config.dart';
+import '../core/play_billing.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -27,6 +28,7 @@ class TermsScreen extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xxl),
         children: [
           block(l.t('tosTitle'), l.t('tosBody')),
+          block(l.t('contentTitle'), l.t('contentBody')),
           block(l.t('privacyTitle'), l.t('privacyBody')),
           Padding(
             padding: const EdgeInsets.only(bottom: YmSpace.xl),
@@ -36,7 +38,8 @@ class TermsScreen extends ConsumerWidget {
                   onTap: () => launchUrl(Uri.parse(AppConfig.privacyUrl), mode: LaunchMode.externalApplication)),
             ),
           ),
-          block(l.t('paymentsTitle'), l.t('paymentsBody')),
+          // Store-specific wording: only where Google Play is the way to pay.
+          if (PlayBilling.enabled) block(l.t('paymentsTitle'), l.t('paymentsBody')),
         ],
       ),
     );

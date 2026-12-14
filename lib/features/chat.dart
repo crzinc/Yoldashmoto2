@@ -21,6 +21,111 @@ Future<void> openChat(BuildContext context, WidgetRef ref, String kind,
   context.push('/chat/$id?t=${Uri.encodeComponent(title)}');
 }
 
+/// Blocks [userId] after a confirmation: their posts, comments, listings
+/// and chats disappear for me, and neither of us can message the other.
+Future<bool> confirmBlockUser(BuildContext context, WidgetRef ref, String userId, {String? name}) async {
+  final l = ref.read(l10nProvider);
+  final yes = await ymConfirm(context,
+      title: name == null ? l.t('blockUserQ') : l.f('blockQ', {'name': name}), body: l.t('blockBody'), confirm: l.t('block'), cancel: l.t('cancel'), destructive: true);
+  if (!yes) return false;
+  final ok = await Repo.blockUser(userId, true);
+  if (!context.mounted) return false;
+  if (!ok) {
+    ymToast(context, l.t('errNetwork'));
+    return false;
+  }
+  ref.invalidate(listingsProvider);
+  ref.invalidate(myChatsProvider);
+  ymToast(context, l.t('blockedDone'));
+  return true;
+}
+
+/// Report / block menu for someone else's content.
+class ReportBlockMenu extends ConsumerWidget {
+  final VoidCallback onReport;
+  final VoidCallback? onBlock;
+  final Color? color;
+  const ReportBlockMenu({super.key, required this.onReport, this.onBlock, this.color});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    return PopupMenuButton<VoidCallback>(
+      icon: Icon(Icons.more_vert_rounded, color: color),
+      onSelected: (f) => f(),
+      itemBuilder: (_) => [
+        PopupMenuItem(value: onReport, child: Text(l.t('report'))),
+        if (onBlock != null) PopupMenuItem(value: onBlock, child: Text(l.t('block'), style: TextStyle(color: context.ym.sos))),
+      ],
+    );
+  }
+}
+
+/// Profile → Blocked users.
+class BlockedUsersScreen extends ConsumerStatefulWidget {
+  const BlockedUsersScreen({super.key});
+  @override
+  ConsumerState<BlockedUsersScreen> createState() => _BlockedState();
+}
+
+class _BlockedState extends ConsumerState<BlockedUsersScreen> {
+  List<(String, String)>? list;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await Repo.myBlocks();
+      if (mounted) {
+        setState(() {
+          list = r;
+          failed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> _unblock(String id) async {
+    final l = ref.read(l10nProvider);
+    final ok = await Repo.blockUser(id, false);
+    if (!mounted) return;
+    if (!ok) return ymToast(context, l.t('errNetwork'));
+    ref.invalidate(listingsProvider);
+    ref.invalidate(myChatsProvider);
+    ymToast(context, l.t('unblockedDone'));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final items = list;
+    return YmScaffold(
+      title: l.t('blockedUsers'),
+      body: items == null
+          ? failed
+              ? YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: _load)
+              : const Center(child: YmSpinner())
+          : items.isEmpty
+              ? YmEmpty(l.t('noBlocked'), icon: Icons.block_rounded)
+              : ListView(children: [
+                  for (final (id, name) in items)
+                    ListTile(
+                      leading: YmAvatar(name, radius: 18),
+                      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: TextButton(onPressed: () => _unblock(id), child: Text(l.t('unblock'))),
+                    ),
+                ]),
+    );
+  }
+}
+
 /// My conversations (profile → Messages).
 final myChatsProvider = FutureProvider.autoDispose<List<ChatThread>>((ref) {
   ref.watch(sessionProvider.select((s) => s.loggedIn));
@@ -113,6 +218,9 @@ class _ChatState extends ConsumerState<ChatScreen> {
   final scroll = ScrollController();
   List<ChatMsg>? msgs;
   bool failed = false, sending = false;
+  /// The other person (null in support chats) and whether I blocked them.
+  String? peer;
+  bool peerBlocked = false;
   RealtimeChannel? _ch;
   Timer? _poll;
 
@@ -121,6 +229,7 @@ class _ChatState extends ConsumerState<ChatScreen> {
     super.initState();
     _load();
     _listen();
+    _loadPeer();
     // Realtime can drop silently on mobile networks: a slow safety net.
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _load());
   }
@@ -147,6 +256,39 @@ class _ChatState extends ConsumerState<ChatScreen> {
     } catch (_) {
       if (mounted && msgs == null) setState(() => failed = true);
     }
+  }
+
+  Future<void> _loadPeer() async {
+    final id = await Repo.chatPeer(widget.id);
+    if (id == null) return;
+    final b = await Repo.isBlocked(id);
+    if (mounted) {
+      setState(() {
+        peer = id;
+        peerBlocked = b;
+      });
+    }
+  }
+
+  Future<void> _report() async {
+    final l = ref.read(l10nProvider);
+    final r = await ymPrompt(context, title: l.t('report'), hint: l.t('reportHint'), confirm: l.t('send'), cancel: l.t('cancel'));
+    if (r == null) return;
+    final ok = await Backend.report('chat', widget.id, r);
+    if (mounted) ymToast(context, l.t(ok ? 'reportSent' : 'errNetwork'));
+  }
+
+  Future<void> _block() async {
+    if (await confirmBlockUser(context, ref, peer!) && mounted) setState(() => peerBlocked = true);
+  }
+
+  Future<void> _unblock() async {
+    final l = ref.read(l10nProvider);
+    final ok = await Repo.blockUser(peer!, false);
+    if (!mounted) return;
+    if (!ok) return ymToast(context, l.t('errNetwork'));
+    ref.invalidate(myChatsProvider);
+    setState(() => peerBlocked = false);
   }
 
   void _listen() {
@@ -210,10 +352,25 @@ class _ChatState extends ConsumerState<ChatScreen> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (peer != null) ReportBlockMenu(onReport: _report, onBlock: peerBlocked ? null : _block),
+        ],
+      ),
       body: SafeArea(
         child: Column(children: [
           Expanded(child: body),
+          if (peerBlocked)
+            Container(
+              padding: const EdgeInsets.fromLTRB(YmSpace.page, 10, 8, 10),
+              decoration: BoxDecoration(color: p.surface, border: Border(top: BorderSide(color: p.line))),
+              child: Row(children: [
+                Expanded(child: Text(l.t('chatBlockedByMe'), style: TextStyle(color: p.muted))),
+                TextButton(onPressed: _unblock, child: Text(l.t('unblock'))),
+              ]),
+            )
+          else
           Container(
             padding: const EdgeInsets.fromLTRB(YmSpace.page, 8, 8, 8),
             decoration: BoxDecoration(color: p.surface, border: Border(top: BorderSide(color: p.line))),

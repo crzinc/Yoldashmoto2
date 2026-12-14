@@ -7,6 +7,7 @@ import '../features/billing.dart';
 import '../features/chat.dart';
 import '../features/auth.dart';
 import '../features/directory_tow.dart';
+import '../features/forum.dart';
 import '../features/garage_history_profile.dart';
 import '../features/home_map.dart';
 import '../features/marketplace.dart';
@@ -27,7 +28,7 @@ class SessionRefresh extends ValueNotifier<Session> {
 }
 
 const _publicRoutes = ['/welcome', '/login', '/signup', '/terms'];
-const tabRoutes = ['/map', '/masters', '/tow', '/market', '/profile'];
+const tabRoutes = ['/map', '/masters', '/tow', '/forum', '/market', '/profile'];
 
 final rootNavKey = GlobalKey<NavigatorState>();
 
@@ -58,6 +59,7 @@ GoRouter buildRouter(SessionRefresh refresh) {
           StatefulShellBranch(routes: [GoRoute(path: '/map', builder: (_, __) => const MapScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/masters', builder: (_, __) => const MastersScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/tow', builder: (_, __) => const TowScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/forum', builder: (_, __) => const ForumScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/market', builder: (_, __) => const MarketScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen())]),
         ],
@@ -81,8 +83,10 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/listing/new', builder: (_, __) => const ListingEditScreen()),
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),
       GoRoute(path: '/listing/:id', builder: (_, st) => ListingDetailScreen(id: st.pathParameters['id']!)),
+      GoRoute(path: '/forum/:id', builder: (_, st) => ForumPostScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/admin', builder: (_, __) => const AdminScreen()),
       GoRoute(path: '/chats', builder: (_, __) => const ChatsScreen()),
+      GoRoute(path: '/blocked', builder: (_, __) => const BlockedUsersScreen()),
       GoRoute(
           path: '/chat/:id',
           builder: (ctx, st) => Consumer(
@@ -99,8 +103,8 @@ GoRouter buildRouter(SessionRefresh refresh) {
   );
 }
 
-/// Bottom tab bar (demo `nav.tabs`): 5 tabs, line icons, amber indicator,
-/// red badge with nearby SOS count on the map tab.
+/// Bottom tab bar (demo `nav.tabs`): 6 tabs, line icons, sliding amber
+/// indicator, red badge with nearby SOS count on the map tab.
 class AppShell extends ConsumerStatefulWidget {
   final StatefulNavigationShell shell;
   const AppShell({super.key, required this.shell});
@@ -153,7 +157,14 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
         context.push('/crash');
       }
     });
-    const tabs = [('map', 'tab_map'), ('wrench', 'tab_masters'), ('truck', 'tab_tow'), ('tag', 'tab_market'), ('user', 'tab_me')];
+    const tabs = [
+      ('map', 'tab_map'),
+      ('wrench', 'tab_masters'),
+      ('truck', 'tab_tow'),
+      ('forum', 'tab_forum'),
+      ('tag', 'tab_market'),
+      ('user', 'tab_me'),
+    ];
     final cur = widget.shell.currentIndex;
     final p = context.ym;
     return Scaffold(
@@ -175,25 +186,39 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
                       widget.shell.goBranch(i, initialLocation: i == cur);
                     },
                     child: Stack(clipBehavior: Clip.none, alignment: Alignment.topCenter, children: [
-                      if (cur == i)
-                        FractionallySizedBox(
-                          widthFactor: .44,
+                      AnimatedScale(
+                        scale: cur == i ? 1 : 0,
+                        duration: const Duration(milliseconds: 260),
+                        curve: Curves.easeOutBack,
+                        child: FractionallySizedBox(
+                          widthFactor: .5,
                           child: Container(
                             height: 3,
                             decoration: BoxDecoration(
                                 color: p.accent, borderRadius: const BorderRadius.vertical(bottom: Radius.circular(3))),
                           ),
                         ),
+                      ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(2, 9, 2, 10),
+                        padding: const EdgeInsets.fromLTRB(1, 9, 1, 10),
                         child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          YmGlyph(tabs[i].$1, size: 24, color: cur == i ? p.ink : p.muted),
+                          AnimatedScale(
+                            scale: cur == i ? 1.1 : 1,
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                            child: YmGlyph(tabs[i].$1, size: 23, color: cur == i ? p.ink : p.muted),
+                          ),
                           const SizedBox(height: 3),
-                          Text(l.t(tabs[i].$2),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .3, color: cur == i ? p.ink : p.muted)),
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 200),
+                            style: TextStyle(
+                                fontFamily: YmFonts.body,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: .2,
+                                color: cur == i ? p.ink : p.muted),
+                            child: Text(l.t(tabs[i].$2), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
                         ]),
                       ),
                       if (i == 0 && sosCount > 0)

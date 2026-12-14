@@ -255,8 +255,9 @@ class Listing {
   final List<String> photos;
   final DateTime? createdAt;
 
-  /// Paid placement: VIP until [vipUntil]; [bumpedAt] = last boost.
-  final DateTime? vipUntil, bumpedAt;
+  /// Paid placement: VIP until [vipUntil]; boosted (lifted above the
+  /// regular "newest" feed) until [boostUntil]; [bumpedAt] = last purchase.
+  final DateTime? vipUntil, boostUntil, bumpedAt;
 
   // Electric.
   final double? powerKw, chargeHours;
@@ -285,6 +286,7 @@ class Listing {
     this.engine = 'petrol',
     this.cc,
     this.vipUntil,
+    this.boostUntil,
     this.bumpedAt,
     this.inspected = false,
     this.blocked = false,
@@ -313,10 +315,12 @@ class Listing {
 
   bool get vip => vipUntil != null && vipUntil!.isAfter(DateTime.now());
 
+  bool get boosted => boostUntil != null && boostUntil!.isAfter(DateTime.now());
+
   /// Position in "newest": a boost lifts the listing as if just posted.
   DateTime get sortAt => bumpedAt ?? createdAt ?? DateTime(0);
 
-  Listing copyWith({DateTime? vipUntil, DateTime? bumpedAt}) => Listing(
+  Listing copyWith({DateTime? vipUntil, DateTime? boostUntil, DateTime? bumpedAt}) => Listing(
         id: id,
         title: title,
         city: city,
@@ -328,6 +332,7 @@ class Listing {
         engine: engine,
         cc: cc,
         vipUntil: vipUntil ?? this.vipUntil,
+        boostUntil: boostUntil ?? this.boostUntil,
         bumpedAt: bumpedAt ?? this.bumpedAt,
         inspected: inspected,
         blocked: blocked,
@@ -535,4 +540,85 @@ class Subscription {
 
   /// Auto-renew is off: the page closes at [paidUntil].
   bool get ending => live && !autoRenew;
+}
+
+/// Forum question / topic. [ustaPage] = approved mechanic page of the
+/// author (the "usta" badge links to it).
+class ForumPost {
+  final String id, cat, title, body;
+  final String? authorId, authorName, ustaPage, bike, bestReply;
+  final List<String> photos;
+  final int votes, replies, myVote;
+
+  /// A mechanic has answered.
+  final bool ustaReplied;
+  final DateTime at;
+  const ForumPost({
+    required this.id,
+    required this.cat,
+    required this.title,
+    this.body = '',
+    this.authorId,
+    this.authorName,
+    this.ustaPage,
+    this.bike,
+    this.bestReply,
+    this.photos = const [],
+    this.votes = 0,
+    this.replies = 0,
+    this.myVote = 0,
+    this.ustaReplied = false,
+    required this.at,
+  });
+
+  bool get solved => bestReply != null;
+
+  ForumPost copyWith({int? votes, int? myVote, int? replies, String? bestReply, bool? ustaReplied}) => ForumPost(
+        id: id,
+        cat: cat,
+        title: title,
+        body: body,
+        authorId: authorId,
+        authorName: authorName,
+        ustaPage: ustaPage,
+        bike: bike,
+        bestReply: bestReply ?? this.bestReply,
+        photos: photos,
+        votes: votes ?? this.votes,
+        replies: replies ?? this.replies,
+        myVote: myVote ?? this.myVote,
+        ustaReplied: ustaReplied ?? this.ustaReplied,
+        at: at,
+      );
+}
+
+/// Answer in a forum thread; [parent] = the top-level answer it replies to.
+class ForumReply {
+  final String id, text;
+  final String? parent, authorId, authorName, ustaPage;
+  final int votes, myVote;
+  final DateTime at;
+  const ForumReply({
+    required this.id,
+    required this.text,
+    this.parent,
+    this.authorId,
+    this.authorName,
+    this.ustaPage,
+    this.votes = 0,
+    this.myVote = 0,
+    required this.at,
+  });
+
+  ForumReply copyWith({int? votes, int? myVote}) => ForumReply(
+        id: id,
+        text: text,
+        parent: parent,
+        authorId: authorId,
+        authorName: authorName,
+        ustaPage: ustaPage,
+        votes: votes ?? this.votes,
+        myVote: myVote ?? this.myVote,
+        at: at,
+      );
 }

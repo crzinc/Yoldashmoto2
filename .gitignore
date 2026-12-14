@@ -21,3 +21,7 @@ GoogleService-Info.plist
 
 # Supabase CLI local state
 supabase/.temp/
+
+# Secrets
+*.p8
+GoogleService-Info*.plist

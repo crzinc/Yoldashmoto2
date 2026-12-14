@@ -64,7 +64,7 @@ class BikeArt extends StatelessWidget {
 
 /// Line icons from the demo tab bar / truck tile (24×24, stroke 2).
 class YmGlyph extends StatelessWidget {
-  final String name; // map | wrench | truck | tag | user
+  final String name; // map | wrench | truck | forum | tag | user
   final double size;
   final Color? color;
   const YmGlyph(this.name, {super.key, this.size = 24, this.color});
@@ -77,6 +77,7 @@ class YmGlyph extends StatelessWidget {
     'tag':
         '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="8" cy="8" r="1.5"/>',
     'user': '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
+    'forum': '<path d="M21 12a7 7 0 0 1-10.2 6.2L4 20l1.8-5.6A7 7 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/>',
   };
   @override
   Widget build(BuildContext context) {

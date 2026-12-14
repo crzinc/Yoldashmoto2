@@ -220,10 +220,29 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text(l.t('vip30')), findsOneWidget);
-    expect(find.text('1,99 ₼'), findsOneWidget);
+    expect(find.text('1,00 ₼'), findsOneWidget);
     await tester.tap(find.text(l.t('vip30')));
     await tester.pumpAndSettle();
     expect(Demo.listings.firstWhere((x) => x.id == e.id).vip, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('boost: 30 days above the feed for 1 ₼ (preview)', (tester) async {
+    const l = L10n('ru');
+    tester.view.physicalSize = const Size(360 * 3, 1400 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final e = Demo.listings.first;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [settingsProvider.overrideWith((_) => SettingsN(const Settings(lang: 'ru')))],
+      child: MaterialApp(home: Scaffold(body: PromoteListingSheet(listing: e))),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.f('boostCta', {'price': '1,00 ₼'})));
+    await tester.pumpAndSettle();
+    final after = Demo.listings.firstWhere((x) => x.id == e.id);
+    expect(after.boosted, isTrue);
+    expect(after.boostUntil!.difference(DateTime.now()).inDays, greaterThanOrEqualTo(29));
     expect(tester.takeException(), isNull);
   });
 }

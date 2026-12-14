@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/pickers.dart';
@@ -340,6 +341,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
   String riding = 'personal';
   String truck = 'platform';
   final Set<String> services = {};
+  String mechKind = 'garage';
   bool agree = false, busy = false;
 
   @override
@@ -377,8 +379,8 @@ class _SignupState extends ConsumerState<SignupScreen> {
     } else if (role != UserRole.rider && garage.text.trim().isEmpty) {
       err = l.t('errCompany');
     } else if (role == UserRole.mechanic && services.isEmpty) {
-      err = l.t('needOneService');
-    } else if (role != UserRole.rider && place == null) {
+      err = l.t('needOneEngine');
+    } else if (role != UserRole.rider && place == null && !(role == UserRole.mechanic && mechKind == 'mobile')) {
       err = l.t('errPickPlace');
     } else if (role == UserRole.tow &&
         p1.text.trim().isEmpty &&
@@ -405,13 +407,13 @@ class _SignupState extends ConsumerState<SignupScreen> {
       switch (role!) {
         case UserRole.mechanic:
           await Repo.saveMechanicProfile(
-            kind: 'garage',
+            kind: mechKind,
             displayName: garage.text.trim(),
-            services: [...L10n.serviceIds.where(services.contains)],
+            services: [...engines.where(services.contains)],
             area: area.text.trim(),
             hours: hours.text.trim(),
             phone: ph,
-            addr: place,
+            addr: mechKind == 'mobile' ? null : place,
           );
         case UserRole.tow:
           await Repo.saveTowProfile(
@@ -569,27 +571,37 @@ class _SignupState extends ConsumerState<SignupScreen> {
             ctrl: area,
             maxLength: 50),
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          YmLbl(l.t('services')),
+          YmLbl(l.t('enginesServed')),
           const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final s in L10n.serviceIds)
-              YmChip(
-                  label: l.problemName(s),
-                  selected: services.contains(s),
-                  onTap: () => setState(() => services.contains(s)
-                      ? services.remove(s)
-                      : services.add(s))),
-          ]),
+          EnginePicker(
+            multi: true,
+            selected: services,
+            title: (e) => l.t('engT_$e'),
+            subtitle: (e) => l.t('engMechSub_$e'),
+            onTap: (e) => setState(() => services.contains(e) ? services.remove(e) : services.add(e)),
+          ),
+        ]),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('mechKind')),
+          const SizedBox(height: 6),
+          YmSegmented<String>(
+            value: mechKind,
+            onChanged: (v) => setState(() => mechKind = v),
+            options: [for (final k in ['garage', 'mobile', 'both']) (k, l.t('kind_$k'))],
+          ),
+          const SizedBox(height: 6),
+          Text(l.t('kindHint_$mechKind'), style: TextStyle(fontSize: 12.5, color: context.muted)),
         ]),
         YmField(
             label: l.t('hours'),
             hint: l.t('hoursHint'),
             ctrl: hours,
             maxLength: 30),
-        YmLocationField(
-            label: l.t('garagePlace'),
-            value: place,
-            onChanged: (v) => setState(() => place = v)),
+        if (mechKind != 'mobile')
+          YmLocationField(
+              label: l.t('garagePlace'),
+              value: place,
+              onChanged: (v) => setState(() => place = v)),
       ],
       if (r == UserRole.tow) ...[
         YmField(

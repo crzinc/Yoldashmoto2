@@ -33,7 +33,7 @@ const SUBS: Record<string, Kind> = {
 const PRODUCTS: Record<string, { effect: Effect; days: number }> = {
   ym_listing_vip_7d: { effect: 'vip', days: 7 },
   ym_listing_vip_30d: { effect: 'vip', days: 30 },
-  ym_listing_boost: { effect: 'boost', days: 0 },
+  ym_listing_boost: { effect: 'boost', days: 30 }, // 1 ₼ / 30 days above the feed
   ym_page_top_7d: { effect: 'top', days: 7 },
 };
 

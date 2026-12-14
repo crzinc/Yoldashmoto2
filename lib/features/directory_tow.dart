@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/engine.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
 import 'package:latlong2/latlong.dart';
@@ -17,7 +18,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show PageTopCard, SubscriptionTile;
 
-/// Selected service filter on the Masters tab (set from SOS sheets).
+/// Engine filter on the Masters tab (set from SOS sheets): petrol | electric.
 final servicesFilterProvider = StateProvider<String?>((_) => null);
 
 Future<void> _copyPhone(BuildContext context, L10n l, String? phone) async {
@@ -26,8 +27,28 @@ Future<void> _copyPhone(BuildContext context, L10n l, String? phone) async {
   if (context.mounted) ymToast(context, '${l.t('copied')}: ${fmtPhone(phone)}');
 }
 
+/// Mechanics who come to the rider (mobile / both), online, within [km].
+List<MechanicInfo> mechanicsOnCall(List<MechanicInfo> all, {String? engine, double km = 15}) => [
+      for (final m in all)
+        if (m.online && m.kind != 'garage' && m.distKm <= km && servesEngine(m.services, engine)) m
+    ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+
+/// Workshops the rider can ride to, nearest first.
+List<MechanicInfo> workshopsNear(List<MechanicInfo> all, {String? engine}) => [
+      for (final m in all)
+        if (m.kind != 'mobile' && m.point != null && servesEngine(m.services, engine)) m
+    ]..sort((a, b) => a.distKm.compareTo(b.distKm));
+
+/// Opens the call flow, or the live call when there already is one.
+void startMechanicCall(BuildContext context, WidgetRef ref) {
+  HapticFeedback.mediumImpact();
+  context.push(ref.read(myOrderProvider) != null ? '/call/track' : '/call/new');
+}
+
 // ═════════════════════════ Masters tab ═════════════════════════
 
+/// Workshops first ("ride over"), and right on top the alternative:
+/// don't want to ride to a workshop? Call a mechanic to you.
 class MastersScreen extends ConsumerWidget {
   const MastersScreen({super.key});
   @override
@@ -37,8 +58,10 @@ class MastersScreen extends ConsumerWidget {
     final async = ref.watch(mechanicsProvider);
     final role = ref.watch(sessionProvider.select((s) => s.role));
     final all = async.valueOrNull ?? const <MechanicInfo>[];
-    final list = all.where((m) => filter == null || m.services.contains(filter)).toList();
-    final svcs = {...L10n.serviceIds, ...all.expand((m) => m.services)}.toList();
+    final shown = all.where((m) => servesEngine(m.services, filter)).toList();
+    final garages = shown.where((m) => m.kind != 'mobile').toList();
+    final mobile = shown.where((m) => m.kind == 'mobile').toList();
+    var i = 0;
 
     return YmPage(
       title: l.t('mastersTitle'),
@@ -46,35 +69,112 @@ class MastersScreen extends ConsumerWidget {
       onRefresh: () async => ref.invalidate(mechanicsProvider),
       header: YmChipBar(chips: [
         YmChip(label: l.t('all'), selected: filter == null, onTap: () => ref.read(servicesFilterProvider.notifier).state = null),
-        for (final s in svcs)
-          YmChip(label: l.problemName(s), selected: filter == s, onTap: () => ref.read(servicesFilterProvider.notifier).state = s),
+        for (final e in engines)
+          YmChip(label: l.t('eng_$e'), selected: filter == e, onTap: () => ref.read(servicesFilterProvider.notifier).state = filter == e ? null : e),
       ]),
       children: [
         if (role == UserRole.mechanic)
           YmCta(text: l.t('workCtaText'), button: l.t('workCtaBtn'), onTap: () => context.push('/work'))
-        else ...[
-          YmCta(text: l.t('callCtaText'), button: l.t('callCtaBtn'), onTap: () => context.push('/call/new')),
-          if (role == UserRole.rider)
-            YmCard(children: [
-              Row(children: [
-                Expanded(child: Text(l.t('joinCta'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
-                const SizedBox(width: 12),
-                YmBtn(l.t('joinAsMaster'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterForm(context)),
-              ]),
+        else
+          YmAppear(child: CallHeroCard(onCall: mechanicsOnCall(all, engine: filter).length)),
+        if (role == UserRole.rider)
+          YmCard(children: [
+            Row(children: [
+              Expanded(child: Text(l.t('joinCta'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
+              const SizedBox(width: 12),
+              YmBtn(l.t('joinAsMaster'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterForm(context)),
             ]),
-        ],
+          ]),
         if (async.isLoading && !async.hasValue)
-          for (var i = 0; i < 3; i++) const YmSkeleton(height: 150)
+          for (var k = 0; k < 3; k++) const YmSkeleton(height: 150)
         else if (async.hasError && !async.hasValue)
           YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(mechanicsProvider))
-        else if (list.isEmpty)
+        else if (shown.isEmpty)
           YmEmptyBox(l.t('noMasterSvc'))
-        else
-          for (final m in list) MasterCard(m: m),
+        else ...[
+          if (garages.isNotEmpty) YmLbl(l.f('workshopsN', {'n': '${garages.length}'})),
+          for (final m in garages) YmAppear(index: i++, child: MasterCard(m: m)),
+          if (mobile.isNotEmpty) YmLbl(l.f('mobileMechsN', {'n': '${mobile.length}'})),
+          for (final m in mobile) YmAppear(index: i++, child: MasterCard(m: m)),
+        ],
       ],
     );
   }
 }
+
+/// "Don't want to ride to a workshop? Call a mechanic" — dark hero card.
+class CallHeroCard extends ConsumerWidget {
+  /// Mobile mechanics online nearby right now.
+  final int onCall;
+  const CallHeroCard({super.key, required this.onCall});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final order = ref.watch(myOrderProvider);
+    const fg = YmColors.welcomeText;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => startMechanicCall(context, ref),
+        child: Ink(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF23282F), YmColors.welcomeBg],
+            ),
+            border: context.isDark ? Border.all(color: p.line) : null,
+            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: context.isDark ? .4 : .18), blurRadius: 22, offset: const Offset(0, 10))],
+          ),
+          child: Stack(children: [
+            const Positioned(
+              right: -18,
+              bottom: -22,
+              child: Opacity(opacity: .07, child: YmGlyph('wrench', size: 150, color: fg)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.t('callHeroKicker').toUpperCase(),
+                    style: const TextStyle(color: YmColors.amberBright, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1.1)),
+                const SizedBox(height: 8),
+                Text(l.t('callHeroTitle'),
+                    style: const TextStyle(fontFamily: YmFonts.display, fontSize: 25, fontWeight: FontWeight.w700, height: 1.08, color: fg, letterSpacing: .3)),
+                const SizedBox(height: 10),
+                Row(children: [
+                  YmDot(onCall > 0 ? p.ok : YmColors.welcomeMuted, size: 8),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      order != null
+                          ? l.f('callHeroLive', {'status': l.t('st_${order.status.name}')})
+                          : onCall > 0
+                              ? l.n('onCallNear', onCall)
+                              : l.t('callHeroNobody'),
+                      style: const TextStyle(fontSize: 13, color: YmColors.welcomeMuted, height: 1.3),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 14),
+                YmBtn(order != null ? l.t('callHeroOpen') : l.t('callHeroBtn'),
+                    kind: YmBtnKind.accent, icon: Icons.arrow_forward_rounded, onTap: () => startMechanicCall(context, ref)),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// How a mechanic works + which engines, as tags.
+List<Widget> mechanicTags(L10n l, MechanicInfo m) => [
+      YmTag(l.t('kindTag_${m.kind}')),
+      for (final e in servedEngines(m.services)) YmTag(l.t('eng_$e')),
+    ];
 
 /// Demo masters `article.card`.
 class MasterCard extends ConsumerWidget {
@@ -84,27 +184,33 @@ class MasterCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     final mine = m.ownerId != null && m.ownerId == myUid;
-    return YmCard(borderColor: m.top ? context.ym.accent : null, borderWidth: m.top ? 2 : 1, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: Text.rich(TextSpan(children: [
-            if (m.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
-            if (m.top) const WidgetSpan(child: SizedBox(width: 6)),
-            TextSpan(text: m.name),
-            if (mine) const WidgetSpan(child: SizedBox(width: 6)),
-            if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
-          ]), style: context.text.titleLarge),
-        ),
-        if (m.point != null) Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
-      ]),
-      YmMeta([m.area, m.hours, '★ ${m.rating.toStringAsFixed(1)}', if (m.online) l.t('online')]),
-      Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (m.phone != null) YmBtn(l.t('call'), small: true, onTap: () => callPhone(m.phone)),
-        YmBtn(l.t('findTow'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowListSheet(context)),
-        YmBtn(l.t('more'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m)),
-      ]),
-    ]);
+    return YmCard(
+      borderColor: m.top ? context.ym.accent : null,
+      borderWidth: m.top ? 2 : 1,
+      onTap: () => showMasterSheet(context, m),
+      children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Text.rich(TextSpan(children: [
+              if (m.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
+              if (m.top) const WidgetSpan(child: SizedBox(width: 6)),
+              TextSpan(text: m.name),
+              if (mine) const WidgetSpan(child: SizedBox(width: 6)),
+              if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
+            ]), style: context.text.titleLarge),
+          ),
+          if (m.point != null) Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
+        ]),
+        YmMeta([m.area, m.hours, '★ ${m.rating.toStringAsFixed(1)}', if (m.online && m.kind != 'garage') l.t('onCallNow')]),
+        Wrap(spacing: 8, runSpacing: 8, children: mechanicTags(l, m)),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (m.phone != null) YmBtn(l.t('call'), small: true, icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+          if (m.point != null && m.kind != 'mobile')
+            YmBtn(l.t('routeBtn'), small: true, kind: YmBtnKind.ghost, icon: Icons.near_me_rounded, onTap: () => openNav(m.point!)),
+          YmBtn(l.t('more'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m)),
+        ]),
+      ],
+    );
   }
 }
 
@@ -127,6 +233,7 @@ class MasterSheet extends ConsumerWidget {
           ),
         ),
       Text(m.name, style: context.text.headlineSmall),
+      Wrap(spacing: 8, runSpacing: 8, children: mechanicTags(l, m)),
       YmKv([
         (l.t('area'), m.area),
         (l.t('distance'), m.point == null ? null : fmtKm(m.distKm)),
@@ -134,16 +241,20 @@ class MasterSheet extends ConsumerWidget {
         (l.t('rating'), '★ ${m.rating.toStringAsFixed(1)}${m.ordersDone > 0 ? ' · ${l.n('ordersDone', m.ordersDone)}' : ''}'),
         (l.t('phone'), fmtPhone(m.phone)),
       ]),
-      Wrap(spacing: 8, runSpacing: 8, children: [for (final s in m.services) YmTag(l.problemName(s))]),
       if (m.note?.isNotEmpty == true) Text(m.note!, style: context.text.bodyLarge),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        if (m.phone != null) YmBtn(l.t('call'), onTap: () => callPhone(m.phone)),
-        if (m.point != null) YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, onTap: () => openNav(m.point!, waze: true)),
+        if (m.phone != null) YmBtn(l.t('call'), icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
+        if (m.point != null && m.kind != 'mobile') ...[
+          YmBtn(l.t('routeBtn'), kind: YmBtnKind.ghost, icon: Icons.near_me_rounded, onTap: () => openNav(m.point!)),
+          YmBtn(l.t('wazeGo'), kind: YmBtnKind.ghost, onTap: () => openNav(m.point!, waze: true)),
+        ],
         YmBtn(l.t('findTow'), kind: YmBtnKind.ghost, onTap: () {
           Navigator.of(context).maybePop();
           showTowListSheet(context);
         }),
       ]),
+      if (m.kind == 'garage' && ref.watch(sessionProvider).role != UserRole.mechanic)
+        YmNote(l.t('garageNoCall')),
       _Reviews(mechanicId: m.id),
       if (m.ownerId != myUid) _ReportLink(refType: 'mechanic', refId: m.id),
     ]);
@@ -580,8 +691,8 @@ class _TowFormState extends ConsumerState<TowForm> {
 
 Future<void> showMasterForm(BuildContext context) => showYmSheet(context, const MasterForm());
 
-/// Demo `ustaEdit()`: name, phone, area, hours, service chips incl. custom
-/// ones with ×, note. Also used for joining as a mechanic.
+/// Demo `ustaEdit()`: name, phone, area, hours, engines served, how they
+/// work (workshop / on call), note. Also used for joining as a mechanic.
 class MasterForm extends ConsumerStatefulWidget {
   final bool asPage;
   const MasterForm({super.key, this.asPage = false});
@@ -595,9 +706,7 @@ class _MasterFormState extends ConsumerState<MasterForm> {
   final area = TextEditingController();
   final hours = TextEditingController();
   final note = TextEditingController();
-  final newSvc = TextEditingController();
   final Set<String> sel = {};
-  final List<String> custom = [];
   String kind = 'garage';
   LatLng? place;
   String? photo;
@@ -607,7 +716,7 @@ class _MasterFormState extends ConsumerState<MasterForm> {
 
   @override
   void dispose() {
-    for (final c in [name, phone, area, hours, note, newSvc]) {
+    for (final c in [name, phone, area, hours, note]) {
       c.dispose();
     }
     super.dispose();
@@ -630,23 +739,8 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     area.text = mp.area ?? '';
     hours.text = mp.hours ?? '';
     note.text = mp.note ?? '';
-    sel.addAll(mp.services);
-    custom.addAll(mp.services.where((s) => !L10n.serviceIds.contains(s)));
-  }
-
-  void _addNew(L10n l) {
-    final v = newSvc.text.trim();
-    if (v.isEmpty) return;
-    final exists = [...L10n.serviceIds, ...custom].where((s) => l.problemName(s).toLowerCase() == v.toLowerCase()).firstOrNull;
-    setState(() {
-      if (exists != null) {
-        sel.add(exists);
-      } else {
-        custom.add(v);
-        sel.add(v);
-      }
-      newSvc.clear();
-    });
+    // Pages from before engine types keep serving both until edited.
+    sel.addAll(servedEngines(mp.services));
   }
 
   void _close() => widget.asPage ? (context.canPop() ? context.pop() : context.go('/masters')) : Navigator.of(context).pop();
@@ -665,15 +759,14 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     final l = ref.read(l10nProvider);
     if (name.text.trim().isEmpty) return ymToast(context, l.t('errName'));
     if (!isValidPhone(phone.text)) return ymToast(context, l.t('errPhone'));
-    if (sel.isEmpty) return ymToast(context, l.t('needOneService'));
+    if (sel.isEmpty) return ymToast(context, l.t('needOneEngine'));
     if (kind != 'mobile' && place == null) return ymToast(context, l.t('errPickPlace'));
     setState(() => saving = true);
-    final order = [...L10n.serviceIds, ...custom].where(sel.contains).toList();
     final ok = await Repo.saveMechanicProfile(
       id: id,
       kind: kind,
       displayName: name.text.trim(),
-      services: order,
+      services: engines.where(sel.contains).toList(),
       area: area.text.trim(),
       hours: hours.text.trim(),
       phone: normalizePhone(phone.text),
@@ -746,6 +839,17 @@ class _MasterFormState extends ConsumerState<MasterForm> {
       YmField(label: l.t('area'), hint: l.t('areaHintDemo'), ctrl: area, maxLength: 50),
       YmField(label: l.t('hours'), hint: l.t('hoursHint'), ctrl: hours, maxLength: 30),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('enginesServed')),
+        const SizedBox(height: 6),
+        EnginePicker(
+          multi: true,
+          selected: sel,
+          title: (e) => l.t('engT_$e'),
+          subtitle: (e) => l.t('engMechSub_$e'),
+          onTap: (e) => setState(() => sel.contains(e) ? sel.remove(e) : sel.add(e)),
+        ),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('mechKind')),
         const SizedBox(height: 6),
         YmSegmented<String>(
@@ -753,35 +857,13 @@ class _MasterFormState extends ConsumerState<MasterForm> {
           onChanged: (v) => setState(() => kind = v),
           options: [for (final k in ['garage', 'mobile', 'both']) (k, l.t('kind_$k'))],
         ),
+        const SizedBox(height: 6),
+        Text(l.t('kindHint_$kind'), style: TextStyle(fontSize: 12.5, color: context.muted, height: 1.35)),
       ]),
       if (kind == 'mobile')
         YmNote(l.t('mobileNoPlace'))
       else
         YmLocationField(label: l.t('garagePlace'), value: place, onChanged: (v) => setState(() => place = v)),
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        YmLbl(l.t('servicesPick')),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final s in L10n.serviceIds)
-            YmChip(label: l.problemName(s), selected: sel.contains(s), onTap: () => setState(() => sel.contains(s) ? sel.remove(s) : sel.add(s))),
-          for (final s in custom)
-            YmChip(
-              label: s,
-              selected: sel.contains(s),
-              onTap: () => setState(() => sel.contains(s) ? sel.remove(s) : sel.add(s)),
-              onRemove: () => setState(() {
-                custom.remove(s);
-                sel.remove(s);
-              }),
-            ),
-        ]),
-        const SizedBox(height: 8),
-        Row(children: [
-          Expanded(child: YmField(hint: l.t('newServiceHint'), ctrl: newSvc, maxLength: 30, onSubmitted: (_) => _addNew(l))),
-          const SizedBox(width: 8),
-          YmBtn(l.t('add'), onTap: () => _addNew(l)),
-        ]),
-      ]),
       YmField(label: l.t('note'), hint: l.t('masterNoteHint'), ctrl: note, maxLines: 3, minLines: 2, maxLength: 200),
       if (id == null) YmNote(l.t('billFormNote')),
       YmBtn(id == null ? l.t('openPageFree') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),

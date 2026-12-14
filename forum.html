@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="az"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Yoldaş Moto Forum</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Rubik:wght@400;500;600;700;800&display=swap">
+<style>
+:root{
+  --bg:#ECEEF0; --surface:#FFFFFF; --ink:#16191D; --muted:#5D6570; --line:#D5D9DE; --soft:#F4F5F6;
+  --accent:#E8A10C; --on-accent:#1B1400; --sos:#D7261E; --on-sos:#FFFFFF; --ok:#1E8E5A; --blue:#2F6FE4;
+  --land:#ECE8E0; --road:#FFFFFF; --major:#F6D58A; --water:#AAD3DF; --park:#CDE6C3; --maptext:#7C828A;
+  --frame:#0E1013; --page:#C9CCD1; --scrim:rgba(10,12,14,.5); --shadow:0 6px 20px rgba(22,25,29,.16);
+  --f-display:"Oswald","Arial Narrow",system-ui,sans-serif;
+  --f-body:"Rubik",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#121417; --surface:#1B1F24; --ink:#ECEEF0; --muted:#98A1AC; --line:#2C323A; --soft:#22272D;
+  --accent:#F2B33A; --on-accent:#1B1400; --sos:#FF4A3D; --on-sos:#FFFFFF; --ok:#3BC07F; --blue:#5B93FF;
+  --land:#1D2228; --road:#343B44; --major:#5A4A22; --water:#0F2633; --park:#1F3324; --maptext:#8A939E;
+  --frame:#000000; --page:#0B0C0E; --scrim:rgba(0,0,0,.62); --shadow:0 6px 20px rgba(0,0,0,.5); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#121417; --surface:#1B1F24; --ink:#ECEEF0; --muted:#98A1AC; --line:#2C323A; --soft:#22272D;
+  --accent:#F2B33A; --on-accent:#1B1400; --sos:#FF4A3D; --on-sos:#FFFFFF; --ok:#3BC07F; --blue:#5B93FF;
+  --land:#1D2228; --road:#343B44; --major:#5A4A22; --water:#0F2633; --park:#1F3324; --maptext:#8A939E;
+  --frame:#000000; --page:#0B0C0E; --scrim:rgba(0,0,0,.62); --shadow:0 6px 20px rgba(0,0,0,.5); color-scheme:dark}
+
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.4;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.app{position:relative;height:100%;display:flex;flex-direction:column;background:var(--bg);overflow:hidden;max-width:480px;margin:0 auto}
+@media (min-width:640px){
+  body{background:var(--page);display:flex;align-items:center;justify-content:center;padding-block:24px}
+  .app{width:400px;height:min(860px,calc(100vh - 48px));border:10px solid var(--frame);border-radius:44px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+}
+.screen{position:relative;flex:1;min-height:0;overflow:hidden}
+.pane{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.pad{padding:16px;padding-top:calc(16px + env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:14px}
+
+/* generic */
+h1{margin:0;font-family:var(--f-display);font-weight:700;font-size:30px;line-height:1.05;text-transform:uppercase;letter-spacing:.3px;text-wrap:balance}
+h2{margin:0;font-size:22px;font-weight:800;line-height:1.2;text-wrap:balance}
+h3{margin:0;font-size:16.5px;font-weight:700}
+p{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.lbl{font-size:11.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:12px;padding:12px 16px;font-weight:700;font-size:15px;background:var(--ink);color:var(--surface);white-space:nowrap;text-decoration:none}
+.btn.sm{padding:8px 12px;font-size:13px;border-radius:10px}
+.btn.block{width:100%}
+.btn.accent{background:var(--accent);color:var(--on-accent)}
+.btn.sos{background:var(--sos);color:var(--on-sos)}
+.btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.btn.ok{background:var(--ok);color:#fff}
+.btn:active{transform:scale(.98)}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.chip{border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;background:var(--soft);box-shadow:inset 0 0 0 1.5px var(--line);white-space:nowrap;color:var(--ink)}
+.chip[aria-pressed="true"]{background:var(--accent);box-shadow:none;color:var(--on-accent)}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
+.chips::-webkit-scrollbar{display:none}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:9px;min-width:0}
+.tag{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--soft);border:1px solid var(--line);white-space:nowrap}
+.pill{font-size:10.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;padding:3px 7px;border-radius:6px;white-space:nowrap}
+.pill.vip{background:var(--accent);color:var(--on-accent)}
+.pill.chk{background:var(--ok);color:#fff}
+.pill.free{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.pill.busy{background:var(--soft);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.num{font-variant-numeric:tabular-nums}
+.demo{font-size:12.5px;color:var(--muted);background:var(--soft);border:1px dashed var(--line);border-radius:10px;padding:8px 10px}
+.cta{background:var(--accent);color:var(--on-accent);border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center}
+.cta p{flex:1;font-weight:700;font-size:14px}
+.input{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--soft);border-radius:12px;padding:11px 12px;font-size:15px}
+textarea.input{min-height:64px;resize:vertical}
+.field{display:flex;flex-direction:column;gap:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14.5px;margin:0}
+.kv dt{color:var(--muted)} .kv dd{margin:0;font-weight:500;min-width:0;overflow-wrap:anywhere}
+.empty{border:1.5px dashed var(--line);border-radius:14px;padding:20px;text-align:center;color:var(--muted)}
+
+/* sheet */
+.sheet-wrap{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:flex-end}
+.sheet-scrim{position:absolute;inset:0;background:var(--scrim);animation:fade .2s ease}
+.sheet{position:relative;background:var(--surface);border-radius:22px 22px 0 0;max-height:90%;overflow-y:auto;padding:8px 18px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:13px;animation:up .25s ease}
+.grab{align-self:center;width:40px;height:5px;border-radius:3px;background:var(--line);flex:none}
+@keyframes up{from{transform:translateY(40px);opacity:.6}to{transform:none;opacity:1}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.sheet,.sheet-scrim{animation:none}}
+.types{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.type{display:flex;align-items:center;gap:8px;padding:10px;border-radius:13px;background:var(--soft);box-shadow:inset 0 0 0 2px var(--line);font-weight:600;font-size:13.5px;text-align:left;color:var(--ink)}
+.type[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--sos);background:color-mix(in srgb,var(--sos) 10%,var(--soft))}
+.type i{font-style:normal;font-size:18px}
+.opt{display:flex;align-items:center;gap:10px;padding:12px;border-radius:13px;background:var(--soft);box-shadow:inset 0 0 0 1.5px var(--line);text-align:left;width:100%;color:var(--ink)}
+.opt[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--soft))}
+.opt .t{flex:1;min-width:0}
+.opt .t b{display:block;font-size:14.5px}
+.opt .t span{font-size:12.5px;color:var(--muted)}
+.radio{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--line);flex:none}
+.opt[aria-pressed="true"] .radio{box-shadow:inset 0 0 0 6px var(--accent)}
+.price-box{display:flex;justify-content:space-between;align-items:baseline;background:var(--soft);border-radius:14px;padding:14px}
+.price-box b{font-family:var(--f-display);font-size:32px;font-weight:700}
+
+/* forum */
+.post{cursor:pointer}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vote{display:inline-flex;align-items:center;gap:2px;background:var(--soft);border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
+.vote button{width:30px;height:28px;font-size:12px;color:var(--muted)}
+.vote button[aria-pressed="true"]{color:var(--accent)}
+.vote b{min-width:20px;text-align:center;font-size:13px}
+.ubadge{font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--ink);color:var(--surface)}
+.reply{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--soft);border:1px solid var(--line)}
+.reply.child{margin-left:20px;border-left:3px solid var(--line)}
+.reply.best{border-color:var(--ok);box-shadow:inset 0 0 0 1px var(--ok)}
+.lnk{font-size:13px;font-weight:600;color:var(--muted);padding:4px 2px}
+.toast{position:absolute;left:16px;right:16px;bottom:84px;z-index:70;background:var(--ink);color:var(--surface);padding:12px 14px;border-radius:14px;font-weight:600;font-size:14px;box-shadow:var(--shadow);animation:fade .2s ease}
+
+.addrow{display:flex;gap:8px}
+.addrow input{flex:1;min-width:0}
+[hidden]{display:none!important}
+</style></head><body>
+<!-- Yoldaş Moto: Forum səhifəsi (yalnız interfeys, demo məlumatlarla). Real tətbiqdə posts / replies Firestore-dan gəlməlidir. -->
+<div class="app" id="app">
+  <div class="screen"><section class="pane"><div class="pad" id="forumPad"></div></section><div id="sheetRoot"></div></div>
+</div>
+<script>
+(function(){
+"use strict";
+/* ---- köməkçilər (əsas tətbiqdə bunlar artıq var) ---- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let toastT;
+function toast(m){let t=$("#toast");if(!t){t=document.createElement("div");t.id="toast";t.className="toast";t.setAttribute("role","status");$("#app").appendChild(t)}t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2800)}
+function openSheet(html,bind){const r=$("#sheetRoot");r.innerHTML=`<div class="sheet-wrap"><div class="sheet-scrim"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;r.querySelector(".sheet-scrim").onclick=closeSheet;bind&&bind(r.querySelector(".sheet"))}
+function closeSheet(){$("#sheetRoot").innerHTML=""}
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSheet()});
+/* ---- istifadəçi və ustalar (əsas tətbiqdə AppContext-dən gəlir) ---- */
+const S={name:"Rza",role:"rider",bike:"Yamaha MT-07",myMaster:null};
+const masters=[
+  {id:"m1",name:"Səbuhi usta",area:"Qaraj, Yasamal",hours:"10:00–20:00",phone:"+994 50 000 00 01",services:["Zəncir/ulduz","Mühərrik","Karbürator"]},
+  {id:"m2",name:"Ramin moto",area:"Əhmədli",hours:"09:00–19:00",phone:"+994 55 000 00 02",services:["Zəncir/ulduz","Təkər","Əyləc"]}
+];
+function masterSheet(id){const m=masters.find(x=>x.id===id);if(!m)return;openSheet(`<h2>${esc(m.name)}</h2><dl class="kv"><dt>Ərazi</dt><dd>${esc(m.area)}</dd><dt>İş saatı</dt><dd>${esc(m.hours)}</dd><dt>Telefon</dt><dd class="num">${esc(m.phone)}</dd></dl><div class="row">${m.services.map(s=>`<span class="tag">${esc(s)}</span>`).join("")}</div><a class="btn accent block" href="tel:${m.phone.replace(/[^\d+]/g,"")}">📞 Zəng et</a>`)}
+function render(){renderForum()}
+function go(){renderForum()}
+
+/* ---------------- forum ---------------- */
+const F_CATS=["Təmir","Ehtiyat hissə","Marşrut","Sual","Digər"];
+let posts=[
+  {id:"p1",author:"Tural",role:"rider",cat:"Təmir",bike:"Haojue 110",title:"Moped soyuq havada işə düşmür",body:"Səhərlər 10–15 dəqiqə basıram, ancaq sonra işləyir. Şam yenidir. Nə ola bilər?",votes:14,mins:35,best:"c1",my:0,
+   replies:[{id:"c1",author:"Səbuhi usta",role:"usta",mid:"m1",text:"Karbüratorda jiklyor tutulub, ya da hava qapağı (choke) işləmir. Karbüratoru təmizlətmək lazımdır, 15–20 dəqiqəlik işdir.",votes:11,mins:20,my:0},
+            {id:"c2",author:"Kamran",role:"rider",text:"Məndə də eyni idi, karbüratoru təmizlətdim, düzəldi.",votes:4,mins:12,my:0,parent:"c1"}]},
+  {id:"p2",author:"Nihad",role:"rider",cat:"Marşrut",bike:"KTM Duke 390",title:"Həftəsonu Quba yolu: kim gəlir?",body:"Şənbə 08:00-da Sumqayıt dairəsindən çıxırıq. Qrup halında, sürət 90–100.",votes:22,mins:120,best:null,my:0,
+   replies:[{id:"c3",author:"Orxan",role:"rider",text:"Mən varam, GS ilə gələcəm.",votes:3,mins:90,my:0}]},
+  {id:"p3",author:"Leyla",role:"rider",cat:"Ehtiyat hissə",bike:"Honda PCX 125",title:"PCX üçün orijinal əyləc kolodkası haradan?",body:"Bakıda orijinal kolodka satan yer bilən var?",votes:6,mins:300,best:null,my:0,
+   replies:[{id:"c4",author:"Ramin moto",role:"usta",mid:"m2",text:"Bizdə var, həm orijinal, həm analoq. Gəlin, yerində taxarıq.",votes:5,mins:250,my:0}]},
+  {id:"p4",author:"Murad",role:"rider",cat:"Sual",bike:"Yamaha MT-07",title:"Zənciri nə qədər tez-tez yağlamaq lazımdır?",body:"Gündə 40–50 km sürürəm, şəhər içi.",votes:9,mins:600,best:null,my:0,replies:[]}
+];
+const ago=m=>m<60?m+" dəq":m<1440?Math.round(m/60)+" saat":Math.round(m/1440)+" gün";
+const S_F={cat:null,sort:"new",q:""};
+function voteBox(o,kind,pid){return `<span class="vote"><button data-v="${kind}:${pid}:${o.id}:1" aria-pressed="${o.my===1}" aria-label="Faydalı">▲</button><b class="num">${o.votes}</b><button data-v="${kind}:${pid}:${o.id}:-1" aria-pressed="${o.my===-1}" aria-label="Faydasız">▼</button></span>`}
+function doVote(code){const [kind,pid,id,d]=code.split(":");const p=posts.find(x=>x.id===pid);const o=kind==="p"?p:p.replies.find(r=>r.id===id);const n=+d;o.votes-=o.my;o.my=o.my===n?0:n;o.votes+=o.my;return p}
+const roleBadge=r=>r.role==="usta"?`<button class="ubadge" ${r.mid?`data-master="${r.mid}"`:""}>🔧 Usta</button>`:"";
+function renderForum(){
+  let list=posts.filter(p=>(!S_F.cat||p.cat===S_F.cat)&&(!S_F.q||(p.title+" "+p.body).toLowerCase().includes(S_F.q.toLowerCase())));
+  list.sort(S_F.sort==="top"?(a,b)=>b.votes-a.votes:(a,b)=>a.mins-b.mins);
+  const p=$("#forumPad");
+  p.innerHTML=`<div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h1>Forum</h1><button class="btn sm accent" data-new>+ Yazı</button></div>
+  <p class="muted">Problemini yaz: ustalar və motorçular cavab versin.</p>
+  <input class="input" id="fQ" type="search" placeholder="Axtar: karbürator, zəncir, Quba..." value="${esc(S_F.q)}">
+  <div class="row"><button class="chip" data-sort="new" aria-pressed="${S_F.sort==="new"}">🕒 Yeni</button><button class="chip" data-sort="top" aria-pressed="${S_F.sort==="top"}">🔥 Populyar</button></div>
+  <div class="chips">${[null,...F_CATS].map(c=>`<button class="chip" data-cat="${c||""}" aria-pressed="${S_F.cat===c}">${c||"Hamısı"}</button>`).join("")}</div>
+  ${list.length?list.map(x=>{const u=x.replies.some(r=>r.role==="usta");return `<article class="card post" data-open="${x.id}">
+    <div class="row small muted" style="gap:6px"><span class="tag">${esc(x.cat)}</span>${x.best?`<span class="pill free">✅ Həll olundu</span>`:""}${x.mine?`<span class="pill" style="background:var(--ink);color:var(--surface)">Sizin</span>`:""}<span>${esc(x.author)} · ${ago(x.mins)}</span></div>
+    <h3>${esc(x.title)}</h3><p class="small muted clamp">${esc(x.body)}</p>
+    <div class="row small" style="gap:12px">${voteBox(x,"p",x.id)}<span class="muted">💬 ${x.replies.length} cavab</span>${u?`<span class="muted">🔧 usta cavab verib</span>`:""}</div></article>`}).join(""):`<div class="empty">Heç nə tapılmadı.</div>`}`;
+  const q=$("#fQ");q.oninput=()=>{S_F.q=q.value;const pos=q.selectionStart;renderForum();const n=$("#fQ");n.focus();n.setSelectionRange(pos,pos)};
+  p.onclick=e=>{const b=e.target.closest("button");
+    if(b){if(b.dataset.v){doVote(b.dataset.v);renderForum();return}
+      if(b.dataset.sort){S_F.sort=b.dataset.sort;renderForum();return}
+      if(b.hasAttribute("data-cat")){S_F.cat=b.dataset.cat||null;renderForum();return}
+      if(b.hasAttribute("data-new")){postForm();return}}
+    const a=e.target.closest("[data-open]");if(a)postSheet(a.dataset.open)};
+}
+function replyHTML(p,r){const isBest=p.best===r.id;return `<div class="reply${r.parent?" child":""}${isBest?" best":""}">
+  ${isBest?`<div class="pill free" style="align-self:flex-start">✅ Ən yaxşı cavab</div>`:""}
+  <div class="row small" style="gap:6px"><b>${esc(r.author)}</b>${roleBadge(r)}<span class="muted">${ago(r.mins)}</span></div>
+  <p>${esc(r.text)}</p>
+  <div class="row small" style="gap:10px">${voteBox(r,"c",p.id)}${r.parent?"":`<button class="lnk" data-reply="${r.id}">Cavab yaz</button>`}${p.mine&&!isBest?`<button class="lnk" data-best="${r.id}">✅ Ən yaxşı</button>`:""}</div></div>`}
+function postSheet(id,replyTo){const p=posts.find(x=>x.id===id);
+  const top=p.replies.filter(r=>!r.parent).sort((a,b)=>(b.id===p.best)-(a.id===p.best)||b.votes-a.votes);
+  const thread=top.map(r=>replyHTML(p,r)+p.replies.filter(c=>c.parent===r.id).map(c=>replyHTML(p,c)).join("")).join("");
+  const to=replyTo&&p.replies.find(r=>r.id===replyTo);
+  openSheet(`<div class="row small muted" style="gap:6px"><span class="tag">${esc(p.cat)}</span>${p.best?`<span class="pill free">✅ Həll olundu</span>`:""}<span>${esc(p.author)}${p.bike?" · "+esc(p.bike):""} · ${ago(p.mins)}</span></div>
+  <h2>${esc(p.title)}</h2><p>${esc(p.body)}</p>
+  <div class="row small" style="gap:12px">${voteBox(p,"p",p.id)}${p.mine?`<button class="lnk" data-del>Sil</button>`:`<button class="lnk" data-report>⚑ Şikayət et</button>`}</div>
+  <div class="lbl">Cavablar (${p.replies.length})</div>
+  ${thread||`<div class="empty">Hələ cavab yoxdur. İlk siz yazın.</div>`}
+  <div class="field" style="position:sticky;bottom:-20px;background:var(--surface);padding:8px 0">
+    ${to?`<div class="small muted">↪ ${esc(to.author)} adlı istifadəçiyə cavab · <button class="lnk" data-cancel>ləğv et</button></div>`:""}
+    <div class="addrow"><input class="input" id="rTx" maxlength="400" placeholder="${S.role==="usta"?"Usta kimi cavab yazın...":"Cavabınızı yazın..."}"><button class="btn accent" data-send>Göndər</button></div></div>`,el=>{
+    if(to)el.querySelector("#rTx").focus();
+    el.onclick=e=>{const b=e.target.closest("button");if(!b)return;
+      if(b.dataset.v){doVote(b.dataset.v);postSheet(id,replyTo);return}
+      if(b.dataset.master){closeSheet();masterSheet(b.dataset.master);return}
+      if(b.dataset.reply){postSheet(id,b.dataset.reply);return}
+      if(b.hasAttribute("data-cancel")){postSheet(id);return}
+      if(b.dataset.best){p.best=b.dataset.best;toast("Cavab ən yaxşı kimi işarələndi");postSheet(id);return}
+      if(b.hasAttribute("data-report")){toast("Şikayət moderatora göndərildi");return}
+      if(b.hasAttribute("data-del")){posts=posts.filter(x=>x!==p);closeSheet();toast("Yazı silindi");render();return}
+      if(b.hasAttribute("data-send")){const t=el.querySelector("#rTx").value.trim();if(!t){toast("Cavab boşdur");return}
+        const isU=S.role==="usta";p.replies.push({id:"c"+Date.now(),author:isU&&S.myMaster?masters.find(m=>m.mine).name:S.name,role:isU?"usta":"rider",mid:isU?"mm":null,text:t,votes:0,mins:0,my:0,parent:replyTo||null,mine:true});
+        postSheet(id);toast("Cavabınız paylaşıldı")}}})}
+function postForm(edit){let cat=edit?edit.cat:null;
+  openSheet(`<h2>${edit?"Yazını düzəlt":"Yeni yazı"}</h2>
+  <div class="field"><span class="lbl">Kateqoriya</span><div class="chips" id="pC">${F_CATS.map(c=>`<button class="chip" data-c="${c}" aria-pressed="${cat===c}">${c}</button>`).join("")}</div></div>
+  <div class="field"><label class="lbl" for="pT">Başlıq</label><input class="input" id="pT" maxlength="90" placeholder="məs. Moped soyuqda işə düşmür" value="${esc(edit?edit.title:"")}"></div>
+  <div class="field"><label class="lbl" for="pB">Ətraflı</label><textarea class="input" id="pB" maxlength="1000" placeholder="Problemi yazın: nə vaxt başladı, nə yoxlamısınız...">${esc(edit?edit.body:"")}</textarea></div>
+  <div class="field"><label class="lbl" for="pM">Motosiklet (istəyə görə)</label><input class="input" id="pM" maxlength="40" value="${esc(edit?edit.bike:(S.bike||""))}"></div>
+  <button class="btn ghost block" data-photo>📷 Şəkil əlavə et (1–3)</button>
+  <button class="btn accent block" data-ok>${edit?"Yadda saxla":"Paylaş"}</button><button class="btn ghost block" data-x>Ləğv et</button>`,el=>{
+    el.querySelector("#pC").onclick=e=>{const b=e.target.closest("[data-c]");if(!b)return;cat=b.dataset.c;el.querySelectorAll("#pC .chip").forEach(x=>x.setAttribute("aria-pressed",x===b))};
+    el.querySelector("[data-x]").onclick=closeSheet;
+    el.querySelector("[data-photo]").onclick=()=>toast("Demo: şəkil yükləmə real tətbiqdə olacaq");
+    el.querySelector("[data-ok]").onclick=()=>{const title=el.querySelector("#pT").value.trim(),body=el.querySelector("#pB").value.trim(),bike=el.querySelector("#pM").value.trim();
+      if(!cat){toast("Kateqoriya seçin");return}if(title.length<5){toast("Başlıq ən azı 5 hərf olsun");return}
+      if(edit){Object.assign(edit,{cat,title,body,bike});closeSheet();toast("Yazı yeniləndi");render();return}
+      const p={id:"p"+Date.now(),author:S.name,role:S.role==="usta"?"usta":"rider",cat,bike,title,body,votes:0,mins:0,best:null,my:0,replies:[],mine:true};
+      posts.unshift(p);closeSheet();S_F.sort="new";S_F.cat=null;go("forum");toast("Yazınız paylaşıldı");
+      setTimeout(()=>{if(!posts.includes(p))return;const m=masters.find(x=>!x.mine)||masters[0];p.replies.push({id:"c"+Date.now(),author:m.name,role:"usta",mid:m.id,text:"Salam! Ətraflı yoxlamaq üçün qaraja gələ bilərsiniz, amma əvvəlcə şamı və yanacaq filtrini yoxlayın.",votes:0,mins:0,my:0});toast(`🔔 ${m.name} yazınıza cavab verdi`);if(S.tab==="forum")renderForum()},5000)}})}
+function myPostsHTML(){const mine=posts.filter(p=>p.mine);
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h3>Yazılarım (${mine.length})</h3><button class="btn sm accent" data-newp>+ Yazı</button></div>
+  ${mine.length?mine.map(p=>`<div class="row" style="flex-wrap:nowrap;gap:10px;padding-top:10px;border-top:1px solid var(--line)"><button data-popen="${p.id}" style="flex:1;min-width:0;text-align:left;color:var(--ink)"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.title)}</b><span class="small muted">${esc(p.cat)} · 💬 ${p.replies.length} · ▲ ${p.votes}${p.best?" · ✅":""}</span></button><button class="btn sm ghost" data-pedit="${p.id}" aria-label="Düzəlt">✎</button><button class="btn sm ghost" data-pdel="${p.id}">Sil</button></div>`).join(""):`<p class="small muted">Hələ yazınız yoxdur. Forumda sual verə bilərsiniz.</p>`}</div>`}
+
+renderForum();
+})();
+</script>
+</body></html>

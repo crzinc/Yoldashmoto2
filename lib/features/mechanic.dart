@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/backend.dart';
 import '../core/demo.dart';
+import '../core/engine.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
 import '../core/map_ex.dart';
@@ -20,11 +21,15 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'chat.dart' show openChat;
 import 'home_map.dart' show setMechOnline;
-import 'directory_tow.dart' show MasterForm;
+import 'directory_tow.dart' show MasterForm, mechanicsOnCall, showMasterSheet, workshopsNear;
 import 'sos.dart' show PinPicker;
 
 // ═════════════════════════ Rider: call a mechanic ═════════════════════════
 
+/// "Don't want to ride to a workshop? Call a mechanic": the rider picks
+/// petrol / electric and the place; the call goes to mobile mechanics
+/// (on call, online) who serve that engine. Nearest workshops stay one tap
+/// away as the alternative.
 class CallMechanicScreen extends ConsumerStatefulWidget {
   const CallMechanicScreen({super.key});
   @override
@@ -32,7 +37,7 @@ class CallMechanicScreen extends ConsumerStatefulWidget {
 }
 
 class _CallState extends ConsumerState<CallMechanicScreen> {
-  final Set<String> problems = {};
+  String? engine;
   String? bikeId;
   final comment = TextEditingController();
   final landmark = TextEditingController();
@@ -43,6 +48,10 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
   void initState() {
     super.initState();
     bikeId = ref.read(selectedBikeProvider);
+    // One live call at a time (the server refuses a second one).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(myOrderProvider) != null) context.pushReplacement('/call/track');
+    });
   }
 
   @override
@@ -54,8 +63,9 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
 
   Future<void> _submit(List<Bike> bikes) async {
     final l = ref.read(l10nProvider);
-    if (problems.isEmpty) {
-      ymToast(context, l.t('pickProblem'));
+    final e = engine;
+    if (e == null) {
+      ymToast(context, l.t('pickEngine'));
       return;
     }
     // Never guess the place: a GPS fix or a pin the rider moved.
@@ -64,10 +74,11 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
       ymToast(context, l.t('sosNeedPlace'));
       return;
     }
+    HapticFeedback.heavyImpact();
     setState(() => sending = true);
     try {
       final bike = bikes.where((b) => b.id == bikeId).firstOrNull;
-      final ids = problems.toList();
+      final ids = [e];
       String? id;
       if (hasSupabase) {
         id = await Backend.createOrder(
@@ -83,7 +94,7 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
       }
       ref.read(myOrderProvider.notifier).state = MechOrder(
         id: id ?? nid(),
-        problemId: ids.first,
+        problemId: e,
         problemIds: ids,
         status: OrderStatus.searching,
         createdAt: DateTime.now(),
@@ -103,52 +114,148 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
+    final p = context.ym;
     final here = ref.watch(locationProvider);
     final bikes = ref.watch(bikesProvider).valueOrNull ?? const <Bike>[];
+    final mechs = ref.watch(mechanicsProvider).valueOrNull ?? const <MechanicInfo>[];
     if (bikeId == null && bikes.isNotEmpty) bikeId = bikes.first.id;
+    final onCall = mechanicsOnCall(mechs, engine: engine, km: MatchingService.baseRadiusKm);
+    final shop = workshopsNear(mechs, engine: engine).firstOrNull;
     return YmScaffold(
       title: l.t('callMechanic'),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xl),
         children: [
-          Text(l.t('whatsWrong'), style: context.text.headlineSmall),
-          const SizedBox(height: YmSpace.lg),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final p in L10n.serviceIds)
-              YmChip(
-                label: l.problemName(p),
-                selected: problems.contains(p),
-                onTap: () => setState(() => problems.contains(p) ? problems.remove(p) : problems.add(p)),
-              ),
-          ]),
-          const SizedBox(height: YmSpace.xl),
-          Text(l.t('bike'), style: context.text.labelMedium),
-          const SizedBox(height: 8),
-          if (bikes.isEmpty)
-            YmRow(icon: Icons.add_rounded, title: l.t('addBike'), onTap: () => context.push('/garage'))
-          else
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final b in bikes)
-                YmChip(label: b.title, selected: bikeId == b.id, onTap: () => setState(() => bikeId = b.id)),
+          YmAppear(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.t('callTitle'), style: context.text.headlineSmall),
+              const SizedBox(height: 6),
+              Text(l.t('callSub'), style: context.text.bodyMedium?.copyWith(color: p.muted)),
             ]),
+          ),
           const SizedBox(height: YmSpace.xl),
-          Text(l.t('whereAreYou'), style: context.text.labelMedium),
-          const SizedBox(height: 8),
-          PinPicker(initial: here, onChanged: (p) => pin = p),
+          YmAppear(
+            index: 1,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              YmLbl(l.t('whichBike')),
+              const SizedBox(height: 8),
+              EnginePicker(
+                selected: {?engine},
+                title: (e) => l.t('engT_$e'),
+                subtitle: (e) => l.t('engSub_$e'),
+                onTap: (e) => setState(() => engine = e),
+              ),
+            ]),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            child: engine == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: YmSpace.md),
+                    child: _Availability(onCall: onCall, shop: shop),
+                  ),
+          ),
+          const SizedBox(height: YmSpace.xl),
+          YmAppear(
+            index: 2,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              YmLbl(l.t('whereAreYou')),
+              const SizedBox(height: 8),
+              PinPicker(initial: here, onChanged: (v) => pin = v),
+              const SizedBox(height: YmSpace.md),
+              YmField(hint: l.t('landmarkHint'), ctrl: landmark, maxLength: 150, prefix: const Icon(Icons.place_outlined, size: 20)),
+            ]),
+          ),
+          const SizedBox(height: YmSpace.xl),
+          YmAppear(
+            index: 3,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              YmLbl(l.t('bike')),
+              const SizedBox(height: 8),
+              if (bikes.isEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: YmBtn(l.t('addBike'), small: true, kind: YmBtnKind.ghost, icon: Icons.add_rounded, onTap: () => context.push('/garage')),
+                )
+              else
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final b in bikes) YmChip(label: b.title, selected: bikeId == b.id, onTap: () => setState(() => bikeId = b.id)),
+                ]),
+              const SizedBox(height: YmSpace.md),
+              YmField(hint: l.t('callCommentHint'), ctrl: comment, maxLines: 3, minLines: 1, maxLength: 300),
+            ]),
+          ),
           const SizedBox(height: YmSpace.lg),
-          YmField(hint: l.t('landmarkHint'), ctrl: landmark, maxLength: 150, prefix: const Icon(Icons.place_outlined, size: 20)),
-          const SizedBox(height: YmSpace.md),
-          YmField(hint: l.t('commentHint'), ctrl: comment, maxLines: 3, minLines: 1, maxLength: 300),
-          const SizedBox(height: YmSpace.xl),
           YmSection(footer: l.t('docsPrivate'), children: [
             YmRow(icon: Icons.payments_outlined, title: l.t('priceFrom15'), subtitle: l.t('priceNote')),
           ]),
         ],
       ),
-      bottomBar: FilledButton(
-        onPressed: sending || problems.isEmpty ? null : () => _submit(bikes),
-        child: sending ? const YmSpinner() : Text(l.t('findMechanic')),
+      bottomBar: YmBtn(
+        engine == null ? l.t('pickEngine') : l.t('callNowBtn'),
+        kind: YmBtnKind.accent,
+        block: true,
+        busy: sending,
+        icon: Icons.bolt_rounded,
+        onTap: sending || engine == null ? null : () => _submit(bikes),
       ),
+    );
+  }
+}
+
+/// Who can come right now, and the nearest workshop as the alternative.
+class _Availability extends ConsumerWidget {
+  final List<MechanicInfo> onCall;
+  final MechanicInfo? shop;
+  const _Availability({required this.onCall, required this.shop});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final any = onCall.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend((any ? p.ok : YmColors.warn).withValues(alpha: .10), p.surface),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: (any ? p.ok : YmColors.warn).withValues(alpha: .5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          YmDot(any ? p.ok : YmColors.warn, size: 10),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              any ? '${l.n('onCallNear', onCall.length)} · ${l.f('nearestKm', {'km': fmtKm(onCall.first.distKm)})}' : l.t('nobodyOnCall'),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, height: 1.3),
+            ),
+          ),
+        ]),
+        if (!any) ...[
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.only(left: 20),
+            child: Text(l.t('nobodyOnCallSub'), style: TextStyle(fontSize: 12.5, color: p.muted, height: 1.35)),
+          ),
+        ],
+        if (shop != null) ...[
+          const SizedBox(height: 10),
+          Divider(color: p.line, height: 1),
+          const SizedBox(height: 10),
+          Row(children: [
+            Icon(Icons.store_mall_directory_outlined, size: 20, color: p.muted),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(l.f('orRideTo', {'name': shop!.name, 'km': fmtKm(shop!.distKm)}),
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.muted)),
+            ),
+            const SizedBox(width: 8),
+            YmBtn(l.t('routeBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => openNav(shop!.point!)),
+          ]),
+        ],
+      ]),
     );
   }
 }
@@ -312,7 +419,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
           padding: const EdgeInsets.all(YmSpace.page),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Spacer(),
-            const Center(child: _Radar()),
+            Center(child: _Radar(emoji: engineEmoji(engineOf(o.allProblems)))),
             const SizedBox(height: YmSpace.xxl),
             Text(l.t('searchingMech'), textAlign: TextAlign.center, style: context.text.headlineSmall),
             const SizedBox(height: 8),
@@ -325,17 +432,38 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
             Text(_mmss(_elapsed), textAlign: TextAlign.center, style: context.text.titleMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
             const Spacer(),
             YmMeta([o.allProblems.map(l.problemName).join(', '), o.bikeTitle], style: context.text.bodySmall),
+            const SizedBox(height: YmSpace.md),
+            Center(
+              child: TextButton.icon(
+                onPressed: () => context.go('/masters'),
+                icon: Icon(Icons.store_mall_directory_outlined, size: 18, color: context.muted),
+                label: Text(l.t('waitOrRide'), style: TextStyle(color: context.muted, fontSize: 13.5)),
+              ),
+            ),
           ]),
         ),
         bottomBar: OutlinedButton(onPressed: () => _cancel(o), child: Text(l.t('cancelOrder'))),
       );
 
-  Widget _noMechanic(L10n l, MechOrder o) => YmScaffold(
+  Widget _noMechanic(L10n l, MechOrder o) {
+    final shops = workshopsNear(ref.watch(mechanicsProvider).valueOrNull ?? const [], engine: engineOf(o.allProblems)).take(3).toList();
+    return YmScaffold(
         title: l.t('myOrder'),
         body: ListView(padding: const EdgeInsets.all(YmSpace.page), children: [
           Text(l.t('st_noMechanic'), style: context.text.headlineSmall),
           const SizedBox(height: 8),
           Text(l.t('noMechBody'), style: context.text.bodyMedium?.copyWith(color: context.muted)),
+          if (shops.isNotEmpty)
+            YmSection(title: l.t('rideToWorkshop'), children: [
+              for (final m in shops)
+                YmRow(
+                  icon: Icons.store_mall_directory_outlined,
+                  title: m.name,
+                  subtitle: [fmtKm(m.distKm), m.hours].whereType<String>().join(' · '),
+                  trailing: YmBtn(l.t('routeBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => openNav(m.point!)),
+                  onTap: () => showMasterSheet(context, m),
+                ),
+            ]),
           YmSection(title: l.t('alternatives'), children: [
             YmRow(icon: Icons.build_outlined, title: l.t('garageMechanics'), subtitle: l.t('garageMechanicsSub'), onTap: () => context.go('/masters')),
             YmRow(icon: Icons.local_shipping_outlined, title: l.t('findTow'), onTap: () => context.push('/tow-list')),
@@ -347,6 +475,7 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
           TextButton(onPressed: () => _cancel(o), child: Text(l.t('cancelOrder'), style: TextStyle(color: context.muted))),
         ]),
       );
+  }
 
   Widget _ended(L10n l, MechOrder o) => YmScaffold(
         title: l.t('myOrder'),
@@ -464,13 +593,14 @@ class _OrderTrackState extends ConsumerState<OrderTrackScreen> {
 }
 
 class _Radar extends StatefulWidget {
-  const _Radar();
+  final String emoji;
+  const _Radar({required this.emoji});
   @override
   State<_Radar> createState() => _RadarState();
 }
 
 class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
-  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat();
   @override
   void dispose() {
     c.dispose();
@@ -479,25 +609,45 @@ class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 160,
-        height: 160,
+        width: 200,
+        height: 200,
         child: AnimatedBuilder(
           animation: c,
           builder: (_, __) => Stack(alignment: Alignment.center, children: [
-            for (final k in [0.0, 0.5])
+            for (final k in [0.0, 0.33, 0.66])
               Builder(builder: (_) {
                 final v = (c.value + k) % 1;
                 return Container(
-                  width: 40 + 120 * v,
-                  height: 40 + 120 * v,
-                  decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: context.ym.text.withValues(alpha: 0.5 * (1 - v)), width: 1.5)),
+                  width: 56 + 144 * v,
+                  height: 56 + 144 * v,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: context.ym.accent.withValues(alpha: .10 * (1 - v)),
+                    border: Border.all(color: context.ym.accent.withValues(alpha: .7 * (1 - v)), width: 1.5),
+                  ),
                 );
               }),
+            Transform.rotate(
+              angle: c.value * 6.2832,
+              child: Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: SweepGradient(colors: [context.ym.accent.withValues(alpha: 0), context.ym.accent.withValues(alpha: .35)]),
+                ),
+              ),
+            ),
             Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: context.ym.text, shape: BoxShape.circle),
-              child: Icon(Icons.build_rounded, color: context.ym.bg, size: 22),
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                color: context.ym.accent,
+                shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: context.ym.accent.withValues(alpha: .5), blurRadius: 18)],
+              ),
+              alignment: Alignment.center,
+              child: Text(widget.emoji, style: const TextStyle(fontSize: 26)),
             ),
           ]),
         ),
@@ -630,6 +780,32 @@ class _WorkState extends ConsumerState<WorkScreen> {
     ref.invalidate(myMechProvider);
   }
 
+  bool _enablingCalls = false;
+
+  /// A workshop starts taking calls too: workshop + on call.
+  Future<void> _enableCalls(MechProfile mp) async {
+    final l = ref.read(l10nProvider);
+    setState(() => _enablingCalls = true);
+    final ok = await Repo.saveMechanicProfile(
+      id: mp.id,
+      kind: 'both',
+      displayName: mp.displayName,
+      services: mp.services,
+      area: mp.area,
+      hours: mp.hours,
+      phone: mp.phone,
+      note: mp.note,
+      photoUrl: mp.photoUrl,
+      addr: mp.addr,
+    );
+    if (!mounted) return;
+    setState(() => _enablingCalls = false);
+    if (!ok) return ymToast(context, l.t('errNetwork'));
+    HapticFeedback.mediumImpact();
+    ref.invalidate(myMechProvider);
+    ymToast(context, l.t('callsEnabled'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
@@ -660,6 +836,23 @@ class _WorkState extends ConsumerState<WorkScreen> {
       children: [
         if (!mp.approved) ...[
           YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: mp.status == 'review' ? YmTone.warn : YmTone.danger),
+        ] else if (mp.kind == 'garage') ...[
+          // A workshop: riders ride over, it takes no calls.
+          YmAppear(
+            child: YmCard(children: [
+              Row(children: [
+                const YmLeadingIcon(Icons.store_mall_directory_outlined),
+                const SizedBox(width: 12),
+                Expanded(child: Text(l.t('garageModeTitle'), style: context.text.titleMedium)),
+              ]),
+              Text(l.t('garageModeBody'), style: TextStyle(fontSize: 13.5, color: context.muted, height: 1.4)),
+              YmBtn(l.t('enableCalls'), kind: YmBtnKind.accent, block: true, busy: _enablingCalls, onTap: _enablingCalls ? null : () => _enableCalls(mp)),
+            ]),
+          ),
+          if (job != null) ...[
+            YmCaption(l.t('currentJob')),
+            _OrderCard(order: job, title: l.t('st_${job.status.name}'), action: (l.t('open'), () => context.push('/job'))),
+          ],
         ] else ...[
           YmSection(children: [
             YmSwitchRow(
@@ -697,8 +890,11 @@ class _WorkState extends ConsumerState<WorkScreen> {
           else if (orders.isEmpty)
             YmEmpty(l.t('noOrdersYet'), subtitle: l.t('noOrdersYetSub'), icon: Icons.inbox_outlined)
           else
-            for (final o in orders)
-              Padding(
+            for (final (i, o) in orders.indexed)
+              YmAppear(
+                key: ValueKey(o.id),
+                index: i,
+                child: Padding(
                 padding: const EdgeInsets.only(bottom: YmSpace.md),
                 child: _OrderCard(
                   order: o,
@@ -706,6 +902,7 @@ class _WorkState extends ConsumerState<WorkScreen> {
                   action: (l.t('accept'), job != null ? null : () => _accept(mp, o)),
                   secondary: (l.t('skip'), () => setState(() => skipped.add(o.id))),
                 ),
+              ),
               ),
         ],
       ],
@@ -729,11 +926,22 @@ class _OrderCard extends ConsumerWidget {
       decoration: BoxDecoration(color: context.ym.raised, borderRadius: BorderRadius.circular(YmRadii.lg)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Color.alphaBlend(engineColor(context, engineOf(o.allProblems) ?? 'petrol').withValues(alpha: .16), context.ym.surface),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            alignment: Alignment.center,
+            child: Text(engineEmoji(engineOf(o.allProblems)), style: const TextStyle(fontSize: 19)),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(title ?? o.allProblems.map(l.problemName).join(', '),
                 style: context.text.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
-          Text('~${o.priceFinal ?? o.priceAzn} ₼', style: context.text.titleMedium),
+          Text('~${o.priceFinal ?? o.priceAzn} ₼', style: ymDisplay(context, 20)),
         ]),
         const SizedBox(height: 6),
         YmMeta([

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/pickers.dart';
@@ -15,7 +16,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show showPromoteListing;
-import 'chat.dart' show openChat;
+import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -145,8 +146,12 @@ class _MarketState extends ConsumerState<MarketScreen> {
     list.sort((a, b) => switch (sort) {
           'cheap' => a.priceAzn.compareTo(b.priceAzn),
           'exp' => b.priceAzn.compareTo(a.priceAzn),
-          // VIP on top, then newest (a boost counts as freshly posted).
-          _ => a.vip != b.vip ? (a.vip ? -1 : 1) : b.sortAt.compareTo(a.sortAt),
+          // VIP on top, then boosted, then newest.
+          _ => a.vip != b.vip
+              ? (a.vip ? -1 : 1)
+              : a.boosted != b.boosted
+                  ? (a.boosted ? -1 : 1)
+                  : b.sortAt.compareTo(a.sortAt),
         });
 
     return YmPage(
@@ -250,7 +255,8 @@ class ListingCard extends ConsumerWidget {
     return Material(
       color: p.surface,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16), side: BorderSide(color: e.vip ? p.accent : p.line, width: e.vip ? 2 : 1)),
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: e.vip ? p.accent : (e.boosted ? p.blue : p.line), width: e.vip || e.boosted ? 2 : 1)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => showListingSheet(context, e.id),
@@ -266,6 +272,7 @@ class ListingCard extends ConsumerWidget {
                 top: 8,
                 child: Wrap(spacing: 4, children: [
                   if (e.vip) const YmStatusPill('VIP', kind: YmPillKind.vip),
+                  if (e.boosted && !e.vip) const YmStatusPill('⚡ BOOST', kind: YmPillKind.blue),
                   if (mine) YmStatusPill(l.t('yours')),
                 ]),
               ),
@@ -389,14 +396,19 @@ class ListingSheet extends ConsumerWidget {
             }),
           ),
         ]),
-      if (mine && !(ref.watch(freeModeProvider).valueOrNull ?? true))
-        YmCard(borderColor: e.vip ? p.accent : null, children: [
-          Text(e.vip ? l.f('vipActiveUntil', {'date': l.day(e.vipUntil!)}) : l.t('promoteHint'),
+      if (mine && ref.watch(paymentsVisibleProvider))
+        YmCard(borderColor: e.vip ? p.accent : (e.boosted ? p.blue : null), children: [
+          Text(
+              e.vip
+                  ? l.f('vipActiveUntil', {'date': l.day(e.vipUntil!)})
+                  : e.boosted
+                      ? l.f('boostActiveUntil', {'date': l.day(e.boostUntil!)})
+                      : l.t('promoteHint'),
               style: const TextStyle(fontWeight: FontWeight.w700)),
           Text(l.t('promoteHintSub'), style: TextStyle(fontSize: 13, color: p.muted)),
           Align(
             alignment: Alignment.centerLeft,
-            child: YmBtn(l.t(e.vip ? 'promoteMore' : 'promote'), small: true, kind: YmBtnKind.accent, onTap: () {
+            child: YmBtn(l.t(e.vip || e.boosted ? 'promoteMore' : 'promote'), small: true, kind: YmBtnKind.accent, icon: Icons.bolt_rounded, onTap: () {
               Navigator.of(context).maybePop();
               showPromoteListing(context, e);
             }),
@@ -446,6 +458,15 @@ class ListingSheet extends ConsumerWidget {
             child: Text(l.t('report'), style: TextStyle(color: p.muted, fontSize: 13)),
           ),
         ),
+      if (!mine && e.sellerId != null)
+        Center(
+          child: TextButton(
+            onPressed: () async {
+              if (await confirmBlockUser(context, ref, e.sellerId!) && context.mounted) Navigator.of(context).maybePop();
+            },
+            child: Text(l.t('blockSeller'), style: TextStyle(color: p.muted, fontSize: 13)),
+          ),
+        ),
     ]);
   }
 }
@@ -489,6 +510,18 @@ class _CommentsState extends ConsumerState<_Comments> {
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }
+  }
+
+  Future<void> _report(ListingComment c) async {
+    final l = ref.read(l10nProvider);
+    final r = await ymPrompt(context, title: l.t('report'), hint: l.t('reportHint'), confirm: l.t('send'), cancel: l.t('cancel'));
+    if (r == null) return;
+    final ok = await Backend.report('listing_comment', '${widget.listing.id}/${c.id}', r);
+    if (mounted) ymToast(context, l.t(ok ? 'reportSent' : 'errNetwork'));
+  }
+
+  Future<void> _block(ListingComment c) async {
+    if (await confirmBlockUser(context, ref, c.authorId!, name: c.authorName) && mounted) await _load();
   }
 
   Future<void> _send() async {
@@ -555,6 +588,12 @@ class _CommentsState extends ConsumerState<_Comments> {
                   tooltip: l.t('delete'),
                   icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
                   onPressed: () => _delete(c),
+                )
+              else
+                ReportBlockMenu(
+                  color: p.muted,
+                  onReport: () => _report(c),
+                  onBlock: c.authorId == null ? null : () => _block(c),
                 ),
             ]),
           ),
@@ -666,7 +705,7 @@ class _InspectionState extends ConsumerState<InspectionSheet> {
       for (final m in masters.take(6))
         YmOpt(
           title: '${m.name} · ★ ${m.rating.toStringAsFixed(1)}',
-          subtitle: [m.area, m.services.take(3).map(l.problemName).join(', ')].whereType<String>().join(' · '),
+          subtitle: [m.area, servedEngines(m.services).map((e) => l.t('eng_$e')).join(' ')].whereType<String>().join(' · '),
           selected: pick == m.id,
           onTap: () => setState(() => pick = m.id),
         ),
@@ -864,6 +903,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       desc: desc.text.trim(),
       photos: photos,
       vipUntil: cur?.vipUntil,
+      boostUntil: cur?.boostUntil,
       bumpedAt: cur?.bumpedAt,
       inspected: cur?.inspected ?? false,
       createdAt: cur?.createdAt ?? DateTime.now(),
@@ -880,7 +920,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     messenger.showSnackBar(SnackBar(
       content: Text(l.t(isNew ? 'adPosted' : 'saved')),
       // A fresh listing is the best moment to offer VIP.
-      action: isNew && PlayBilling.enabled && !(ref.read(freeModeProvider).valueOrNull ?? true)
+      action: isNew && PlayBilling.enabled && ref.read(paymentsVisibleProvider)
           ? SnackBarAction(label: l.t('promote'), onPressed: () {
               if (root.mounted) showPromoteListing(root, listing);
             })

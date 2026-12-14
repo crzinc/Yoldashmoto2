@@ -1,3 +1,5 @@
+import 'engine.dart' show engineEmoji;
+import 'l10n_features.dart';
 import 'l10n_ui.dart';
 
 // AZ / RU / EN. No codegen — one table, easy to extend with a 4th language:
@@ -10,34 +12,21 @@ class L10n {
   static const langNames = {'az': 'Azərbaycan', 'ru': 'Русский', 'en': 'English'};
 
   String t(String key) =>
-      uiStrings[key]?[lang] ?? uiStrings[key]?['en'] ?? _v[key]?[lang] ?? _v[key]?['en'] ?? key;
+      featureStrings[key]?[lang] ??
+      featureStrings[key]?['en'] ??
+      uiStrings[key]?[lang] ??
+      uiStrings[key]?['en'] ??
+      _v[key]?[lang] ??
+      _v[key]?['en'] ??
+      key;
 
   /// SOS type label (long form) and emoji, as in the demo grid.
   String sosType(String id) {
     final k = 'sos_$id';
-    return uiStrings.containsKey(k) ? t(k) : problemName(id);
+    return featureStrings.containsKey(k) || uiStrings.containsKey(k) ? t(k) : problemName(id);
   }
 
-  static String sosEmoji(String id) => const {
-        'chain': '⛓️',
-        'fuel': '⛽',
-        'cable': '🔧',
-        'tire': '🛞',
-        'start': '⚙️',
-        'battery': '🔋',
-        'accident': '🚨',
-        'other': '❓',
-      }[id] ??
-      '❗';
-
-  /// Which directory service fits an SOS type (demo `svc`).
-  static String? sosService(String id) => const {
-        'chain': 'chain',
-        'cable': 'cable',
-        'tire': 'tire',
-        'start': 'engine',
-        'battery': 'electrical',
-      }[id];
+  static String sosEmoji(String id) => engineEmoji(id);
 
   /// Template with {placeholders}.
   String f(String key, Map<String, String> args) {
@@ -94,13 +83,16 @@ class L10n {
 
   // ───────────────────────── Problems / services ─────────────────────────
 
-  /// SOS problem types (§5A).
-  static const problemIds = ['chain', 'fuel', 'cable', 'tire', 'start', 'battery', 'accident', 'other'];
-
-  /// Mechanic services / call-a-mechanic problems (§7.1).
-  static const serviceIds = ['chain', 'engine', 'electrical', 'tire', 'cable', 'oil', 'brake', 'carb', 'diagnostics'];
+  /// What an SOS / a mechanic call / a mechanic page is about: the engine
+  /// type only (the old repair categories are gone). 'accident' is set by
+  /// crash detection, never picked by hand.
+  static const problemIds = ['petrol', 'electric'];
+  static const serviceIds = problemIds;
 
   static const _problems = <String, Map<String, String>>{
+    'petrol': {'az': 'Benzinli', 'ru': 'Бензиновый', 'en': 'Petrol'},
+    'electric': {'az': 'Elektrikli', 'ru': 'Электрический', 'en': 'Electric'},
+    // Rows saved before engine types (history only).
     'chain': {'az': 'Zəncir/ulduz', 'ru': 'Цепь/звёзды', 'en': 'Chain/sprockets'},
     'oil': {'az': 'Yağ dəyişmə', 'ru': 'Замена масла', 'en': 'Oil change'},
     'fuel': {'az': 'Yanacaq bitib', 'ru': 'Кончился бензин', 'en': 'Out of fuel'},
@@ -127,6 +119,16 @@ class L10n {
   };
 
   static const _plural = <String, Map<String, List<String>>>{
+    'answersN': {
+      'az': ['{n} cavab'],
+      'ru': ['{n} ответ', '{n} ответа', '{n} ответов'],
+      'en': ['{n} answer', '{n} answers'],
+    },
+    'onCallNear': {
+      'az': ['Yaxında {n} usta çağırışa hazırdır'],
+      'ru': ['{n} механик на выезде рядом', '{n} механика на выезде рядом', '{n} механиков на выезде рядом'],
+      'en': ['{n} mechanic on call nearby', '{n} mechanics on call nearby'],
+    },
     'pDays': {
       'az': ['{n} gün'],
       'ru': ['{n} день', '{n} дня', '{n} дней'],

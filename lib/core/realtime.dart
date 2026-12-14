@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'backend.dart';
+import 'engine.dart';
 import 'geo.dart';
 import 'models.dart';
 import 'notify.dart';
@@ -253,6 +254,8 @@ class LiveSync {
       final mp = ref.read(myMechProvider).valueOrNull;
       final d = o.point == null ? 0 : kmBetween(me, o.point!);
       if (mp != null && d > mp.radiusKm) return;
+      // Calls go to mechanics on call who serve that engine (server: same rule).
+      if (mp != null && (mp.kind == 'garage' || !servesEngine(mp.services, engineOf(o.allProblems)))) return;
       ref.invalidate(openOrdersProvider);
       final l = ref.read(l10nProvider);
       unawaited(loudPushRef(

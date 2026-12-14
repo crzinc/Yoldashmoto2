@@ -393,6 +393,9 @@ class _WorkBanner extends ConsumerWidget {
     if (job != null) {
       return _Banner(color: p.accent, title: l.t('st_${job.status.name}'), sub: job.allProblems.map(l.problemName).join(', '), action: (l.t('more'), () => context.push('/job')));
     }
+    if (mp.kind == 'garage') {
+      return _Banner(color: p.ok, title: l.t('garageModeTitle'), sub: l.t('garageBannerSub'), onTap: () => context.push('/work'));
+    }
     return _Banner(
       color: online ? p.ok : p.line,
       title: l.f('workBanner', {'n': '$n'}),
@@ -441,7 +444,8 @@ class _TowBanner extends ConsumerWidget {
 /// Toggles mechanic availability on the server with my position.
 Future<void> setMechOnline(WidgetRef ref, bool v) async {
   final mp = ref.read(myMechProvider).valueOrNull;
-  if (mp == null || !mp.approved) return;
+  // Workshops take no calls: riders ride to them.
+  if (mp == null || !mp.approved || mp.kind == 'garage') return;
   ref.read(mechOnlineProvider.notifier).state = v;
   final ok = await Repo.setMechanicOnline(mp.id, v, at: ref.read(locationProvider));
   if (!ok) ref.read(mechOnlineProvider.notifier).state = !v;

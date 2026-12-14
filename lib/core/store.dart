@@ -293,7 +293,19 @@ final subscriptionProvider = FutureProvider.family<Subscription, String>((ref, k
 /// subscription (server side) and hides payments here.
 final freeModeProvider = FutureProvider<bool>((ref) async {
   ref.watch(sessionProvider.select((s) => s.loggedIn));
+  // No Google Play here (iOS, web): never show a paywall or prices. The App
+  // Store allows no payment path inside the app other than its own IAP.
+  if (!PlayBilling.enabled) return true;
   return (await Repo.appSetting('free_mode'))['on'] == true;
+});
+
+/// Paid placement can be bought: always outside free mode; in free mode
+/// only admins see it, so real purchases (e.g. a 1 ₼ boost) can be tested
+/// in production while everything stays free for everyone else.
+final paymentsVisibleProvider = Provider<bool>((ref) {
+  if (!PlayBilling.enabled) return false;
+  final free = ref.watch(freeModeProvider).valueOrNull ?? true;
+  return !free || ref.watch(sessionProvider.select((s) => s.isAdmin));
 });
 
 /// Localized Google Play products (empty when purchases are unavailable).
