@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
-import '../core/art.dart';
 import '../core/backend.dart';
 import '../core/engine.dart';
 import '../core/l10n.dart';
@@ -51,72 +49,108 @@ class WelcomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
+    final top = MediaQuery.of(context).padding.top;
     return Scaffold(
       backgroundColor: YmColors.welcomeBg,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Align(
-                alignment: Alignment.centerRight,
-                child: LangSwitch(
-                    color: Color(0xFF7A838E),
-                    activeColor: YmColors.welcomeText)),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (ctx, c) => FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: SizedBox(
-                    width: c.maxWidth,
-                    child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 340),
-                            child: SvgPicture.string(
-                                bikeSvg('sport', '#F2B33A', dark: '#7A838E')),
-                          ),
-                          const SizedBox(height: 18),
-                          Text.rich(
-                            const TextSpan(children: [
-                              TextSpan(text: 'YOLDAŞ\n'),
-                              TextSpan(
-                                  text: 'MOTO',
-                                  style:
-                                      TextStyle(color: YmColors.amberBright)),
-                            ]),
-                            style: context.text.displayLarge
-                                ?.copyWith(color: YmColors.welcomeText),
-                          ),
-                          const SizedBox(height: 18),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 300),
-                            child: Text(l.t('welcomeTag'),
-                                style: const TextStyle(
-                                    fontSize: 17,
-                                    height: 1.45,
-                                    color: YmColors.welcomeMuted)),
-                          ),
-                        ]),
-                  ),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // ── Photo with brand bar; fades into the background ──
+        Expanded(
+          child: Stack(fit: StackFit.expand, children: [
+            Image.asset('assets/eg/tcmax_1.jpg', fit: BoxFit.cover, alignment: const Alignment(.2, 0)),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0, .35, .8, 1],
+                  colors: [Color(0x40000000), Color(0x00000000), Color(0xC015181C), YmColors.welcomeBg],
                 ),
               ),
             ),
-            YmBtn(l.t('register'),
-                kind: YmBtnKind.accent,
-                block: true,
-                onTap: () => context.push('/signup')),
-            const SizedBox(height: 16),
-            YmBtn(l.t('login'),
-                kind: YmBtnKind.light,
-                block: true,
-                onTap: () => context.push('/login')),
+            Positioned(
+              left: 20,
+              right: 12,
+              top: top + 14,
+              child: Row(children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text.rich(
+                      const TextSpan(children: [
+                        TextSpan(text: 'YOLDAŞ '),
+                        TextSpan(text: 'MOTO', style: TextStyle(color: YmColors.amberBright)),
+                      ]),
+                      style: ymDisplay(context, 22, color: YmColors.welcomeText).copyWith(letterSpacing: 2),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const LangSwitch(color: Color(0xFFC9CED6), activeColor: YmColors.welcomeText),
+              ]),
+            ),
           ]),
         ),
-      ),
+        // ── Text, features, actions ──
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: '${l.t('welcomeBig1')}\n'),
+                  TextSpan(text: l.t('welcomeBig2'), style: const TextStyle(color: YmColors.amberBright)),
+                ]),
+                style: ymDisplay(context, 40, color: YmColors.welcomeText).copyWith(height: .98),
+              ),
+              const SizedBox(height: 12),
+              Text(l.t('welcomeSub'), style: const TextStyle(fontSize: 16, height: 1.4, color: YmColors.welcomeMuted)),
+              const SizedBox(height: 16),
+              IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, f) in [(Icons.sos_rounded, l.t('featSos')), (Icons.build_rounded, l.t('featHelp')), (Icons.bolt_rounded, 'Electro Garage')].indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1B1F25),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFF2A3038)),
+                      ),
+                      child: Column(children: [
+                        Icon(f.$1, size: 22, color: YmColors.amberBright),
+                        const SizedBox(height: 3),
+                        Text(f.$2,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFD7DBE0))),
+                      ]),
+                    ),
+                  ),
+                ],
+              ]),
+              ),
+              const SizedBox(height: 18),
+              YmBtn(l.t('register'), kind: YmBtnKind.accent, block: true, onTap: () => context.push('/signup')),
+              const SizedBox(height: 12),
+              YmBtn(l.t('login'), kind: YmBtnKind.light, block: true, onTap: () => context.push('/login')),
+              const SizedBox(height: 14),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(7)),
+                  child: Image.asset('assets/eg/logo.png', semanticLabel: 'ElectroGarage'),
+                ),
+                const SizedBox(width: 8),
+                Flexible(child: Text(l.t('egProject'), style: const TextStyle(fontSize: 13, color: YmColors.welcomeMuted))),
+              ]),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 }

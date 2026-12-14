@@ -249,4 +249,99 @@ const featureStrings = <String, Map<String, String>>{
   },
   'addNumber': {'az': 'Nömrə əlavə et', 'ru': 'Добавить номер', 'en': 'Add number'},
   'continueNoPhone': {'az': 'Nömrəsiz davam et', 'ru': 'Без номера', 'en': 'Skip for now'},
+  // ── Welcome (ElectroGarage edition) ──
+  // Upper case written out: Dart's toUpperCase() turns Azerbaijani "i" into "I", not "İ".
+  'welcomeBig1': {'az': 'YOLDA HEÇ KİM', 'ru': 'НА ДОРОГЕ НИКТО', 'en': 'NOBODY IS LEFT'},
+  'welcomeBig2': {'az': 'TƏK QALMIR', 'ru': 'НЕ ОДИН', 'en': 'ALONE ON THE ROAD'},
+  'welcomeSub': {
+    'az': 'Motorçular, ustalar, evakuatorlar və Electro Garage: hamısı bir tətbiqdə.',
+    'ru': 'Мотоциклисты, мастера, эвакуаторы и Electro Garage — всё в одном приложении.',
+    'en': 'Riders, mechanics, tow trucks and Electro Garage, all in one app.'
+  },
+  'featSos': {'az': 'SOS: yaxındakılar gəlir', 'ru': 'SOS: помогут те, кто рядом', 'en': 'SOS: riders nearby come'},
+  'featHelp': {'az': 'Usta və evakuator', 'ru': 'Мастер и эвакуатор', 'en': 'Mechanic and tow'},
+  'egProject': {'az': 'layihəsi', 'ru': 'проект', 'en': 'project'},
+
+  // ── Electro Garage (Market tab) ──
+  'egSegAds': {'az': 'Elanlar', 'ru': 'Объявления', 'en': 'Listings'},
+  'egOfficial': {'az': 'RƏSMİ DİLER', 'ru': 'ОФИЦИАЛЬНЫЙ ДИЛЕР', 'en': 'OFFICIAL DEALER'},
+  'egHeroTitle': {'az': 'SƏSSİZ. GÜCLÜ. 100% ELEKTRİK.', 'ru': 'ТИХО. МОЩНО. 100% ЭЛЕКТРО.', 'en': 'SILENT. POWERFUL. 100% ELECTRIC.'},
+  'egHeroSub': {
+    'az': 'Benzinə, səs-küyə və bahalı servisə əlvida',
+    'ru': 'Прощай, бензин, шум и дорогой сервис',
+    'en': 'Goodbye to petrol, noise and expensive servicing'
+  },
+  'egPerkService': {'az': 'Servis', 'ru': 'Сервис', 'en': 'Service'},
+  'egPerkParts': {'az': 'Ehtiyat hissə', 'ru': 'Запчасти', 'en': 'Spare parts'},
+  'egPerkTest': {'az': 'Test sürüşü', 'ru': 'Тест-драйв', 'en': 'Test ride'},
+  'egCount': {'az': '{n} məhsul', 'ru': 'Товаров: {n}', 'en': '{n} products'},
+  'egSortPop': {'az': 'Seçilmiş', 'ru': 'Избранное', 'en': 'Featured'},
+  'egElectric': {'az': 'ELEKTRİK', 'ru': 'ЭЛЕКТРО', 'en': 'ELECTRIC'},
+  'egTypeBadge': {'az': 'ELEKTRİK MOTOSİKLET', 'ru': 'ЭЛЕКТРОМОТОЦИКЛ', 'en': 'ELECTRIC MOTORCYCLE'},
+  'egType_e': {'az': 'Elektrik motosiklet', 'ru': 'Электромотоцикл', 'en': 'Electric motorcycle'},
+  'egQuestions': {'az': 'Sualınız var?', 'ru': 'Есть вопросы?', 'en': 'Questions?'},
+  'egQuestionsBody': {
+    'az': 'Qiyməti, mövcudluğu və test sürüşünü Electro Garage ilə birbaşa razılaşdırın. Ödəniş tətbiqdən keçmir.',
+    'ru': 'Цену, наличие и тест-драйв уточняйте напрямую в Electro Garage. Оплата не проходит через приложение.',
+    'en': 'Check price, stock and book a test ride with Electro Garage directly. Payment does not go through the app.'
+  },
+  'egCall': {'az': 'Zəng et', 'ru': 'Позвонить', 'en': 'Call'},
+  'egAddress': {
+    'az': 'Bakı, Xətai r., Həzi Aslanov qəs., 7-ci dairəvi. Gəlməzdən əvvəl zəng edin.',
+    'ru': 'Баку, Хатаинский р-н, пос. Ази Асланова, 7-й круг. Позвоните перед визитом.',
+    'en': 'Baku, Khatai district, Hazi Aslanov settlement, 7th ring. Please call before visiting.'
+  },
+  'egDelivery': {
+    'az': 'Bakı daxili çatdırılma 50 ₼. Bakıdan kənara: zənglə razılaşdırılır.',
+    'ru': 'Доставка по Баку 50 ₼. За пределы Баку — по договорённости.',
+    'en': 'Delivery in Baku 50 ₼. Outside Baku: agreed by phone.'
+  },
+  'egSourceNote': {
+    'az': 'Məhsullar və qiymətlər electrogarage.az saytından götürülüb. Dəqiq qiyməti mağazadan soruşun.',
+    'ru': 'Товары и цены взяты с electrogarage.az. Точную цену уточняйте в магазине.',
+    'en': 'Products and prices are from electrogarage.az. Ask the shop for the exact price.'
+  },
+  'egPrice': {'az': 'Qiymət', 'ru': 'Цена', 'en': 'Price'},
+  'egRangeShort': {'az': 'km yürüş', 'ru': 'км запас хода', 'en': 'km range'},
+  'egRange2Short': {'az': 'km (2 bat.)', 'ru': 'км (2 АКБ)', 'en': 'km (2 batt.)'},
+  'egPowerShort': {'az': 'kVt güc', 'ru': 'кВт мощность', 'en': 'kW power'},
+  'egSpecs': {'az': 'Texniki xüsusiyyətlər', 'ru': 'Характеристики', 'en': 'Specifications'},
+  'egProductNote': {
+    'az': 'Servis və ehtiyat hissələri mövcuddur · Batareya adi rozetkadan şarj olunur.',
+    'ru': 'Есть сервис и запчасти · Батарея заряжается от обычной розетки.',
+    'en': 'Service and spare parts available · The battery charges from a normal socket.'
+  },
+  'egWaShop': {
+    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. Məhsullarınız barədə məlumat almaq istəyirəm.',
+    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать о ваших товарах.',
+    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about your products."
+  },
+  'egWaProduct': {
+    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. {name} ({price}) barədə məlumat almaq istəyirəm.',
+    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать про {name} ({price}).',
+    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about the {name} ({price})."
+  },
+  'egRange2': {'az': '{one} km / {two} km (1 və 2 batareya)', 'ru': '{one} км / {two} км (1 и 2 АКБ)', 'en': '{one} km / {two} km (1 and 2 batteries)'},
+  'egRemovable': {'az': 'çıxarıla bilir', 'ru': 'съёмная', 'en': 'removable'},
+  'egHours': {'az': '{n} saat (0–100%)', 'ru': '{n} ч (0–100%)', 'en': '{n} h (0–100%)'},
+  'egQapik': {'az': '≈ {n} qəpik', 'ru': '≈ {n} гяпик', 'en': '≈ {n} qapik'},
+  'egFrontFork': {'az': 'Tərs teleskopik', 'ru': 'Перевёрнутая вилка', 'en': 'Upside-down fork'},
+  'egS_type': {'az': 'Növ', 'ru': 'Тип', 'en': 'Type'},
+  'egS_speed': {'az': 'Maksimal sürət', 'ru': 'Макс. скорость', 'en': 'Top speed'},
+  'egS_range': {'az': 'Yürüş məsafəsi', 'ru': 'Запас хода', 'en': 'Range'},
+  'egS_power': {'az': 'Mühərrik gücü', 'ru': 'Мощность мотора', 'en': 'Motor power'},
+  'egS_motor': {'az': 'Mühərrik', 'ru': 'Мотор', 'en': 'Motor'},
+  'egS_battery': {'az': 'Batareya', 'ru': 'Батарея', 'en': 'Battery'},
+  'egS_charge': {'az': 'Şarj müddəti', 'ru': 'Время зарядки', 'en': 'Charging time'},
+  'egS_fastCharge': {'az': 'Sürətli şarj', 'ru': 'Быстрая зарядка', 'en': 'Fast charging'},
+  'egS_weight': {'az': 'Çəki', 'ru': 'Вес', 'en': 'Weight'},
+  'egS_usb': {'az': 'USB port', 'ru': 'USB-порт', 'en': 'USB port'},
+  'egS_reverse': {'az': 'Geri gediş', 'ru': 'Задний ход', 'en': 'Reverse'},
+  'egS_front': {'az': 'Ön asqı', 'ru': 'Передняя подвеска', 'en': 'Front suspension'},
+  'egS_rear': {'az': 'Arxa asqı', 'ru': 'Задняя подвеска', 'en': 'Rear suspension'},
+  'egS_brakes': {'az': 'Əyləc', 'ru': 'Тормоза', 'en': 'Brakes'},
+  'egS_per100': {'az': '100 km dolum xərci', 'ru': 'Зарядка на 100 км', 'en': 'Charging cost per 100 km'},
+  'u_kmh': {'az': 'km/saat', 'ru': 'км/ч', 'en': 'km/h'},
+  'u_w': {'az': 'Vt', 'ru': 'Вт', 'en': 'W'},
+  'u_kg': {'az': 'kq', 'ru': 'кг', 'en': 'kg'},
 };

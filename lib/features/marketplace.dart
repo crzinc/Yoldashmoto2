@@ -17,6 +17,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show showPromoteListing;
 import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
+import 'electro_garage.dart';
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -93,6 +94,10 @@ class _MarketState extends ConsumerState<MarketScreen> {
   String q = '';
   bool favOnly = false;
 
+  /// Electro Garage section instead of riders' listings.
+  bool shop = false;
+  String shopSort = 'pop';
+
   /// Year of manufacture range (null = no limit).
   int? yearFrom, yearTo;
 
@@ -154,11 +159,25 @@ class _MarketState extends ConsumerState<MarketScreen> {
                   : b.sortAt.compareTo(a.sortAt),
         });
 
+    final segment = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
+      child: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)),
+    );
+    if (shop) {
+      return YmPage(
+        title: l.t('marketTitle'),
+        header: segment,
+        children: egSection(context, l, sort: shopSort, onSort: (s) => setState(() => shopSort = s)),
+      );
+    }
+
     return YmPage(
       title: l.t('marketTitle'),
       actions: [YmBtn(l.t('addAd'), small: true, kind: YmBtnKind.accent, onTap: () => showListingForm(context))],
       onRefresh: () async => ref.invalidate(listingsProvider),
       header: Column(children: [
+        segment,
+        const SizedBox(height: 14),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
           child: Row(children: [
