@@ -233,6 +233,16 @@ class _PinPickerState extends ConsumerState<PinPicker> {
 
 // ═════════════════════════ SOS form ═════════════════════════
 
+/// Quick tags of the SOS form, in display order (labels: `sosTag_<id>`).
+const sosTags = ['flat', 'fuel', 'battery', 'chain', 'start', 'crash', 'other'];
+
+/// The SOS note helpers read: picked tags (in [sosTags] order), then the
+/// rider's own text, e.g. "🛞 Flat tire, ⛽ Out of fuel · Khirdalan turn".
+String composeSosNote(Set<String> picked, String note, String Function(String) label) => [
+      if (picked.isNotEmpty) [for (final t in sosTags) if (picked.contains(t)) label(t)].join(', '),
+      if (note.trim().isNotEmpty) note.trim(),
+    ].join(' · ');
+
 /// Demo `sosForm()`: type grid, note, phone, red "send" + ghost cancel.
 class SosFormSheet extends ConsumerStatefulWidget {
   final bool asPage;
@@ -244,6 +254,10 @@ class SosFormSheet extends ConsumerStatefulWidget {
 class _SosFormState extends ConsumerState<SosFormSheet> {
   /// petrol | electric — the only thing asked about the bike.
   String? engine;
+
+  /// Quick "what happened" tags. Matching stays by engine only; the tags
+  /// go into the note so helpers know what to bring.
+  final tags = <String>{};
   bool canMove = true;
   LatLng? pin;
   String? address;
@@ -328,7 +342,7 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       }
     }
     final ids = [engine!];
-    final text = note.text.trim();
+    final text = composeSosNote(tags, note.text, (t) => l.t('sosTag_$t'));
     final moves = canMove;
     final id = nid();
     var queued = false;
@@ -390,6 +404,18 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
         subtitle: (e) => l.t('engSub_$e'),
         onTap: (e) => setState(() => engine = e),
       ),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('whatHappenedQ')),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final t in sosTags)
+            YmChip(
+              label: l.t('sosTag_$t'),
+              selected: tags.contains(t),
+              onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t)),
+            ),
+        ]),
+      ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('bikeMovesQ')),
         const SizedBox(height: 6),

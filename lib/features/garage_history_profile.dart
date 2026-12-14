@@ -106,6 +106,28 @@ class ProfileScreen extends ConsumerWidget {
             Expanded(child: Text(l.t('crashOnLbl'), style: const TextStyle(fontWeight: FontWeight.w600))),
             Switch(value: s.crashOn, onChanged: sn.toggleCrash),
           ]),
+          if (s.crashOn && contacts.isEmpty)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+              decoration: BoxDecoration(
+                color: p.sos.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.sos.withValues(alpha: .5)),
+              ),
+              child: Row(children: [
+                Icon(Icons.warning_amber_rounded, color: p.sos, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(l.t('noContactsTitle'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(l.t('noContactsBody'), style: TextStyle(fontSize: 12.5, color: p.muted, height: 1.35)),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                YmBtn(l.t('addContact'), small: true, kind: YmBtnKind.sos, onTap: () => context.push('/contacts')),
+              ]),
+            ),
           Align(
             alignment: Alignment.centerLeft,
             child: YmBtn(l.t('startCrashTest'), kind: YmBtnKind.sos, onTap: () => context.push('/crash?test=1')),

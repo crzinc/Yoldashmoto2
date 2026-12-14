@@ -390,6 +390,15 @@ class _SignupState extends ConsumerState<SignupScreen> {
       err = l.t('errTerms');
     }
     if (err != null) return ymToast(context, err);
+    // A rider may skip the phone, but should know helpers then can't call.
+    if (!needPhone && phone.text.trim().isEmpty) {
+      final skip = await ymConfirm(context,
+          title: l.t('noPhoneTitle'),
+          body: l.t('noPhoneBody'),
+          confirm: l.t('continueNoPhone'),
+          cancel: l.t('addNumber'));
+      if (!skip || !mounted) return;
+    }
     setState(() => busy = true);
     try {
       final ph = phone.text.trim().isEmpty ? null : normalizePhone(phone.text);

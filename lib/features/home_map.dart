@@ -17,6 +17,9 @@ import 'billing.dart' show openBilling;
 import 'directory_tow.dart' show showMasterSheet, showTowSheet;
 import 'sos.dart' show showSosForm, showMySos, showOtherSos;
 
+/// "No emergency contacts" banner closed for this app session.
+final _contactsNudgeHidden = StateProvider<bool>((_) => false);
+
 /// Home map (demo `#pane-map`): brand bar + banners on top, map tools and
 /// legend bottom-left, SOS FAB bottom-right. Marker taps open sheets.
 class MapScreen extends ConsumerStatefulWidget {
@@ -61,6 +64,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final mySos = ref.watch(mySosProvider);
     final order = ref.watch(myOrderProvider);
     final radius = ref.watch(settingsProvider.select((s) => s.sosRadiusKm));
+    final noContacts = ref.watch(settingsProvider.select((s) => s.crashOn)) &&
+        ref.watch(emergencyContactsProvider).isEmpty &&
+        !ref.watch(_contactsNudgeHidden);
     final mechs = ref.watch(mechanicsProvider).valueOrNull ?? const <MechanicInfo>[];
     final tows = ref.watch(towProvider).valueOrNull ?? const <TowInfo>[];
 
@@ -158,6 +164,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               const SizedBox(height: 8),
               _Banner(color: p.blue, title: l.t('locationOff'), sub: l.t('locationOffTap'), onTap: _locate),
             ],
+            if (noContacts && mySos == null) ...[
+              const SizedBox(height: 8),
+              _Banner(
+                color: p.sos,
+                title: l.t('noContactsTitle'),
+                sub: l.t('noContactsSub'),
+                action: (l.t('addContact'), () => context.push('/contacts')),
+                trailing: IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: l.t('close'),
+                  icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
+                  onPressed: () => ref.read(_contactsNudgeHidden.notifier).state = true,
+                ),
+              ),
+            ],
             if (mySos != null) ...[
               const SizedBox(height: 8),
               _Banner(
@@ -188,6 +209,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   fmtKm(s.distKm ?? 0),
                   l.ago(s.createdAt),
                   l.f('nComing', {'n': '${s.responders}'}),
+                  if (s.comment?.isNotEmpty == true) s.comment!,
                 ].join(' · '),
                 action: (l.t('help'), () => showOtherSos(context, s.id)),
                 accentAction: true,

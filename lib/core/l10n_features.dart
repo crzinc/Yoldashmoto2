@@ -219,4 +219,34 @@ const featureStrings = <String, Map<String, String>>{
   'noBlocked': {'az': 'Heç kimi bloklamamısınız', 'ru': 'Вы никого не блокировали', 'en': "You haven't blocked anyone"},
   'chatBlockedByMe': {'az': 'Bu istifadəçini blokladınız', 'ru': 'Вы заблокировали этого пользователя', 'en': 'You blocked this user'},
   'errChatClosed': {'az': 'Bu söhbətə yazmaq mümkün deyil', 'ru': 'В этот чат нельзя написать', 'en': "Messages can't be sent in this chat"},
+
+  // ── SOS: what happened (quick tags, written into the note) ──
+  'whatHappenedQ': {'az': 'Nə baş verib?', 'ru': 'Что случилось?', 'en': 'What happened?'},
+  'sosTag_flat': {'az': '🛞 Təkər partlayıb', 'ru': '🛞 Пробито колесо', 'en': '🛞 Flat tire'},
+  'sosTag_fuel': {'az': '⛽ Yanacaq bitib', 'ru': '⛽ Кончилось топливо', 'en': '⛽ Out of fuel'},
+  'sosTag_battery': {'az': '🔋 Akkumulyator oturub', 'ru': '🔋 Сел аккумулятор', 'en': '🔋 Dead battery'},
+  'sosTag_chain': {'az': '⛓ Zəncir qırılıb', 'ru': '⛓ Порвалась цепь', 'en': '⛓ Broken chain'},
+  'sosTag_start': {'az': '🔑 İşə düşmür', 'ru': '🔑 Не заводится', 'en': "🔑 Won't start"},
+  'sosTag_crash': {'az': '💥 Qəza', 'ru': '💥 Авария', 'en': '💥 Crash'},
+  'sosTag_other': {'az': '🛠 Başqa', 'ru': '🛠 Другое', 'en': '🛠 Other'},
+
+  // ── Emergency contacts nudge ──
+  'noContactsTitle': {'az': 'Təcili kontakt yoxdur', 'ru': 'Нет экстренных контактов', 'en': 'No emergency contacts'},
+  'noContactsSub': {'az': 'Qəza olsa, heç kimə SMS getməz', 'ru': 'При аварии SMS никому не уйдёт', 'en': 'If you crash, no one gets an SMS'},
+  'noContactsBody': {
+    'az': 'Qəza olsa, heç kimə SMS getməyəcək. Ən azı bir nömrə əlavə edin.',
+    'ru': 'При аварии SMS никому не уйдёт. Добавьте хотя бы один номер.',
+    'en': 'If you crash, no one gets an SMS. Add at least one number.'
+  },
+  'addContact': {'az': 'Əlavə et', 'ru': 'Добавить', 'en': 'Add'},
+
+  // ── Sign-up without a phone ──
+  'noPhoneTitle': {'az': 'Nömrəsiz davam edək?', 'ru': 'Продолжить без номера?', 'en': 'Continue without a number?'},
+  'noPhoneBody': {
+    'az': 'SOS göndərəndə köməyə gələnlər sizə zəng edə bilməyəcək. Nömrə yalnız köməyə gələnlərə görünür.',
+    'ru': 'Когда вы отправите SOS, помощники не смогут вам позвонить. Номер видят только те, кто едет на помощь.',
+    'en': "When you send an SOS, helpers won't be able to call you. Only people coming to help see your number."
+  },
+  'addNumber': {'az': 'Nömrə əlavə et', 'ru': 'Добавить номер', 'en': 'Add number'},
+  'continueNoPhone': {'az': 'Nömrəsiz davam et', 'ru': 'Без номера', 'en': 'Skip for now'},
 };

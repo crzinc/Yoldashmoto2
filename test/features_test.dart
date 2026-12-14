@@ -31,6 +31,27 @@ Future<void> _pump(WidgetTester tester, String lang, Widget home, {String path =
 }
 
 void main() {
+  group('SOS quick tags', () {
+    const l = L10n('en');
+    String label(String t) => l.t('sosTag_$t');
+
+    test('tags go first, in a fixed order, then the note', () {
+      expect(composeSosNote({'fuel', 'flat'}, '  Khirdalan turn ', label), '🛞 Flat tire, ⛽ Out of fuel · Khirdalan turn');
+    });
+    test('tags only / note only / nothing', () {
+      expect(composeSosNote({'crash'}, '', label), '💥 Crash');
+      expect(composeSosNote({}, 'near the bridge', label), 'near the bridge');
+      expect(composeSosNote({}, '   ', label), '');
+    });
+    test('every tag is translated in all languages', () {
+      for (final lang in ['az', 'ru', 'en']) {
+        for (final t in sosTags) {
+          expect(L10n(lang).t('sosTag_$t'), isNot('sosTag_$t'), reason: '$lang/$t');
+        }
+      }
+    });
+  });
+
   for (final lang in L10n.langs) {
     final l = L10n(lang);
 
