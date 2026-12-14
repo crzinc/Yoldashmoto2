@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +15,7 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'garage_history_profile.dart' show roleEmoji;
+import 'electro_garage.dart' show egImg, egLogoLight;
 
 /// AZ · RU · EN switcher.
 class LangSwitch extends ConsumerWidget {
@@ -56,7 +58,7 @@ class WelcomeScreen extends ConsumerWidget {
         // ── Photo with brand bar; fades into the background ──
         Expanded(
           child: Stack(fit: StackFit.expand, children: [
-            Image.asset('assets/eg/tcmax_1.jpg', fit: BoxFit.cover, alignment: const Alignment(.2, 0)),
+            Image.asset(egImg('tcmax-perf.webp'), fit: BoxFit.cover, alignment: const Alignment(.1, 0)),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -138,12 +140,7 @@ class WelcomeScreen extends ConsumerWidget {
               YmBtn(l.t('login'), kind: YmBtnKind.light, block: true, onTap: () => context.push('/login')),
               const SizedBox(height: 14),
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Container(
-                  height: 26,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(7)),
-                  child: Image.asset('assets/eg/logo.png', semanticLabel: 'ElectroGarage'),
-                ),
+                SvgPicture.asset(egLogoLight, height: 18, semanticsLabel: 'Electro Garage'),
                 const SizedBox(width: 8),
                 Flexible(child: Text(l.t('egProject'), style: const TextStyle(fontSize: 13, color: YmColors.welcomeMuted))),
               ]),

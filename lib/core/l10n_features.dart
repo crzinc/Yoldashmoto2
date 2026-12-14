@@ -262,86 +262,165 @@ const featureStrings = <String, Map<String, String>>{
   'featHelp': {'az': 'Usta və evakuator', 'ru': 'Мастер и эвакуатор', 'en': 'Mechanic and tow'},
   'egProject': {'az': 'layihəsi', 'ru': 'проект', 'en': 'project'},
 
-  // ── Electro Garage (Market tab) ──
+  // ── Electro Garage (Market tab), copy as on electrogarage.az ──
+  // Upper case written out where shown in caps: toUpperCase() breaks Azerbaijani "İ".
   'egSegAds': {'az': 'Elanlar', 'ru': 'Объявления', 'en': 'Listings'},
-  'egOfficial': {'az': 'RƏSMİ DİLER', 'ru': 'ОФИЦИАЛЬНЫЙ ДИЛЕР', 'en': 'OFFICIAL DEALER'},
-  'egHeroTitle': {'az': 'SƏSSİZ. GÜCLÜ. 100% ELEKTRİK.', 'ru': 'ТИХО. МОЩНО. 100% ЭЛЕКТРО.', 'en': 'SILENT. POWERFUL. 100% ELECTRIC.'},
+  'egHeroKicker': {
+    'az': 'VMOTO SUPER SOCO ELEKTRİK MOTOSİKLETLƏRİ · BAKI',
+    'ru': 'ЭЛЕКТРОМОТОЦИКЛЫ VMOTO SUPER SOCO · БАКУ',
+    'en': 'VMOTO SUPER SOCO ELECTRIC MOTORCYCLES · BAKU'
+  },
+  'egHeroL1': {'az': 'SƏSSİZ. GÜCLÜ.', 'ru': 'ТИХО. МОЩНО.', 'en': 'SILENT. POWERFUL.'},
+  'egHeroL2': {'az': '100% ELEKTRİK.', 'ru': '100% ЭЛЕКТРО.', 'en': '100% ELECTRIC.'},
   'egHeroSub': {
-    'az': 'Benzinə, səs-küyə və bahalı servisə əlvida',
-    'ru': 'Прощай, бензин, шум и дорогой сервис',
-    'en': 'Goodbye to petrol, noise and expensive servicing'
+    'az': 'Bakıda Super Soco elektrik motosikletləri: 3 900 ₼-dan. Servis, ehtiyat hissələri və test sürüşü bizdə.',
+    'ru': 'Электромотоциклы Super Soco в Баку: от 3 900 ₼. Сервис, запчасти и тест-драйв у нас.',
+    'en': 'Super Soco electric motorcycles in Baku from 3 900 ₼. Service, spare parts and test rides with us.'
   },
-  'egPerkService': {'az': 'Servis', 'ru': 'Сервис', 'en': 'Service'},
-  'egPerkParts': {'az': 'Ehtiyat hissə', 'ru': 'Запчасти', 'en': 'Spare parts'},
-  'egPerkTest': {'az': 'Test sürüşü', 'ru': 'Тест-драйв', 'en': 'Test ride'},
-  'egCount': {'az': '{n} məhsul', 'ru': 'Товаров: {n}', 'en': '{n} products'},
-  'egSortPop': {'az': 'Seçilmiş', 'ru': 'Избранное', 'en': 'Featured'},
-  'egElectric': {'az': 'ELEKTRİK', 'ru': 'ЭЛЕКТРО', 'en': 'ELECTRIC'},
-  'egTypeBadge': {'az': 'ELEKTRİK MOTOSİKLET', 'ru': 'ЭЛЕКТРОМОТОЦИКЛ', 'en': 'ELECTRIC MOTORCYCLE'},
-  'egType_e': {'az': 'Elektrik motosiklet', 'ru': 'Электромотоцикл', 'en': 'Electric motorcycle'},
-  'egQuestions': {'az': 'Sualınız var?', 'ru': 'Есть вопросы?', 'en': 'Questions?'},
-  'egQuestionsBody': {
-    'az': 'Qiyməti, mövcudluğu və test sürüşünü Electro Garage ilə birbaşa razılaşdırın. Ödəniş tətbiqdən keçmir.',
-    'ru': 'Цену, наличие и тест-драйв уточняйте напрямую в Electro Garage. Оплата не проходит через приложение.',
-    'en': 'Check price, stock and book a test ride with Electro Garage directly. Payment does not go through the app.'
+  'egSeeModels': {'az': 'Modellərə bax', 'ru': 'Смотреть модели', 'en': 'See models'},
+  'egWriteWa': {'az': 'WhatsApp-da yaz', 'ru': 'Написать в WhatsApp', 'en': 'Write on WhatsApp'},
+  'egNow': {'az': 'İNDİ ANBARDA', 'ru': 'СЕЙЧАС В НАЛИЧИИ', 'en': 'IN STOCK NOW'},
+  'egM1': {'az': '100% ELEKTRİK', 'ru': '100% ЭЛЕКТРО', 'en': '100% ELECTRIC'},
+  'egM2': {'az': 'SIFIR EMİSSİYA', 'ru': 'НОЛЬ ВЫБРОСОВ', 'en': 'ZERO EMISSIONS'},
+  'egM3': {'az': 'SƏSSİZ SÜRÜŞ', 'ru': 'ТИХАЯ ЕЗДА', 'en': 'SILENT RIDE'},
+  'egM4': {'az': 'EVDƏ ŞARJ', 'ru': 'ЗАРЯДКА ДОМА', 'en': 'CHARGE AT HOME'},
+  'egM5': {'az': 'AŞAĞI XƏRC', 'ru': 'НИЗКИЕ РАСХОДЫ', 'en': 'LOW RUNNING COST'},
+  'egM6': {'az': 'SERVİS VƏ EHTİYAT HİSSƏLƏRİ', 'ru': 'СЕРВИС И ЗАПЧАСТИ', 'en': 'SERVICE AND SPARE PARTS'},
+  'egMostChosen': {'az': 'ƏN ÇOX SEÇİLƏNLƏR', 'ru': 'САМЫЕ ПОПУЛЯРНЫЕ', 'en': 'MOST CHOSEN'},
+  'egMostChosenTitle': {'az': 'TC və TSx — anbarda, hazır', 'ru': 'TC и TSx — в наличии', 'en': 'TC and TSx — in stock, ready'},
+  'egMostChosenText': {
+    'az': 'Bakıda ən çox sevilən iki modelimiz. Gəl, bax, test et və elə həmin gün sür.',
+    'ru': 'Две самые любимые модели в Баку. Приходите, смотрите, тестируйте и уезжайте в тот же день.',
+    'en': 'Our two most loved models in Baku. Come, look, test ride and ride away the same day.'
   },
+  'egPopular': {'az': 'ƏN POPULYAR', 'ru': 'ХИТ', 'en': 'MOST POPULAR'},
+  'egInStock': {'az': 'Anbarda var', 'ru': 'В наличии', 'en': 'In stock'},
+  'egKm1': {'az': 'km · 1 batareya', 'ru': 'км · 1 АКБ', 'en': 'km · 1 battery'},
+  'egKm2': {'az': 'km · 2 batareya', 'ru': 'км · 2 АКБ', 'en': 'km · 2 batteries'},
+  'egPrice': {'az': 'QİYMƏT', 'ru': 'ЦЕНА', 'en': 'PRICE'},
+  'egPriceRow': {'az': 'Qiymət', 'ru': 'Цена', 'en': 'Price'},
+  'egCashDeal': {'az': 'Nağd alışda endirim', 'ru': 'Скидка при оплате наличными', 'en': 'Cash discount'},
+  'egCashDealLower': {'az': 'nağd alışda endirim', 'ru': 'скидка за наличные', 'en': 'cash discount'},
+  'egMore': {'az': 'Ətraflı bax', 'ru': 'Подробнее', 'en': 'View details'},
+  'egMoreShort': {'az': 'Ətraflı', 'ru': 'Подробнее', 'en': 'Details'},
+  'egOrder': {'az': 'Sifariş et', 'ru': 'Заказать', 'en': 'Order'},
+  'egSeries': {'az': 'MODEL SERİYASI', 'ru': 'МОДЕЛЬНЫЙ РЯД', 'en': 'MODEL RANGE'},
+  'egSeriesTitle': {'az': 'Hər üsluba bir Super Soco', 'ru': 'Super Soco на любой вкус', 'en': 'A Super Soco for every style'},
+  'egSeriesText': {
+    'az': 'Retro, şəhər, kafe-reyser, sport və skrembler — 5 model.',
+    'ru': 'Ретро, город, кафе-рейсер, спорт и скрэмблер — 5 моделей.',
+    'en': 'Retro, urban, café racer, sport and scrambler — 5 models.'
+  },
+  'egSpeedRange': {'az': '{speed} km/saat · {range} km-ə qədər', 'ru': '{speed} км/ч · до {range} км', 'en': '{speed} km/h · up to {range} km'},
+  'egWhy': {'az': 'NİYƏ ELEKTRİK?', 'ru': 'ПОЧЕМУ ЭЛЕКТРО?', 'en': 'WHY ELECTRIC?'},
+  'egWhyTitle': {'az': 'Daha az xərc, daha çox həzz', 'ru': 'Меньше расходов, больше удовольствия', 'en': 'Lower cost, more fun'},
+  'egWhyText': {
+    'az': 'Benzin, yağ dəyişmə və səs-küy olmadan — şəhər üçün ən ağıllı nəqliyyat.',
+    'ru': 'Без бензина, замены масла и шума — самый разумный транспорт для города.',
+    'en': 'No petrol, no oil changes, no noise — the smartest way around the city.'
+  },
+  'egCompare': {'az': 'MÜQAYİSƏ', 'ru': 'СРАВНЕНИЕ', 'en': 'COMPARE'},
+  'egCompareTitle': {'az': 'Bütün modellər yan-yana', 'ru': 'Все модели рядом', 'en': 'All models side by side'},
+  'egMaxSpeed': {'az': 'Maksimum sürət', 'ru': 'Макс. скорость', 'en': 'Top speed'},
+  'egMaxSpeedShort': {'az': 'Maks. sürət', 'ru': 'Макс. скорость', 'en': 'Top speed'},
+  'egRange1Row': {'az': 'Yürüş (1 batareya)', 'ru': 'Запас хода (1 АКБ)', 'en': 'Range (1 battery)'},
+  'egRange2Row': {'az': 'Yürüş (2 batareya)', 'ru': 'Запас хода (2 АКБ)', 'en': 'Range (2 batteries)'},
+  'egRange2Long': {'az': 'Yürüş (2 batareya ilə)', 'ru': 'Запас хода (2 АКБ)', 'en': 'Range (2 batteries)'},
+  'egRangeShort': {'az': 'Yürüş', 'ru': 'Запас хода', 'en': 'Range'},
+  'egWith1': {'az': '1 batareya ilə', 'ru': 'с 1 АКБ', 'en': 'with 1 battery'},
+  'egWith2': {'az': '2 batareya ilə', 'ru': 'с 2 АКБ', 'en': 'with 2 batteries'},
+  'egMaxPower': {'az': 'Maksimum güc', 'ru': 'Макс. мощность', 'en': 'Peak power'},
+  'egMotorPower': {'az': 'Mühərrik gücü', 'ru': 'Мощность мотора', 'en': 'Motor power'},
+  'egTorque': {'az': 'Fırlanma momenti', 'ru': 'Крутящий момент', 'en': 'Torque'},
+  'egFullCharge': {'az': 'Tam şarj', 'ru': 'Полная зарядка', 'en': 'Full charge'},
+  'egBattery': {'az': 'Batareya', 'ru': 'Батарея', 'en': 'Battery'},
+  'egSeat': {'az': 'Oturacaq hündürlüyü', 'ru': 'Высота сиденья', 'en': 'Seat height'},
+  'egRangeNote': {
+    'az': '* Yürüş məsafəsi sürücülük tərzindən, sürətdən, yükdən və havadan asılı olaraq dəyişə bilər.',
+    'ru': '* Запас хода зависит от стиля езды, скорости, нагрузки и погоды.',
+    'en': '* Range depends on riding style, speed, load and weather.'
+  },
+  'egCalc': {'az': 'QƏNAƏT KALKULYATORU', 'ru': 'КАЛЬКУЛЯТОР ЭКОНОМИИ', 'en': 'SAVINGS CALCULATOR'},
+  'egCalcTitle': {'az': 'Nə qədər qənaət edəcəksən?', 'ru': 'Сколько вы сэкономите?', 'en': 'How much will you save?'},
+  'egCalcText': {
+    'az': 'Benzinli motosikletlə müqayisədə illik yanacaq xərci.',
+    'ru': 'Годовые расходы на топливо по сравнению с бензиновым мотоциклом.',
+    'en': 'Yearly fuel cost compared with a petrol motorcycle.'
+  },
+  'egDailyKm': {'az': 'Gündə {n} km', 'ru': '{n} км в день', 'en': '{n} km a day'},
+  'egFuelPrice': {'az': 'Benzin: {p} ₼/L', 'ru': 'Бензин: {p} ₼/л', 'en': 'Petrol: {p} ₼/L'},
+  'egPetrolYear': {'az': 'Benzinli motosiklet / il', 'ru': 'Бензиновый мотоцикл / год', 'en': 'Petrol motorcycle / year'},
+  'egElectricYear': {'az': 'Super Soco / il', 'ru': 'Super Soco / год', 'en': 'Super Soco / year'},
+  'egSavedYear': {'az': 'İllik qənaət', 'ru': 'Экономия за год', 'en': 'Saved per year'},
+  'egCalcNote': {
+    'az': 'Hesablama: benzinli 3.5 L/100 km, elektrik 4.5 kVt·s/100 km, 0.10 ₼/kVt·s.',
+    'ru': 'Расчёт: бензин 3.5 л/100 км, электро 4.5 кВт·ч/100 км, 0.10 ₼/кВт·ч.',
+    'en': 'Based on: petrol 3.5 L/100 km, electric 4.5 kWh/100 km at 0.10 ₼/kWh.'
+  },
+  'egFaq': {'az': 'SUALLAR', 'ru': 'ВОПРОСЫ', 'en': 'FAQ'},
+  'egFaqTitle': {'az': 'Tez-tez verilən suallar', 'ru': 'Частые вопросы', 'en': 'Frequently asked questions'},
+  'egContact': {'az': 'ƏLAQƏ', 'ru': 'КОНТАКТЫ', 'en': 'CONTACT'},
+  'egContactTitle': {'az': 'Gəl, test sürüşü et', 'ru': 'Приходите на тест-драйв', 'en': 'Come for a test ride'},
+  'egCanBeYours': {'az': '{name} sənin ola bilər', 'ru': '{name} может стать вашим', 'en': 'The {name} can be yours'},
+  'egContactText': {
+    'az': 'Zəng edin və ya WhatsApp-a yazın — qiymət, rənglər və test sürüşü barədə dərhal məlumat verək. '
+        'Ünvana gəlməzdən öncə görüş vaxtı təyin etməyiniz xahiş olunur.',
+    'ru': 'Позвоните или напишите в WhatsApp — сразу расскажем о цене, цветах и тест-драйве. '
+        'Пожалуйста, договоритесь о времени перед визитом.',
+    'en': 'Call or write on WhatsApp and we will tell you about prices, colours and test rides right away. '
+        'Please book a time before you visit.'
+  },
+  'egAddressLbl': {'az': 'ÜNVAN', 'ru': 'АДРЕС', 'en': 'ADDRESS'},
+  'egPhoneLbl': {'az': 'TELEFON', 'ru': 'ТЕЛЕФОН', 'en': 'PHONE'},
+  'egEmailLbl': {'az': 'E-POÇT', 'ru': 'E-MAIL', 'en': 'E-MAIL'},
+  'egDeliveryLbl': {'az': 'ÇATDIRILMA', 'ru': 'ДОСТАВКА', 'en': 'DELIVERY'},
   'egCall': {'az': 'Zəng et', 'ru': 'Позвонить', 'en': 'Call'},
   'egAddress': {
-    'az': 'Bakı, Xətai r., Həzi Aslanov qəs., 7-ci dairəvi. Gəlməzdən əvvəl zəng edin.',
-    'ru': 'Баку, Хатаинский р-н, пос. Ази Асланова, 7-й круг. Позвоните перед визитом.',
-    'en': 'Baku, Khatai district, Hazi Aslanov settlement, 7th ring. Please call before visiting.'
+    'az': 'Bakı, Xətai r., Həzi Aslanov qəs., 7-ci dairəvi',
+    'ru': 'Баку, Хатаинский р-н, пос. Ази Асланова, 7-й круг',
+    'en': 'Baku, Khatai district, Hazi Aslanov, 7th ring'
   },
   'egDelivery': {
-    'az': 'Bakı daxili çatdırılma 50 ₼. Bakıdan kənara: zənglə razılaşdırılır.',
-    'ru': 'Доставка по Баку 50 ₼. За пределы Баку — по договорённости.',
-    'en': 'Delivery in Baku 50 ₼. Outside Baku: agreed by phone.'
+    'az': 'Bakı daxili 50 ₼. Bakıdan kənara — zəng və ya WhatsApp ilə razılaşdırılır.',
+    'ru': 'По Баку 50 ₼. За пределы Баку — по договорённости.',
+    'en': 'In Baku 50 ₼. Outside Baku: agreed by phone or WhatsApp.'
   },
   'egSourceNote': {
-    'az': 'Məhsullar və qiymətlər electrogarage.az saytından götürülüb. Dəqiq qiyməti mağazadan soruşun.',
-    'ru': 'Товары и цены взяты с electrogarage.az. Точную цену уточняйте в магазине.',
-    'en': 'Products and prices are from electrogarage.az. Ask the shop for the exact price.'
+    'az': 'Modellər, şəkillər və qiymətlər electrogarage.az saytından götürülüb. Yoldaş Moto — Electro Garage layihəsidir.',
+    'ru': 'Модели, фото и цены взяты с electrogarage.az. Yoldaş Moto — проект Electro Garage.',
+    'en': 'Models, photos and prices are from electrogarage.az. Yoldaş Moto is an Electro Garage project.'
   },
-  'egPrice': {'az': 'Qiymət', 'ru': 'Цена', 'en': 'Price'},
-  'egRangeShort': {'az': 'km yürüş', 'ru': 'км запас хода', 'en': 'km range'},
-  'egRange2Short': {'az': 'km (2 bat.)', 'ru': 'км (2 АКБ)', 'en': 'km (2 batt.)'},
-  'egPowerShort': {'az': 'kVt güc', 'ru': 'кВт мощность', 'en': 'kW power'},
-  'egSpecs': {'az': 'Texniki xüsusiyyətlər', 'ru': 'Характеристики', 'en': 'Specifications'},
-  'egProductNote': {
-    'az': 'Servis və ehtiyat hissələri mövcuddur · Batareya adi rozetkadan şarj olunur.',
-    'ru': 'Есть сервис и запчасти · Батарея заряжается от обычной розетки.',
-    'en': 'Service and spare parts available · The battery charges from a normal socket.'
+  'egOrderWa': {'az': 'WhatsApp ilə sifariş', 'ru': 'Заказать в WhatsApp', 'en': 'Order on WhatsApp'},
+  'egOrderColor': {'az': 'Bu rəngdə sifariş et', 'ru': 'Заказать в этом цвете', 'en': 'Order in this colour'},
+  'egPickColor': {'az': 'RƏNGİNİ SEÇ', 'ru': 'ВЫБЕРИ ЦВЕТ', 'en': 'PICK YOUR COLOUR'},
+  'egColor': {'az': 'Rəng', 'ru': 'Цвет', 'en': 'Colour'},
+  'egColors': {'az': 'Rənglər', 'ru': 'Цвета', 'en': 'Colours'},
+  'egChkGift': {'az': 'Hədiyyə: 84V/10A şarj adapteri', 'ru': 'Подарок: зарядное 84V/10A', 'en': 'Gift: 84V/10A charger'},
+  'egChk2h': {'az': 'Cəmi 2 saata 0–100% şarj', 'ru': '0–100% всего за 2 часа', 'en': '0–100% in just 2 hours'},
+  'egChkBosch': {'az': 'Bosch mühərrik', 'ru': 'Мотор Bosch', 'en': 'Bosch motor'},
+  'egChkTest': {'az': 'Test sürüşü imkanı', 'ru': 'Возможен тест-драйв', 'en': 'Test ride available'},
+  'egChkService': {'az': 'Ehtiyat hissələri və servis bizdə', 'ru': 'Запчасти и сервис у нас', 'en': 'Spare parts and service with us'},
+  'egChkHome': {
+    'az': 'Batareyanı evdə adi rozetkadan şarj et',
+    'ru': 'Заряжайте батарею дома от обычной розетки',
+    'en': 'Charge the battery at home from a normal socket'
   },
+  'egAbout': {'az': 'MODEL HAQQINDA', 'ru': 'О МОДЕЛИ', 'en': 'ABOUT THE MODEL'},
+  'egGallery': {'az': 'QALEREYA', 'ru': 'ГАЛЕРЕЯ', 'en': 'GALLERY'},
+  'egGalleryTitle': {'az': 'Yaxından bax', 'ru': 'Посмотрите ближе', 'en': 'Take a closer look'},
+  'egGalleryText': {'az': 'Şəkli böyütmək üçün üzərinə toxun.', 'ru': 'Нажмите на фото, чтобы увеличить.', 'en': 'Tap a photo to enlarge it.'},
+  'egSpecs': {'az': 'TEXNİKİ GÖSTƏRİCİLƏR', 'ru': 'ХАРАКТЕРИСТИКИ', 'en': 'SPECIFICATIONS'},
+  'egSpecsTitle': {'az': 'Bütün rəqəmlər', 'ru': 'Все цифры', 'en': 'All the numbers'},
+  'egOthers': {'az': 'DİGƏR MODELLƏR', 'ru': 'ДРУГИЕ МОДЕЛИ', 'en': 'OTHER MODELS'},
+  'egOthersTitle': {'az': 'Bunlara da bax', 'ru': 'Посмотрите также', 'en': 'See also'},
   'egWaShop': {
-    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. Məhsullarınız barədə məlumat almaq istəyirəm.',
-    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать о ваших товарах.',
-    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about your products."
+    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. Super Soco modelləri barədə məlumat almaq istəyirəm.',
+    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать о моделях Super Soco.',
+    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about Super Soco models."
   },
-  'egWaProduct': {
-    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. {name} ({price}) barədə məlumat almaq istəyirəm.',
-    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать про {name} ({price}).',
-    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about the {name} ({price})."
+  'egWaOrder': {
+    'az': 'Salam! {name} modelini almaq istəyirəm ({price}). Mövcud rənglər və çatdırılma barədə məlumat verə bilərsiniz?',
+    'ru': 'Здравствуйте! Хочу купить {name} ({price}). Подскажете о доступных цветах и доставке?',
+    'en': "Hello! I'd like to buy the {name} ({price}). Could you tell me about available colours and delivery?"
   },
-  'egRange2': {'az': '{one} km / {two} km (1 və 2 batareya)', 'ru': '{one} км / {two} км (1 и 2 АКБ)', 'en': '{one} km / {two} km (1 and 2 batteries)'},
-  'egRemovable': {'az': 'çıxarıla bilir', 'ru': 'съёмная', 'en': 'removable'},
-  'egHours': {'az': '{n} saat (0–100%)', 'ru': '{n} ч (0–100%)', 'en': '{n} h (0–100%)'},
-  'egQapik': {'az': '≈ {n} qəpik', 'ru': '≈ {n} гяпик', 'en': '≈ {n} qapik'},
-  'egFrontFork': {'az': 'Tərs teleskopik', 'ru': 'Перевёрнутая вилка', 'en': 'Upside-down fork'},
-  'egS_type': {'az': 'Növ', 'ru': 'Тип', 'en': 'Type'},
-  'egS_speed': {'az': 'Maksimal sürət', 'ru': 'Макс. скорость', 'en': 'Top speed'},
-  'egS_range': {'az': 'Yürüş məsafəsi', 'ru': 'Запас хода', 'en': 'Range'},
-  'egS_power': {'az': 'Mühərrik gücü', 'ru': 'Мощность мотора', 'en': 'Motor power'},
-  'egS_motor': {'az': 'Mühərrik', 'ru': 'Мотор', 'en': 'Motor'},
-  'egS_battery': {'az': 'Batareya', 'ru': 'Батарея', 'en': 'Battery'},
-  'egS_charge': {'az': 'Şarj müddəti', 'ru': 'Время зарядки', 'en': 'Charging time'},
-  'egS_fastCharge': {'az': 'Sürətli şarj', 'ru': 'Быстрая зарядка', 'en': 'Fast charging'},
-  'egS_weight': {'az': 'Çəki', 'ru': 'Вес', 'en': 'Weight'},
-  'egS_usb': {'az': 'USB port', 'ru': 'USB-порт', 'en': 'USB port'},
-  'egS_reverse': {'az': 'Geri gediş', 'ru': 'Задний ход', 'en': 'Reverse'},
-  'egS_front': {'az': 'Ön asqı', 'ru': 'Передняя подвеска', 'en': 'Front suspension'},
-  'egS_rear': {'az': 'Arxa asqı', 'ru': 'Задняя подвеска', 'en': 'Rear suspension'},
-  'egS_brakes': {'az': 'Əyləc', 'ru': 'Тормоза', 'en': 'Brakes'},
-  'egS_per100': {'az': '100 km dolum xərci', 'ru': 'Зарядка на 100 км', 'en': 'Charging cost per 100 km'},
-  'u_kmh': {'az': 'km/saat', 'ru': 'км/ч', 'en': 'km/h'},
-  'u_w': {'az': 'Vt', 'ru': 'Вт', 'en': 'W'},
-  'u_kg': {'az': 'kq', 'ru': 'кг', 'en': 'kg'},
 };

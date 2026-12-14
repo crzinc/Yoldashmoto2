@@ -96,7 +96,6 @@ class _MarketState extends ConsumerState<MarketScreen> {
 
   /// Electro Garage section instead of riders' listings.
   bool shop = false;
-  String shopSort = 'pop';
 
   /// Year of manufacture range (null = no limit).
   int? yearFrom, yearTo;
@@ -163,13 +162,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
       padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
       child: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)),
     );
-    if (shop) {
-      return YmPage(
-        title: l.t('marketTitle'),
-        header: segment,
-        children: egSection(context, l, sort: shopSort, onSort: (s) => setState(() => shopSort = s)),
-      );
-    }
+    if (shop) return EgShopView(segment: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)));
 
     return YmPage(
       title: l.t('marketTitle'),
