@@ -13,7 +13,7 @@ extension YmUpper on BuildContext {
   String upper(String s) => upperFor(Localizations.maybeLocaleOf(this)?.languageCode ?? 'en', s);
 }
 
-/// Oswald uppercase headline (demo `h1`).
+/// Montserrat uppercase headline (demo `h1`).
 class YmH1 extends StatelessWidget {
   final String text;
   final double size;
@@ -34,7 +34,7 @@ class YmLbl extends StatelessWidget {
 
 // ───────────────────────────── Scaffolds ─────────────────────────────
 
-/// Pushed screen: back button + Oswald title, optional sticky bottom.
+/// Pushed screen: back button + Montserrat title, optional sticky bottom.
 class YmScaffold extends StatelessWidget {
   final String title;
   final Widget body;
@@ -331,8 +331,7 @@ class YmBtn extends StatelessWidget {
       opacity: disabled && !busy ? .45 : 1,
       child: Material(
         color: bg,
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(small ? YmRadii.sm : YmRadii.md), side: border),
+        shape: StadiumBorder(side: border), // pill buttons, as on electrogarage.az
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: disabled

@@ -193,12 +193,18 @@ class WelcomeScreen extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: '${l.t('welcomeBig1')}\n'),
-                  TextSpan(text: l.t('welcomeBig2'), style: const TextStyle(color: YmColors.amberBright)),
-                ]),
-                style: ymDisplay(context, 40, color: YmColors.welcomeText).copyWith(height: .98),
+              // Two lines, each shrunk to fit (Montserrat is wide).
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: '${l.t('welcomeBig1')}\n'),
+                    TextSpan(text: l.t('welcomeBig2'), style: const TextStyle(color: YmColors.amberBright)),
+                  ]),
+                  softWrap: false,
+                  style: ymDisplay(context, 38, color: YmColors.welcomeText, w: FontWeight.w900).copyWith(height: 1.02),
+                ),
               ),
               const SizedBox(height: 12),
               Text(l.t('welcomeSub'), style: const TextStyle(fontSize: 16, height: 1.4, color: YmColors.welcomeMuted)),

@@ -32,12 +32,12 @@ class EgContacts {
 
 /// Palette of electrogarage.az (fixed: the shop looks the same in both themes).
 class EgColors {
-  static const navy = Color(0xFF1F3C88);
-  static const navyDeep = Color(0xFF0B1638);
-  static const navyInk = Color(0xFF070E26);
+  static const navy = Color(0xFF172E6B);
+  static const navyDeep = Color(0xFF060C20);
+  static const navyInk = Color(0xFF03060F);
   static const yellow = Color(0xFFFFCB03);
   static const paper = Color(0xFFF4F6FB);
-  static const ink = Color(0xFF0F1A3A);
+  static const ink = Color(0xFF0A1228);
   static const muted = Color(0xFF5D6A88);
   static const line = Color(0xFFE3E8F2);
   static const green = Color(0xFF1E8E5A);
@@ -514,7 +514,7 @@ class _EgModelCardState extends ConsumerState<EgModelCard> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: EgColors.line),
-        boxShadow: const [BoxShadow(color: Color(0x140F1A3A), blurRadius: 24, offset: Offset(0, 10))],
+        boxShadow: const [BoxShadow(color: Color(0x140A1228), blurRadius: 24, offset: Offset(0, 10))],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
@@ -670,7 +670,7 @@ class _SeriesCard extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     stops: [.3, 1],
-                    colors: [Colors.transparent, Color(0xF0070E26)],
+                    colors: [Colors.transparent, Color(0xF003060F)],
                   ),
                 ),
               ),
@@ -1016,7 +1016,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: EgColors.line),
-                boxShadow: const [BoxShadow(color: Color(0x140F1A3A), blurRadius: 24, offset: Offset(0, 10))],
+                boxShadow: const [BoxShadow(color: Color(0x140A1228), blurRadius: 24, offset: Offset(0, 10))],
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Row(children: [
@@ -1110,7 +1110,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
                             stops: [.5, 1],
-                            colors: [Colors.transparent, Color(0xD0070E26)],
+                            colors: [Colors.transparent, Color(0xD003060F)],
                           ),
                         ),
                       ),
@@ -1210,7 +1210,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
             padding: EdgeInsets.fromLTRB(8, top + 6, 12, 6),
             decoration: BoxDecoration(
               color: solidBar ? EgColors.navyDeep.withValues(alpha: .97) : Colors.transparent,
-              boxShadow: solidBar ? const [BoxShadow(color: Color(0x33070E26), blurRadius: 12, offset: Offset(0, 4))] : null,
+              boxShadow: solidBar ? const [BoxShadow(color: Color(0x3303060F), blurRadius: 12, offset: Offset(0, 4))] : null,
             ),
             child: Row(children: [
             IconButton(

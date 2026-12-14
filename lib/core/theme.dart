@@ -2,31 +2,33 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// YoldashMoto design system — mirrors "Yoldaş Moto Demo.html".
+/// YoldashMoto design system — in the style of electrogarage.az
+/// (YoldashMoto is an Electro Garage project).
 ///
-/// - Neutral grey page, white surfaces with hairline borders.
-/// - Amber = action, red = emergency only, blue = tow, green = ok/free.
-/// - Rubik for text, Oswald (uppercase) for headlines, prices, distances.
+/// - Light: pale blue-grey "paper" page, white surfaces, navy ink.
+///   Dark: deep navy page and surfaces.
+/// - Yellow = action, red = emergency only, navy-blue = tow, green = ok/free.
+/// - Inter for text, Montserrat (heavy, uppercase) for headlines, prices, distances.
 class YmFonts {
-  static const body = 'Rubik';
-  static const display = 'Oswald';
+  static const body = 'Inter';
+  static const display = 'Montserrat';
 }
 
 /// Static brand colors (light values). Prefer `context.ym` in widgets so
 /// dark mode picks the tuned variants.
 class YmColors {
-  static const accent = Color(0xFFE8A10C);
-  static const onAccent = Color(0xFF1B1400);
+  static const accent = Color(0xFFFFCB03);
+  static const onAccent = Color(0xFF060C20);
   static const sos = Color(0xFFD7261E);
   static const ok = Color(0xFF1E8E5A);
-  static const blue = Color(0xFF2F6FE4);
+  static const blue = Color(0xFF172E6B);
   static const warn = Color(0xFFD98A00);
   static const info = blue;
-  static const welcomeBg = Color(0xFF15181C);
-  static const welcomeText = Color(0xFFEEEDE8);
-  static const welcomeMuted = Color(0xFFC9CED6);
-  static const welcomeLine = Color(0xFF4A515B);
-  static const amberBright = Color(0xFFF2B33A);
+  static const welcomeBg = Color(0xFF03060F);
+  static const welcomeText = Color(0xFFF4F6FB);
+  static const welcomeMuted = Color(0xFFB9C3DB);
+  static const welcomeLine = Color(0xFF263257);
+  static const amberBright = Color(0xFFFFCB03);
 }
 
 class YmSpace {
@@ -67,35 +69,37 @@ class YmPalette extends ThemeExtension<YmPalette> {
     required this.scrim,
   });
 
+  // electrogarage.az palette (paper #F4F6FB, muted #5D6A88, yellow #FFCB03),
+  // with the navy tones taken darker, towards black-blue.
   static const light = YmPalette(
-    bg: Color(0xFFECEEF0),
+    bg: Color(0xFFF4F6FB),
     surface: Color(0xFFFFFFFF),
-    ink: Color(0xFF16191D),
-    muted: Color(0xFF5D6570),
-    line: Color(0xFFD5D9DE),
-    soft: Color(0xFFF4F5F6),
-    accent: Color(0xFFE8A10C),
-    onAccent: Color(0xFF1B1400),
+    ink: Color(0xFF0A1228),
+    muted: Color(0xFF5D6A88),
+    line: Color(0xFFE3E8F2),
+    soft: Color(0xFFEEF2F9),
+    accent: Color(0xFFFFCB03),
+    onAccent: Color(0xFF060C20),
     sos: Color(0xFFD7261E),
     onSos: Colors.white,
     ok: Color(0xFF1E8E5A),
-    blue: Color(0xFF2F6FE4),
-    scrim: Color(0x800A0C0E),
+    blue: Color(0xFF172E6B),
+    scrim: Color(0x8003060F),
   );
   static const dark = YmPalette(
-    bg: Color(0xFF121417),
-    surface: Color(0xFF1B1F24),
-    ink: Color(0xFFECEEF0),
-    muted: Color(0xFF98A1AC),
-    line: Color(0xFF2C323A),
-    soft: Color(0xFF22272D),
-    accent: Color(0xFFF2B33A),
-    onAccent: Color(0xFF1B1400),
+    bg: Color(0xFF03060F),
+    surface: Color(0xFF0A1124),
+    ink: Color(0xFFF4F6FB),
+    muted: Color(0xFF9AA7C7),
+    line: Color(0xFF1A2546),
+    soft: Color(0xFF111A34),
+    accent: Color(0xFFFFCB03),
+    onAccent: Color(0xFF060C20),
     sos: Color(0xFFFF4A3D),
     onSos: Colors.white,
     ok: Color(0xFF3BC07F),
-    blue: Color(0xFF5B93FF),
-    scrim: Color(0x9E000000),
+    blue: Color(0xFF6E95FF),
+    scrim: Color(0xB3010309),
   );
 
   // Legacy aliases used across screens.
@@ -135,10 +139,10 @@ class YmTheme {
   static TextTheme _text(YmPalette p) {
     TextStyle b(double size, FontWeight w, {Color? color, double? h, double ls = 0}) => TextStyle(
         fontFamily: YmFonts.body, fontFamilyFallback: const [YmFonts.display], fontSize: size, fontWeight: w, color: color ?? p.ink, height: h, letterSpacing: ls);
-    TextStyle d(double size, {double h = 1.05, double ls = .3}) => TextStyle(
-        fontFamily: YmFonts.display, fontSize: size, fontWeight: FontWeight.w700, color: p.ink, height: h, letterSpacing: ls);
+    TextStyle d(double size, {double h = 1.05, double ls = 0}) => TextStyle(
+        fontFamily: YmFonts.display, fontSize: size, fontWeight: FontWeight.w900, color: p.ink, height: h, letterSpacing: ls);
     return TextTheme(
-      displayLarge: d(64, h: .95, ls: 1),
+      displayLarge: d(56, h: .95),
       displayMedium: d(44, h: 1),
       displaySmall: d(30),
       headlineMedium: b(22, FontWeight.w800, h: 1.2),
@@ -181,7 +185,7 @@ class YmTheme {
       onInverseSurface: p.surface,
     );
     final text = _text(p);
-    final r12 = RoundedRectangleBorder(borderRadius: BorderRadius.circular(YmRadii.md));
+    const r12 = StadiumBorder();
     const btn = TextStyle(fontFamily: YmFonts.body, fontSize: 15, fontWeight: FontWeight.w700);
 
     OutlineInputBorder border(Color c, [double w = 1]) =>
@@ -207,7 +211,7 @@ class YmTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleSpacing: 0,
-        titleTextStyle: TextStyle(fontFamily: YmFonts.display, fontSize: 21, fontWeight: FontWeight.w700, color: p.ink, letterSpacing: .4),
+        titleTextStyle: TextStyle(fontFamily: YmFonts.display, fontSize: 19, fontWeight: FontWeight.w800, color: p.ink),
         systemOverlayStyle: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       ),
       cardTheme: CardThemeData(
@@ -224,9 +228,9 @@ class YmTheme {
           shape: r12,
           textStyle: btn,
           elevation: 0,
-          backgroundColor: p.ink,
-          foregroundColor: p.surface,
-          disabledBackgroundColor: p.ink.withValues(alpha: .45),
+          backgroundColor: p.accent,
+          foregroundColor: p.onAccent,
+          disabledBackgroundColor: p.accent.withValues(alpha: .45),
           disabledForegroundColor: p.surface,
         ),
       ),
@@ -237,7 +241,7 @@ class YmTheme {
           shape: r12,
           textStyle: btn,
           foregroundColor: p.ink,
-          side: BorderSide(color: p.line, width: 1.5),
+          side: BorderSide(color: p.ink.withValues(alpha: .35), width: 1.5),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -318,8 +322,8 @@ extension YmContext on BuildContext {
   TextTheme get text => Theme.of(this).textTheme;
 }
 
-/// Display style (Oswald) for prices, distances, ETAs, big numbers.
-TextStyle ymDisplay(BuildContext c, double size, {Color? color, FontWeight w = FontWeight.w700}) => TextStyle(
+/// Display style (Montserrat) for prices, distances, ETAs, big numbers.
+TextStyle ymDisplay(BuildContext c, double size, {Color? color, FontWeight w = FontWeight.w800}) => TextStyle(
     fontFamily: YmFonts.display,
     fontSize: size,
     fontWeight: w,
