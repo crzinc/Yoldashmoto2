@@ -44,7 +44,12 @@ class YmScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(context.upper(title)), actions: actions),
+        appBar: AppBar(
+          title: Text(context.upper(title)),
+          actions: actions,
+          // Opened directly (deep link, push): no back button, keep a margin.
+          titleSpacing: ModalRoute.of(context)?.canPop == true ? 0 : YmSpace.page,
+        ),
         body: SafeArea(bottom: bottomBar == null, child: body),
         bottomNavigationBar: bottomBar == null ? null : YmBottomBar(child: bottomBar!),
       );

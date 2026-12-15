@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:share_plus/share_plus.dart';
 import '../core/backend.dart';
+import '../core/config.dart';
 import '../core/fleet.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
@@ -65,7 +66,7 @@ class _DemoSwitch extends ConsumerWidget {
   const _DemoSwitch(this.role);
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!FleetRepo.demo) return const SizedBox.shrink();
+    if (!FleetRepo.demo || AppConfig.showcase) return const SizedBox.shrink();
     final l = ref.watch(l10nProvider);
     return Row(children: [
       YmTag('DEMO', color: context.ym.blue),
@@ -328,8 +329,8 @@ class _OwnerViewState extends ConsumerState<_OwnerView> {
     return YmScaffold(
       title: widget.info.name ?? l.t('flTitle'),
       body: Column(children: [
-        SizedBox(height: FleetRepo.demo ? 8 : 4),
-        if (FleetRepo.demo)
+        SizedBox(height: FleetRepo.demo && !AppConfig.showcase ? 8 : 4),
+        if (FleetRepo.demo && !AppConfig.showcase)
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: YmSpace.page), child: _DemoSwitch(widget.info.role)),
         const SizedBox(height: 8),
@@ -669,8 +670,7 @@ class _CourierSheet extends ConsumerWidget {
 
 // ───────────────────────────── Map ─────────────────────────────
 
-/// Own couriers only: live pins, a red pin for a crash / SOS. Google Maps
-/// where it runs, a schematic radar elsewhere (keyless preview, tests).
+/// Own couriers only: live pins, a red pin for a crash / SOS.
 class FleetMap extends StatelessWidget {
   final List<FleetCourier> couriers;
   final ValueChanged<FleetCourier> onTap;
@@ -679,7 +679,6 @@ class FleetMap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = [for (final c in couriers) if (c.alert != null || c.point != null) c];
-    if (!googleMapsReady) return _Radar(couriers: shown, onTap: onTap);
     final pts = [for (final c in shown) c.alert?.point ?? c.point!];
     final center = pts.isEmpty
         ? bakuCenter
@@ -725,151 +724,6 @@ class _CourierPin extends StatelessWidget {
           style: TextStyle(color: p.onAccent, fontWeight: FontWeight.w900, fontSize: s * .34, height: 1)),
     );
   }
-}
-
-class _Radar extends StatefulWidget {
-  final List<FleetCourier> couriers;
-  final ValueChanged<FleetCourier> onTap;
-  const _Radar({required this.couriers, required this.onTap});
-  @override
-  State<_Radar> createState() => _RadarState();
-}
-
-class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
-  late final AnimationController sweep =
-      AnimationController(vsync: this, duration: const Duration(seconds: 4));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.of(context).disableAnimations) {
-      sweep.stop();
-    } else if (!sweep.isAnimating) {
-      sweep.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    sweep.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = widget.couriers;
-    final pts = [for (final c in cs) c.alert?.point ?? c.point!];
-    var minLat = 40.37, maxLat = 40.44, minLng = 49.82, maxLng = 49.92;
-    if (pts.isNotEmpty) {
-      minLat = pts.map((e) => e.latitude).reduce(min);
-      maxLat = pts.map((e) => e.latitude).reduce(max);
-      minLng = pts.map((e) => e.longitude).reduce(min);
-      maxLng = pts.map((e) => e.longitude).reduce(max);
-    }
-    final padLat = max(.004, (maxLat - minLat) * .18), padLng = max(.005, (maxLng - minLng) * .18);
-    minLat -= padLat;
-    maxLat += padLat;
-    minLng -= padLng;
-    maxLng += padLng;
-    return LayoutBuilder(builder: (context, box) {
-      Offset at(LatLng p) => Offset(
-            (p.longitude - minLng) / (maxLng - minLng) * box.maxWidth,
-            (1 - (p.latitude - minLat) / (maxLat - minLat)) * box.maxHeight,
-          );
-      return Stack(children: [
-        Positioned.fill(
-          child: AnimatedBuilder(
-            animation: sweep,
-            builder: (_, __) => CustomPaint(painter: _RadarPainter(sweep.value, context.ym.accent)),
-          ),
-        ),
-        for (final c in cs)
-          Positioned(
-            left: at(c.alert?.point ?? c.point!).dx - (c.alert != null ? 34 : 18),
-            top: at(c.alert?.point ?? c.point!).dy - (c.alert != null ? 34 : 18),
-            child: GestureDetector(
-              onTap: () => widget.onTap(c),
-              child: Semantics(
-                button: true,
-                label: c.name,
-                child: c.alert != null
-                    ? YmPulse(color: context.ym.sos, size: 68, child: const SosPin())
-                    : _CourierPin(name: c.name),
-              ),
-            ),
-          ),
-        Positioned(
-          left: 12,
-          bottom: 10,
-          child: Text('BAKI',
-              style: TextStyle(
-                  color: Colors.white.withValues(alpha: .35), fontWeight: FontWeight.w900, letterSpacing: 3, fontSize: 12)),
-        ),
-      ]);
-    });
-  }
-}
-
-class _RadarPainter extends CustomPainter {
-  final double t;
-  final Color accent;
-  _RadarPainter(this.t, this.accent);
-  @override
-  void paint(Canvas canvas, Size s) {
-    final r = Offset.zero & s;
-    canvas.drawRect(
-        r,
-        Paint()
-          ..shader = const RadialGradient(colors: [Color(0xFF14285E), Color(0xFF03060F)], radius: 1.1)
-              .createShader(r));
-    final grid = Paint()
-      ..color = Colors.white.withValues(alpha: .06)
-      ..strokeWidth = 1;
-    for (var x = 0.0; x < s.width; x += 28) {
-      canvas.drawLine(Offset(x, 0), Offset(x, s.height), grid);
-    }
-    for (var y = 0.0; y < s.height; y += 28) {
-      canvas.drawLine(Offset(0, y), Offset(s.width, y), grid);
-    }
-    // A few "avenues" so it reads as a city, not a chart.
-    final road = Paint()
-      ..color = Colors.white.withValues(alpha: .10)
-      ..strokeWidth = 5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    canvas.drawPath(
-        Path()
-          ..moveTo(0, s.height * .78)
-          ..quadraticBezierTo(s.width * .45, s.height * .62, s.width, s.height * .86),
-        road);
-    canvas.drawLine(Offset(s.width * .3, 0), Offset(s.width * .42, s.height), road);
-    canvas.drawLine(Offset(s.width * .72, 0), Offset(s.width * .6, s.height), road);
-    canvas.drawLine(Offset(0, s.height * .3), Offset(s.width, s.height * .22), road);
-    final c = s.center(Offset.zero);
-    final ring = Paint()
-      ..color = accent.withValues(alpha: .14)
-      ..style = PaintingStyle.stroke;
-    final R = s.longestSide * .62;
-    for (var i = 1; i <= 3; i++) {
-      canvas.drawCircle(c, R * i / 3, ring);
-    }
-    final a = t * 2 * pi;
-    canvas.drawArc(
-      Rect.fromCircle(center: c, radius: R),
-      a - .6,
-      .6,
-      true,
-      Paint()
-        ..shader = SweepGradient(
-          startAngle: a - .6,
-          endAngle: a,
-          colors: [accent.withValues(alpha: 0), accent.withValues(alpha: .16)],
-        ).createShader(Rect.fromCircle(center: c, radius: R)),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RadarPainter o) => o.t != t;
 }
 
 // ───────────────────────────── Reports ─────────────────────────────
@@ -1330,7 +1184,7 @@ class _CourierView extends ConsumerWidget {
           ref.invalidate(fleetBoardProvider);
         },
         child: ListView(padding: const EdgeInsets.fromLTRB(YmSpace.page, 8, YmSpace.page, YmSpace.xxl), children: [
-          if (FleetRepo.demo) ...[_DemoSwitch(info.role), const SizedBox(height: 12)],
+          if (FleetRepo.demo && !AppConfig.showcase) ...[_DemoSwitch(info.role), const SizedBox(height: 12)],
           _ShiftCard(info: info, todayKm: since(1)),
           const SizedBox(height: 12),
           Row(children: [

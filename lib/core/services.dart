@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'backend.dart';
+import 'config.dart';
 import 'engine.dart';
 import 'geo.dart';
 import 'repo.dart';
@@ -45,6 +46,11 @@ class LocationService {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    if (AppConfig.showcase) {
+      // Store screenshots: a fixed spot in central Baku, no GPS prompt.
+      ref.read(locationProvider.notifier).state = const LatLng(40.4045, 49.8622);
+      return;
+    }
     if (!kIsWeb) {
       try {
         await Permission.notification.request();

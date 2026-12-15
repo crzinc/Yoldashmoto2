@@ -82,7 +82,9 @@ String listingKind(Listing e) => kindOfType(e.type, seed: e.id);
 // ═════════════════════════ Market tab ═════════════════════════
 
 class MarketScreen extends ConsumerStatefulWidget {
-  const MarketScreen({super.key});
+  /// Opens on the Electro Garage shop (`/market?shop=1`).
+  final bool shop;
+  const MarketScreen({super.key, this.shop = false});
   @override
   ConsumerState<MarketScreen> createState() => _MarketState();
 }
@@ -95,7 +97,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
   bool favOnly = false;
 
   /// Electro Garage section instead of riders' listings.
-  bool shop = false;
+  late bool shop = widget.shop;
 
   /// Year of manufacture range (null = no limit).
   int? yearFrom, yearTo;

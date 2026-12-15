@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../core/backend.dart';
+import '../core/config.dart';
 import '../core/geo.dart';
 import '../core/l10n.dart';
 import '../core/map_view.dart';
@@ -73,7 +74,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     ref.listen<LatLng?>(locationProvider, (prev, next) {
       if (next != null && !_centered) {
         _centered = true;
-        ctl.move(next, 14);
+        ctl.move(next, AppConfig.showcase ? 13 : 14);
       }
     });
     // SOS just sent: fly to it so the rider sees their signal on the map.
@@ -92,7 +93,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         YmMap(
           controller: ctl,
           center: me ?? bakuCenter,
-          zoom: 14,
+          zoom: AppConfig.showcase ? 13 : 14,
           // Keeps the Google logo clear of the map tools and the legend.
           padding: const EdgeInsets.only(left: 72, bottom: 56),
           circles: [
@@ -224,12 +225,12 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           bottom: 24,
           child: Column(children: [
             if (session.isAdmin) ...[
-              YmMapButton(glyph: '🛡', tooltip: l.t('adminPanel'), onTap: () => context.push('/admin')),
+              YmMapButton(icon: Icons.admin_panel_settings_outlined, tooltip: l.t('adminPanel'), onTap: () => context.push('/admin')),
               const SizedBox(height: 8),
             ],
-            YmMapButton(glyph: '⚡', tooltip: l.t('crashTest'), onTap: () => context.push('/crash?test=1')),
+            YmMapButton(icon: Icons.bolt_rounded, tooltip: l.t('crashTest'), onTap: () => context.push('/crash?test=1')),
             const SizedBox(height: 8),
-            YmMapButton(glyph: '◎', tooltip: l.t('myLocation'), onTap: _locate),
+            YmMapButton(icon: Icons.my_location_rounded, tooltip: l.t('myLocation'), onTap: _locate),
           ]),
         ),
 
@@ -254,7 +255,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             onTap: () => mySos != null ? showMySos(context) : showSosForm(context),
           ),
         ),
-        if (!hasSupabase)
+        if (!hasSupabase && !AppConfig.showcase)
           Positioned(
             right: 16,
             bottom: 112,

@@ -31,6 +31,8 @@ class AppConfig {
 
   // Monitoring.
   static const sentryDsn = String.fromEnvironment('SENTRY_DSN');
+  /// Store-screenshot build of the keyless demo: no demo badges.
+  static const showcase = bool.fromEnvironment('SHOWCASE');
   static const env = String.fromEnvironment('APP_ENV', defaultValue: kReleaseMode ? 'production' : 'development');
 
   // Firebase (push). Either these values, or the native google-services.json

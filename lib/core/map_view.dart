@@ -1,11 +1,13 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gm;
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'config.dart';
 import 'map_style.dart';
 import 'maps_loader.dart';
@@ -162,7 +164,11 @@ class _YmMapState extends State<YmMap> {
   @override
   Widget build(BuildContext context) {
     final p = context.ym;
-    if (!googleMapsReady) return _MapPlaceholder(color: p.bg);
+    if (!googleMapsReady) {
+      // Keyless preview (no backend either): a drawn city with the pins,
+      // so the demo and the store screenshots show what the map holds.
+      return AppConfig.supabaseUrl.isEmpty && !_inTest ? _SketchMap(map: widget, ctl: ctl) : _MapPlaceholder(color: p.bg);
+    }
     final dark = context.isDark;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final theme = Theme.of(context);
@@ -238,6 +244,152 @@ class _YmMapState extends State<YmMap> {
       ),
     );
   }
+}
+
+bool get _inTest => !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+
+/// Keyless demo map: Web-Mercator projection of [YmMap]'s pins, circles
+/// and lines over a sketch of Baku's coast and main avenues.
+class _SketchMap extends StatelessWidget {
+  final YmMap map;
+  final YmMapController ctl;
+  const _SketchMap({required this.map, required this.ctl});
+
+  static Offset _world(LatLng p, double z) {
+    final scale = 256 * math.pow(2, z).toDouble();
+    final x = (p.longitude + 180) / 360 * scale;
+    final s = math.sin(p.latitude * math.pi / 180);
+    final y = (.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * scale;
+    return Offset(x, y);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final center = ctl.center ?? map.center;
+    final z = ctl.zoom;
+    return LayoutBuilder(builder: (context, box) {
+      final size = Size(box.maxWidth, box.maxHeight);
+      final c0 = _world(center, z);
+      Offset at(LatLng p) => _world(p, z) - c0 + size.center(Offset.zero);
+      final mPerPx = 156543.03392 * math.cos(center.latitude * math.pi / 180) / math.pow(2, z);
+      final markers = [...map.markers]..sort((a, b) => a.z.compareTo(b.z));
+      return ClipRect(
+        child: Stack(children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _SketchPainter(
+                at: at,
+                dark: context.isDark,
+                circles: [for (final c in map.circles) (at(c.center), c.radiusM / mPerPx, c.fill, c.stroke)],
+                lines: [for (final l in map.polylines) ([for (final p in l.points) at(p)], l.color, l.width.toDouble())],
+              ),
+            ),
+          ),
+          for (final m in markers)
+            Positioned(
+              left: at(m.point).dx - m.size.width * m.anchor.dx,
+              top: at(m.point).dy - m.size.height * m.anchor.dy,
+              width: m.size.width,
+              height: m.size.height,
+              child: GestureDetector(onTap: m.onTap, child: Center(child: m.pin)),
+            ),
+        ]),
+      );
+    });
+  }
+}
+
+class _SketchPainter extends CustomPainter {
+  final Offset Function(LatLng) at;
+  final bool dark;
+  final List<(Offset, double, Color, Color)> circles;
+  final List<(List<Offset>, Color, double)> lines;
+  _SketchPainter({required this.at, required this.dark, required this.circles, required this.lines});
+
+  // Rough Baku bay coastline, west → east; the sea lies south of it.
+  static const _coast = [
+    LatLng(40.420, 49.700), LatLng(40.392, 49.790), LatLng(40.370, 49.822), LatLng(40.362, 49.842),
+    LatLng(40.366, 49.858), LatLng(40.372, 49.872), LatLng(40.368, 49.890), LatLng(40.356, 49.912),
+    LatLng(40.352, 49.945), LatLng(40.340, 50.000), LatLng(40.330, 50.100),
+  ];
+  static const _avenues = [
+    [LatLng(40.371, 49.835), LatLng(40.385, 49.845), LatLng(40.403, 49.852), LatLng(40.420, 49.860), LatLng(40.450, 49.870)],
+    [LatLng(40.380, 49.790), LatLng(40.392, 49.825), LatLng(40.402, 49.860), LatLng(40.408, 49.900), LatLng(40.412, 49.960)],
+    [LatLng(40.366, 49.850), LatLng(40.371, 49.866), LatLng(40.380, 49.890), LatLng(40.392, 49.930), LatLng(40.400, 49.980)],
+    [LatLng(40.430, 49.800), LatLng(40.418, 49.840), LatLng(40.410, 49.870), LatLng(40.395, 49.905), LatLng(40.375, 49.940)],
+    [LatLng(40.440, 49.830), LatLng(40.425, 49.880), LatLng(40.428, 49.930), LatLng(40.440, 49.980)],
+    [LatLng(40.360, 49.800), LatLng(40.395, 49.812), LatLng(40.430, 49.820), LatLng(40.470, 49.830)],
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final land = dark ? const Color(0xFF0B1326) : const Color(0xFFEFF2F7);
+    final sea = dark ? const Color(0xFF050B18) : const Color(0xFFBFD3EA);
+    final street = dark ? const Color(0xFF141E36) : const Color(0xFFFFFFFF);
+    final avenue = dark ? const Color(0xFF223055) : const Color(0xFFFFFFFF);
+    canvas.drawRect(Offset.zero & size, Paint()..color = land);
+    // Street grid, in screen space but anchored to the map so it pans.
+    final o = at(const LatLng(40.4, 49.85));
+    final g = Paint()
+      ..color = street
+      ..strokeWidth = dark ? 2 : 3;
+    const step = 46.0;
+    for (var x = o.dx % step - step; x < size.width + step; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x + size.height * .18, size.height), g);
+    }
+    for (var y = o.dy % step - step; y < size.height + step; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y - size.width * .1), g);
+    }
+    final a = Paint()
+      ..color = avenue
+      ..strokeWidth = 7
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    for (final av in _avenues) {
+      final path = Path()..moveTo(at(av.first).dx, at(av.first).dy);
+      for (final p in av.skip(1)) {
+        path.lineTo(at(p).dx, at(p).dy);
+      }
+      canvas.drawPath(path, a);
+    }
+    final coast = Path()..moveTo(at(_coast.first).dx, at(_coast.first).dy);
+    for (final p in _coast.skip(1)) {
+      coast.lineTo(at(p).dx, at(p).dy);
+    }
+    coast
+      ..lineTo(at(_coast.last).dx, size.height + 4000)
+      ..lineTo(at(_coast.first).dx - 4000, size.height + 4000)
+      ..close();
+    canvas.drawPath(coast, Paint()..color = sea);
+    for (final (pts, color, w) in lines) {
+      if (pts.length < 2) continue;
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (final p in pts.skip(1)) {
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..strokeWidth = w
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round);
+    }
+    for (final (c, r, fill, stroke) in circles) {
+      canvas.drawCircle(c, r, Paint()..color = fill);
+      canvas.drawCircle(
+          c,
+          r,
+          Paint()
+            ..color = stroke
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SketchPainter o) => true;
 }
 
 /// Shown where Google Maps can't run (no key, tests, desktop).
@@ -391,7 +543,7 @@ class MasterPin extends StatelessWidget {
           border: Border.all(color: context.ym.ink, width: 2),
         ),
         alignment: Alignment.center,
-        child: const Text('🔧', style: TextStyle(fontSize: 14, height: 1)),
+        child: Icon(Icons.build_rounded, size: 16, color: selected ? context.ym.onAccent : context.ym.ink),
       );
 }
 
@@ -411,7 +563,7 @@ class TowPin extends StatelessWidget {
             border: Border.all(color: selected ? context.ym.accent : context.ym.surface, width: 2.5),
           ),
           alignment: Alignment.center,
-          child: const Text('🚛', style: TextStyle(fontSize: 14, height: 1)),
+          child: const Icon(Icons.local_shipping_rounded, size: 17, color: Colors.white),
         ),
       );
 }
@@ -426,7 +578,7 @@ class ProviderPin extends StatelessWidget {
         decoration: BoxDecoration(
             color: context.ym.ink, shape: BoxShape.circle, border: Border.all(color: context.ym.surface, width: 2.5)),
         alignment: Alignment.center,
-        child: const Text('🏍️', style: TextStyle(fontSize: 15, height: 1)),
+        child: Icon(Icons.two_wheeler_rounded, size: 19, color: context.ym.surface),
       );
 }
 

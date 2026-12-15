@@ -62,7 +62,7 @@ GoRouter buildRouter(SessionRefresh refresh) {
           StatefulShellBranch(routes: [GoRoute(path: '/masters', builder: (_, __) => const MastersScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/tow', builder: (_, __) => const TowScreen())]),
           StatefulShellBranch(routes: [GoRoute(path: '/forum', builder: (_, __) => const ForumScreen())]),
-          StatefulShellBranch(routes: [GoRoute(path: '/market', builder: (_, __) => const MarketScreen())]),
+          StatefulShellBranch(routes: [GoRoute(path: '/market', builder: (_, st) => MarketScreen(shop: st.uri.queryParameters['shop'] == '1'))]),
           StatefulShellBranch(routes: [GoRoute(path: '/profile', builder: (_, __) => const ProfileScreen())]),
         ],
       ),

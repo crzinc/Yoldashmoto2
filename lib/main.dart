@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide Session;
 import 'app.dart';
 import 'core/backend.dart';
+import 'core/demo.dart';
 import 'core/config.dart';
 import 'core/maps_loader.dart';
 import 'core/notify.dart';
@@ -70,6 +71,7 @@ Future<void> _main() async {
     visibleOnMap: sp.getBool(Prefs.visible) ?? true,
     crashOn: sp.getBool(Prefs.crashOn) ?? true,
   );
+  Demo.lang = settings.lang;
 
   // Session: start instantly from the cached state; the server profile
   // (role / is_admin / blocked are server truth) is applied right after

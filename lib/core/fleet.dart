@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:latlong2/latlong.dart';
 import 'backend.dart';
+import 'config.dart';
 import 'geo.dart';
 import 'prefs.dart';
 import 'services.dart';
@@ -410,7 +411,7 @@ final fleetShiftKmProvider = StateProvider<double>((_) => 0);
 /// In-memory fleet for the keyless preview: couriers drive loops around
 /// Baku and one of them has just crashed.
 class _Demo {
-  static FleetRole role = FleetRole.none;
+  static FleetRole role = AppConfig.showcase ? FleetRole.owner : FleetRole.none;
   static String name = 'Sürət Kuryer';
   static String code = 'YM7K2Q9D';
   static bool onShift = false;

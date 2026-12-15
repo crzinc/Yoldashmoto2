@@ -5,6 +5,11 @@ import 'models.dart';
 /// (debug preview). Release builds refuse to start without a backend.
 /// Phone numbers are non-routable on purpose.
 class Demo {
+  /// UI language at start-up, for the few demo texts that look like user
+  /// content (forum posts, SOS comment).
+  static String lang = 'az';
+  static String tr(String az, String ru, String en) => switch (lang) { 'ru' => ru, 'en' => en, _ => az };
+
   static final bikes = <Bike>[
     const Bike(
         id: 'b1',
@@ -154,7 +159,7 @@ class Demo {
         problemIds: const ['petrol'],
         point: const LatLng(40.4150, 49.8750),
         createdAt: DateTime.now().subtract(const Duration(minutes: 6)),
-        comment: 'Flat rear tire near Sahil',
+        comment: tr('Sahil yaxınlığında arxa təkər partladı', 'Пробил заднее колесо у Сахиля', 'Flat rear tyre near Sahil'),
         responders: 1),
   ];
 

@@ -456,7 +456,7 @@ class _Hero extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text('TC · TSx', style: egHead(22, color: Colors.white)),
                 const SizedBox(height: 2),
-                Text('${fmtPrice(featured.price)} · ${featured.speed} km/saat',
+                Text('${fmtPrice(featured.price)} · ${featured.speed} ${l.t('flKmh')}',
                     style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: EgColors.yellow)),
               ]),
             ),
@@ -549,7 +549,7 @@ class _EgModelCardState extends ConsumerState<EgModelCard> {
         _Swatches(m: m, selected: color, onTap: (i) => setState(() => color = i)),
         const Divider(height: 32, color: EgColors.line),
         Row(children: [
-          Expanded(child: _MiniStat('${m.speed}', 'km/saat')),
+          Expanded(child: _MiniStat('${m.speed}', l.t('flKmh'))),
           const _VLine(),
           Expanded(child: _MiniStat('${m.range1}', l.t('egKm1'))),
           if (m.range2 != null) ...[const _VLine(), Expanded(child: _MiniStat('${m.range2}', l.t('egKm2')))],
@@ -715,7 +715,7 @@ class _CompareTable extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = <(String, String Function(EgModel))>[
       (l.t('egPriceRow'), (m) => fmtPrice(m.price)),
-      (l.t('egMaxSpeed'), (m) => '${m.speed} km/saat'),
+      (l.t('egMaxSpeed'), (m) => '${m.speed} ${l.t('flKmh')}'),
       (l.t('egRange1Row'), (m) => '${m.range1} km'),
       (l.t('egRange2Row'), (m) => m.range2 == null ? '—' : '${m.range2} km'),
       (l.t('egMaxPower'), (m) => '${_num(m.power)} kW'),
@@ -977,7 +977,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                 ),
                 const Divider(height: 40, color: Colors.white24),
                 Row(children: [
-                  Expanded(child: _Stat('${m.speed}', 'km/saat', l.t('egMaxSpeedShort'))),
+                  Expanded(child: _Stat('${m.speed}', l.t('flKmh'), l.t('egMaxSpeedShort'))),
                   Expanded(child: _Stat('${m.range1}', 'km', m.range2 == null ? l.t('egRangeShort') : l.t('egWith1'))),
                 ]),
                 const SizedBox(height: 16),
@@ -1072,7 +1072,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
             ),
             child: Column(children: [
               Row(children: [
-                Expanded(child: _Stat('${m.speed}', 'km/saat', l.t('egMaxSpeed'))),
+                Expanded(child: _Stat('${m.speed}', l.t('flKmh'), l.t('egMaxSpeed'))),
                 Expanded(child: _Stat('${m.range}', 'km', m.range2 == null ? l.t('egRangeShort') : l.t('egRange2Long'))),
               ]),
               const SizedBox(height: 20),
