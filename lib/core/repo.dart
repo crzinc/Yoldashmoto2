@@ -932,7 +932,36 @@ class Repo {
         color: r['color'] as String?,
         photos: _strs(r['photos']),
         createdAt: _t(r['created_at']),
+        brand: r['brand'] as String?,
+        model: r['model'] as String?,
       );
+
+  /// Motorcycle makes and models for the listing form and filter.
+  static Future<List<MotoBrand>> motoCatalog() async {
+    if (!hasSupabase) return Demo.motoBrands;
+    final res = await Future.wait([
+      sb.from('moto_brands').select('id,name,popular,sort'),
+      sb.from('moto_models').select('brand,name').limit(5000),
+    ]);
+    final models = <String, List<String>>{};
+    for (final m in res[1]) {
+      (models[m['brand'] as String] ??= []).add(m['name'] as String);
+    }
+    final rows = [...res[0]]
+      ..sort((a, b) {
+        final s = ((a['sort'] as num?) ?? 100).compareTo((b['sort'] as num?) ?? 100);
+        return s != 0 ? s : (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase());
+      });
+    return [
+      for (final r in rows)
+        MotoBrand(
+          id: r['id'] as String,
+          name: r['name'] as String,
+          popular: r['popular'] == true,
+          models: (models[r['id']] ?? [])..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase())),
+        ),
+    ];
+  }
 
   /// Active VIP and boosted listings (all of them) + the newest 300.
   static Future<List<Listing>> listings() async {
@@ -962,6 +991,8 @@ class Repo {
       final row = {
         'seller': myUid,
         'title': l.title,
+        'brand': l.brand,
+        'model': l.model,
         'type': l.type,
         'year': l.year,
         'mileage': l.mileage,

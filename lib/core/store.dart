@@ -170,6 +170,9 @@ final towProvider = FutureProvider<List<TowInfo>>(
 final listingsProvider =
     FutureProvider<List<Listing>>((ref) => Repo.listings());
 
+/// Motorcycle makes and models; loaded once per app run.
+final motoCatalogProvider = FutureProvider<List<MotoBrand>>((ref) => Repo.motoCatalog());
+
 final bikesProvider = FutureProvider<List<Bike>>((ref) {
   ref.watch(sessionProvider.select((s) => s.loggedIn));
   return Repo.bikes();

@@ -81,6 +81,14 @@ class Demo {
         point: LatLng(40.3880, 49.8200)),
   ];
 
+  /// Catalog for the demo build (the real one lives in Supabase).
+  static const motoBrands = <MotoBrand>[
+    MotoBrand(id: 'honda', name: 'Honda', popular: true, models: ['CB125F', 'CB500X', 'PCX 125', 'Dio']),
+    MotoBrand(id: 'yamaha', name: 'Yamaha', popular: true, models: ['MT-07', 'NMAX 155', 'YBR125']),
+    MotoBrand(id: 'bajaj', name: 'Bajaj', popular: true, models: ['Boxer 150', 'Pulsar NS200']),
+    MotoBrand(id: 'yadea', name: 'Yadea', models: ['G5', 'C1S']),
+  ];
+
   static final listings = <Listing>[
     Listing(
         id: 'l1',

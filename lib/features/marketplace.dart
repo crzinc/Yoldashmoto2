@@ -18,6 +18,7 @@ import '../core/widgets.dart';
 import 'billing.dart' show showPromoteListing;
 import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
 import 'electro_garage.dart';
+import 'moto_picker.dart';
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -96,6 +97,20 @@ class _MarketState extends ConsumerState<MarketScreen> {
   String q = '';
   bool favOnly = false;
 
+  /// Make filter (null = all makes).
+  String? brandF;
+
+  Future<void> _pickBrandFilter(List<Listing> all) async {
+    if (brandF != null) return setState(() => brandF = null);
+    final counts = <String, int>{};
+    for (final e in all) {
+      if (e.brand != null) counts[e.brand!] = (counts[e.brand!] ?? 0) + 1;
+    }
+    final r = await pickMotoBrand(context, only: counts.keys.toSet(), counts: counts, allowOther: false);
+    if (r?.value == null || !mounted) return;
+    setState(() => brandF = r!.value);
+  }
+
   /// Electro Garage section instead of riders' listings.
   late bool shop = widget.shop;
 
@@ -142,7 +157,9 @@ class _MarketState extends ConsumerState<MarketScreen> {
     final p = context.ym;
     final async = ref.watch(listingsProvider);
     final favs = ref.watch(favoritesProvider);
-    var list = [...(async.valueOrNull ?? const <Listing>[])];
+    final everything = async.valueOrNull ?? const <Listing>[];
+    var list = [...everything];
+    if (brandF != null) list = list.where((e) => e.brand == brandF).toList();
     if (type != 'all') list = list.where((e) => e.type == type).toList();
     if (engine != 'all') list = list.where((e) => e.engine == engine).toList();
     if (q.isNotEmpty) list = list.where((e) => e.title.toLowerCase().contains(q.toLowerCase())).toList();
@@ -217,6 +234,11 @@ class _MarketState extends ConsumerState<MarketScreen> {
               selected: engine == g,
               onTap: () => setState(() => engine = engine == g ? 'all' : g),
             ),
+          YmChip(
+            label: brandF == null ? '🏍️ ${l.t('brandLbl')}' : '🏍️ $brandF  ✕',
+            selected: brandF != null,
+            onTap: () => _pickBrandFilter(everything),
+          ),
           YmChip(
             label: yearFrom == null && yearTo == null
                 ? '📅 ${l.t('yearMade')}'
@@ -826,12 +848,16 @@ class _ListingFormState extends ConsumerState<ListingForm> {
   String engine = 'petrol';
   String color = listingColors.first;
   List<String> photos = [];
+  // Make and model from the catalog; "other" = typed by hand.
+  String? brand, model;
+  bool otherBrand = false, otherModel = false;
+  final modelText = TextEditingController();
   Listing? cur;
   bool loaded = false, saving = false;
 
   @override
   void dispose() {
-    for (final c in [title, year, km, cc, price, city, desc, phone, powerKw, volts, amps, range, chargeH, powerHp]) {
+    for (final c in [title, year, km, cc, price, city, desc, phone, powerKw, volts, amps, range, chargeH, powerHp, modelText]) {
       c.dispose();
     }
     super.dispose();
@@ -844,6 +870,10 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     final e = cur = all.where((x) => x.id == widget.id).firstOrNull;
     if (e == null) return;
     title.text = e.title;
+    brand = e.brand;
+    model = e.model;
+    // Listings from before the catalog keep their free-text title.
+    otherBrand = e.brand == null;
     year.text = '${e.year}';
     km.text = '${e.mileage}';
     cc.text = e.cc?.toString() ?? '';
@@ -877,7 +907,18 @@ class _ListingFormState extends ConsumerState<ListingForm> {
   Future<void> _save() async {
     final l = ref.read(l10nProvider);
     final pr = int.tryParse(price.text.replaceAll(RegExp(r'\D'), ''));
-    if (title.text.trim().isEmpty) return ymToast(context, l.t('needTitle'));
+    String? b, m;
+    String t;
+    if (otherBrand) {
+      t = title.text.trim();
+      if (t.isEmpty) return ymToast(context, l.t('needTitle'));
+    } else {
+      if (brand == null) return ymToast(context, l.t('needBrand'));
+      m = (otherModel ? modelText.text : model ?? '').trim();
+      if (m.isEmpty) return ymToast(context, l.t('needModel'));
+      b = brand;
+      t = '$b $m';
+    }
     if (pr == null || pr <= 0) return ymToast(context, l.t('needPrice'));
     final y = int.tryParse(year.text);
     if (y == null || y < minListingYear || y > maxListingYear()) return ymToast(context, l.t('errYear'));
@@ -890,7 +931,9 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     final listing = Listing(
       id: cur?.id ?? nid(),
       sellerId: myUid,
-      title: title.text.trim(),
+      title: t,
+      brand: b,
+      model: m,
       city: city.text.trim().isEmpty ? 'Bakı' : city.text.trim(),
       priceAzn: pr,
       year: y,
@@ -942,6 +985,37 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     ));
   }
 
+  Future<void> _pickBrand() async {
+    final r = await pickMotoBrand(context);
+    if (r == null || !mounted) return;
+    setState(() {
+      if (r.other) {
+        otherBrand = true;
+        brand = model = null;
+        return;
+      }
+      otherBrand = false;
+      if (r.value != brand) {
+        brand = r.value;
+        model = null;
+        otherModel = false;
+        modelText.clear();
+      }
+    });
+  }
+
+  Future<void> _pickModel() async {
+    final catalog = ref.read(motoCatalogProvider).valueOrNull ?? const <MotoBrand>[];
+    final b = catalog.where((x) => x.name == brand).firstOrNull;
+    // A make with no models listed: type the model.
+    final r = b == null || b.models.isEmpty ? const MotoPick.other() : await pickMotoModel(context, b);
+    if (r == null || !mounted) return;
+    setState(() {
+      otherModel = r.other;
+      if (!r.other) model = r.value;
+    });
+  }
+
   static double? _dec(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
 
   /// Label of the first empty required spec of the chosen engine.
@@ -966,6 +1040,7 @@ class _ListingFormState extends ConsumerState<ListingForm> {
     final l = ref.watch(l10nProvider);
     final p = context.ym;
     final async = ref.watch(listingsProvider);
+    ref.watch(motoCatalogProvider); // warm up for the make/model pickers
     if (widget.id != null && !async.hasValue) return const Padding(padding: EdgeInsets.all(40), child: Center(child: YmSpinner()));
     _fill(async.valueOrNull ?? const []);
     final digits = [FilteringTextInputFormatter.digitsOnly];
@@ -988,7 +1063,18 @@ class _ListingFormState extends ConsumerState<ListingForm> {
         YmSegmented<String>(value: type, onChanged: (v) => setState(() => type = v), options: [for (final t in listingTypes) (t, l.t('lt_$t'))]),
       ]),
       choice<String>('${l.t('engineType')} *', engine, [for (final g in engineTypes) (g, l.t('eng_$g'))], (v) => engine = v),
-      YmField(label: l.t('makeModel'), hint: l.t('makeModelHint'), ctrl: title, maxLength: 40),
+      MotoPickField(
+        label: '${l.t('brandLbl')} *',
+        value: otherBrand ? l.t('otherBrand') : brand,
+        placeholder: l.t('pickBrand'),
+        onTap: _pickBrand,
+      ),
+      if (otherBrand)
+        YmField(label: '${l.t('makeModel')} *', hint: l.t('makeModelHint'), ctrl: title, maxLength: 40)
+      else if (brand != null && otherModel)
+        YmField(label: '${l.t('modelLbl')} *', hint: l.t('modelHint'), ctrl: modelText, maxLength: 40, autofocus: true)
+      else if (brand != null)
+        MotoPickField(label: '${l.t('modelLbl')} *', value: model, placeholder: l.t('pickModel'), onTap: _pickModel),
       two(
         YmField(label: l.t('yearLbl'), hint: '2020', ctrl: year, keyboard: TextInputType.number, formatters: digits, maxLength: 4),
         YmField(label: l.t('kmLbl'), hint: '15000', ctrl: km, keyboard: TextInputType.number, formatters: digits, maxLength: 7),

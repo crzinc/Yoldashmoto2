@@ -126,6 +126,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('listing form: make first, then a model of that make, or typed by hand', (tester) async {
+    const l = L10n('az');
+    tester.view.physicalSize = const Size(390 * 3, 2400 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(
+            locale: Locale('az'),
+            supportedLocales: [Locale('az'), Locale('ru'), Locale('en')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: Scaffold(body: SingleChildScrollView(child: ListingForm())))));
+    await tester.pumpAndSettle();
+    String lbl(String k) => l.up('${l.t(k)} *');
+    expect(find.text(lbl('brandLbl')), findsOneWidget);
+    expect(find.text(lbl('modelLbl')), findsNothing, reason: 'model comes after the make');
+
+    await tester.tap(find.text(l.t('pickBrand')));
+    await tester.pumpAndSettle();
+    expect(find.text(l.up(l.t('popularBrands'))), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'yam');
+    await tester.pumpAndSettle();
+    expect(find.text('Honda'), findsNothing);
+    await tester.tap(find.text('Yamaha'));
+    await tester.pumpAndSettle();
+    expect(find.text('Yamaha'), findsOneWidget);
+    expect(find.text(lbl('modelLbl')), findsOneWidget);
+
+    await tester.tap(find.text(l.t('pickModel')));
+    await tester.pumpAndSettle();
+    expect(find.text('CB125F'), findsNothing, reason: 'only models of the picked make');
+    await tester.tap(find.text('MT-07'));
+    await tester.pumpAndSettle();
+    expect(find.text('MT-07'), findsOneWidget);
+
+    // "Other model" turns the model into a text field.
+    await tester.tap(find.text('MT-07'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.t('otherModel')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, l.t('modelHint')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('SOS form opens with the mini map and my-location button', (tester) async {
     const l = L10n('az');
     tester.view.physicalSize = const Size(390 * 3, 1800 * 3);

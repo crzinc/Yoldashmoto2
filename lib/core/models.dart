@@ -255,6 +255,10 @@ class Listing {
   final List<String> photos;
   final DateTime? createdAt;
 
+  /// Picked from the catalog (null on listings made before the catalog or
+  /// by older app versions; those show only [title]).
+  final String? brand, model;
+
   /// Paid placement: VIP until [vipUntil]; boosted (lifted above the
   /// regular "newest" feed) until [boostUntil]; [bumpedAt] = last purchase.
   final DateTime? vipUntil, boostUntil, bumpedAt;
@@ -295,6 +299,8 @@ class Listing {
     this.color,
     this.photos = const [],
     this.createdAt,
+    this.brand,
+    this.model,
     this.powerKw,
     this.chargeHours,
     this.batteryV,
@@ -341,6 +347,8 @@ class Listing {
         color: color,
         photos: photos,
         createdAt: createdAt,
+        brand: brand,
+        model: model,
         powerKw: powerKw,
         chargeHours: chargeHours,
         batteryV: batteryV,
@@ -621,4 +629,13 @@ class ForumReply {
         myVote: myVote ?? this.myVote,
         at: at,
       );
+}
+
+
+/// A motorcycle make with its models (catalog table moto_brands / moto_models).
+class MotoBrand {
+  final String id, name;
+  final bool popular;
+  final List<String> models;
+  const MotoBrand({required this.id, required this.name, this.popular = false, this.models = const []});
 }
