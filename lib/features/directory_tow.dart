@@ -475,7 +475,7 @@ class _Avatar extends StatelessWidget {
     if (url == null) return fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
-      child: Image.network(url!, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback),
+      child: YmNetImage(url!, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback),
     );
   }
 }
@@ -495,7 +495,7 @@ class MasterSheet extends ConsumerWidget {
           onTap: () => showPhotoViewer(context, [m.photoUrl!]),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: AspectRatio(aspectRatio: 16 / 9, child: Image.network(m.photoUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox())),
+            child: AspectRatio(aspectRatio: 16 / 9, child: YmNetImage(m.photoUrl!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox())),
           ),
         ),
       Text(m.name, style: context.text.headlineSmall),
@@ -1277,7 +1277,7 @@ class _MasterFormState extends ConsumerState<MasterForm> {
             child: uploading
                 ? const Center(child: YmSpinner())
                 : photo != null
-                    ? Image.network(photo!, fit: BoxFit.cover)
+                    ? YmNetImage(photo!, fit: BoxFit.cover)
                     : Icon(Icons.add_a_photo_outlined, color: context.muted),
           ),
         ),

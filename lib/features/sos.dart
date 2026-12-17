@@ -725,7 +725,7 @@ class _OtherSosState extends ConsumerState<OtherSosSheet> {
                 padding: const EdgeInsets.only(right: 8),
                 child: ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.network(u, width: 90, height: 90, fit: BoxFit.cover)),
+                    child: YmNetImage(u, width: 90, height: 90, fit: BoxFit.cover)),
               ),
           ]),
         ),

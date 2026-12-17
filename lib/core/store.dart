@@ -161,17 +161,17 @@ LatLng hereOf(WidgetRef ref) =>
 
 // ───────────────────────── Directory / market ─────────────────────────
 
-final mechanicsProvider = FutureProvider<List<MechanicInfo>>(
-    (ref) => Repo.mechanics(ref.watch(coarseLocationProvider)));
+final mechanicsProvider = StreamProvider<List<MechanicInfo>>(
+    (ref) => Repo.mechanicsLive(ref.watch(coarseLocationProvider)));
 
-final towProvider = FutureProvider<List<TowInfo>>(
-    (ref) => Repo.tows(ref.watch(coarseLocationProvider)));
+final towProvider = StreamProvider<List<TowInfo>>(
+    (ref) => Repo.towsLive(ref.watch(coarseLocationProvider)));
 
 final listingsProvider =
-    FutureProvider<List<Listing>>((ref) => Repo.listings());
+    StreamProvider<List<Listing>>((ref) => Repo.listingsLive());
 
 /// Motorcycle makes and models; loaded once per app run.
-final motoCatalogProvider = FutureProvider<List<MotoBrand>>((ref) => Repo.motoCatalog());
+final motoCatalogProvider = StreamProvider<List<MotoBrand>>((ref) => Repo.motoCatalogLive());
 
 final bikesProvider = FutureProvider<List<Bike>>((ref) {
   ref.watch(sessionProvider.select((s) => s.loggedIn));

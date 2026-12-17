@@ -242,7 +242,7 @@ class _YmPhotoStripState extends ConsumerState<YmPhotoStrip> {
                 onTap: () => showPhotoViewer(context, photos, initial: i),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(10),
-                  child: Image.network(photos[i], width: 84, height: 84, fit: BoxFit.cover,
+                  child: YmNetImage(photos[i], width: 84, height: 84, fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => Container(width: 84, height: 84, color: p.soft, child: const Icon(Icons.broken_image_outlined))),
                 ),
               ),
@@ -323,8 +323,8 @@ class _PhotoViewerState extends State<_PhotoViewer> {
           itemBuilder: (_, i) => InteractiveViewer(
             maxScale: 4,
             child: Center(
-              child: Image.network(widget.urls[i], fit: BoxFit.contain,
-                  loadingBuilder: (_, child, progress) => progress == null ? child : const YmSpinner(color: Colors.white),
+              child: YmNetImage(widget.urls[i], fit: BoxFit.contain,
+                  placeholder: const Center(child: YmSpinner(color: Colors.white)),
                   errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48)),
             ),
           ),

@@ -25,9 +25,13 @@ Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Web: Google Maps JS API loads while the rest starts up.
   final webMaps = kIsWeb ? loadWebMaps(AppConfig.mapsWebKey) : Future<void>.value();
-  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-  await initLocalNotif();
-  await initPush();
+  // Independent start-up work runs side by side instead of one after another.
+  final startup = Future.wait([
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
+    initLocalNotif(),
+    initPush(),
+  ]);
+  final prefs = SharedPreferences.getInstance();
 
   // Secrets: --dart-define is the source of truth for release builds
   // (flutter run --dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...).
@@ -58,7 +62,7 @@ Future<void> _main() async {
   }
 
   // ── Restore local state ──
-  final sp = await SharedPreferences.getInstance();
+  final sp = await prefs;
   final settings = Settings(
     lang: sp.getString(Prefs.lang) ?? _deviceLang(),
     themeMode: switch (sp.getString(Prefs.theme)) {
@@ -83,6 +87,7 @@ Future<void> _main() async {
   if (loggedIn) setTelemetryUser(myUid);
 
   await webMaps;
+  await startup;
   runApp(ProviderScope(
     overrides: [
       settingsProvider.overrideWith((ref) => SettingsN(settings)),

@@ -226,7 +226,7 @@ class ForumPostCard extends ConsumerWidget {
             const SizedBox(width: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
-              child: Image.network(x.photos.first, width: 58, height: 58, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
+              child: YmNetImage(x.photos.first, width: 58, height: 58, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
             ),
           ],
         ]),
@@ -502,7 +502,7 @@ class _ForumPostState extends ConsumerState<ForumPostScreen> {
                     padding: const EdgeInsets.only(right: 8),
                     child: GestureDetector(
                       onTap: () => showPhotoViewer(context, x.photos, initial: k),
-                      child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(u, width: 120, height: 120, fit: BoxFit.cover)),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(12), child: YmNetImage(u, width: 120, height: 120, fit: BoxFit.cover)),
                     ),
                   ),
               ]),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'backend.dart';
@@ -78,11 +80,13 @@ class Repo {
               topUntil: m.topUntil)
       ]..sort((a, b) => _byTopThenDist(a.top, a.distKm, b.top, b.distKm));
     }
-    final rows = await sb
-        .from('mechanic_profiles')
-        .select()
-        .eq('status', 'approved')
-        .limit(300);
+    return _mapMechs(await _mechRows(), me);
+  }
+
+  static Future<List<Map<String, dynamic>>> _mechRows() =>
+      sb.from('mechanic_profiles').select().eq('status', 'approved').limit(300);
+
+  static List<MechanicInfo> _mapMechs(List<Map<String, dynamic>> rows, LatLng me) {
     return rows.map((r) => _mech(r, me)).toList()
       ..sort((a, b) => _byTopThenDist(a.top, a.distKm, b.top, b.distKm));
   }
@@ -130,10 +134,15 @@ class Repo {
               topUntil: t.topUntil)
       ]..sort(_towOrder);
     }
-    final rows =
-        await sb.from('tow_profiles').select().eq('verified', true).limit(300);
-    return rows.map((r) => _tow(r, me)).toList()..sort(_towOrder);
+    return _mapTows(await _towRows(), me);
   }
+
+  static Future<List<Map<String, dynamic>>> _towRows() =>
+      sb.from('tow_profiles').select().eq('verified', true).limit(300);
+
+  static List<TowInfo> _mapTows(List<Map<String, dynamic>> rows, LatLng me) =>
+      rows.map((r) => _tow(r, me)).toList()..sort(_towOrder);
+
 
   /// Free now first, paid TOP first among those, then nearest.
   static int _towOrder(TowInfo a, TowInfo b) {
@@ -981,15 +990,24 @@ class Repo {
   /// Motorcycle makes and models for the listing form and filter.
   static Future<List<MotoBrand>> motoCatalog() async {
     if (!hasSupabase) return Demo.motoBrands;
+    final o = await _catalogRows();
+    return _mapCatalog(_rows(o['b']!), _rows(o['m']!));
+  }
+
+  static Future<Map<String, Object>> _catalogRows() async {
     final res = await Future.wait([
       sb.from('moto_brands').select('id,name,popular,sort'),
       sb.from('moto_models').select('brand,name').limit(5000),
     ]);
+    return {'b': res[0], 'm': res[1]};
+  }
+
+  static List<MotoBrand> _mapCatalog(List<Map<String, dynamic>> brands, List<Map<String, dynamic>> modelRows) {
     final models = <String, List<String>>{};
-    for (final m in res[1]) {
+    for (final m in modelRows) {
       (models[m['brand'] as String] ??= []).add(m['name'] as String);
     }
-    final rows = [...res[0]]
+    final rows = [...brands]
       ..sort((a, b) {
         final s = ((a['sort'] as num?) ?? 100).compareTo((b['sort'] as num?) ?? 100);
         return s != 0 ? s : (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase());
@@ -1008,19 +1026,78 @@ class Repo {
   /// Active VIP and boosted listings (all of them) + the newest 300.
   static Future<List<Listing>> listings() async {
     if (!hasSupabase) return List.of(Demo.listings);
+    return _mapListings(await _listingRows());
+  }
+
+  static Future<List<Map<String, dynamic>>> _listingRows() async {
     final now = DateTime.now().toUtc().toIso8601String();
     final res = await Future.wait([
       sb.from('listings').select().eq('blocked', false).gt('vip_until', now).limit(200),
       sb.from('listings').select().eq('blocked', false).gt('boost_until', now).limit(300),
       sb.from('listings').select().eq('blocked', false).order('sort_at', ascending: false).limit(300),
+      _loadBlocks().then((_) => const <Map<String, dynamic>>[]),
     ]);
-    await _loadBlocks();
-    final byId = <String, Listing>{};
+    final byId = <String, Map<String, dynamic>>{};
     for (final r in res.expand((e) => e)) {
-      final l = _listing(r);
-      if (_shown(l.sellerId)) byId[l.id] = l;
+      byId[r['id'] as String] = r;
     }
     return byId.values.toList();
+  }
+
+  static List<Listing> _mapListings(List<Map<String, dynamic>> rows) =>
+      [for (final r in rows) _listing(r)].where((l) => _shown(l.sellerId)).toList();
+
+  // ───────────────────── Cached lists (show last, then refresh) ─────────────────────
+
+  /// Shows the copy saved on the phone at once, then the fresh one from the
+  /// server (and saves it). A failed refresh keeps the saved copy on screen.
+  static Stream<T> _swr<T>(String key, Future<Object> Function() fetch, T Function(Object) map) async* {
+    SharedPreferences? sp;
+    try {
+      sp = await SharedPreferences.getInstance();
+      final raw = sp.getString('cache.$key');
+      if (raw != null) yield map(jsonDecode(raw) as Object);
+    } catch (_) {}
+    final fresh = await fetch();
+    try {
+      await sp?.setString('cache.$key', jsonEncode(fresh));
+    } catch (_) {}
+    yield map(fresh);
+  }
+
+  static List<Map<String, dynamic>> _rows(Object o) => [for (final r in o as List) (r as Map).cast<String, dynamic>()];
+
+  static Stream<List<Listing>> listingsLive() async* {
+    if (!hasSupabase) {
+      yield await listings();
+      return;
+    }
+    await _restoreBlocks();
+    yield* _swr('listings', _listingRows, (o) => _mapListings(_rows(o)));
+  }
+
+  static Stream<List<MechanicInfo>> mechanicsLive(LatLng me) =>
+      hasSupabase ? _swr('mechanics', _mechRows, (o) => _mapMechs(_rows(o), me)) : Stream.fromFuture(mechanics(me));
+
+  static Stream<List<TowInfo>> towsLive(LatLng me) =>
+      hasSupabase ? _swr('tows', _towRows, (o) => _mapTows(_rows(o), me)) : Stream.fromFuture(tows(me));
+
+  static Stream<List<MotoBrand>> motoCatalogLive() => hasSupabase
+      ? _swr('catalog', _catalogRows, (o) {
+          final m = (o as Map).cast<String, dynamic>();
+          return _mapCatalog(_rows(m['b'] as Object), _rows(m['m'] as Object));
+        })
+      : Stream.fromFuture(motoCatalog());
+
+  /// Blocked users saved on the phone, so a saved list never shows them.
+  static Future<void> _restoreBlocks() async {
+    final uid = myUid;
+    if (uid == null || _blocksOf == uid) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final saved = sp.getStringList('cache.blocks.$uid');
+      if (saved != null) blocked = saved.toSet();
+    } catch (_) {}
   }
 
   static Future<bool> saveListing(Listing l, {bool isNew = false}) async {
@@ -1220,6 +1297,7 @@ class Repo {
       final rows = await sb.from('user_blocks').select('blocked');
       blocked = {for (final r in rows) r['blocked'] as String};
       _blocksOf = uid;
+      SharedPreferences.getInstance().then((sp) => sp.setStringList('cache.blocks.$uid', blocked.toList())).ignore();
     } catch (e, st) {
       reportError(e, st, 'loadBlocks');
     }

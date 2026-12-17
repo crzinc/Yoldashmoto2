@@ -438,7 +438,7 @@ class ListingCard extends ConsumerWidget {
             aspectRatio: 4 / 3,
             child: Stack(fit: StackFit.expand, children: [
               e.photos.isNotEmpty
-                  ? Image.network(e.photos.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => BikeArt(kind: listingKind(e), color: listingColor(e)))
+                  ? YmNetImage(e.photos.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => BikeArt(kind: listingKind(e), color: listingColor(e)))
                   : BikeArt(kind: listingKind(e), color: listingColor(e)),
               Positioned(
                 left: 8,
@@ -876,8 +876,8 @@ class _CarouselState extends State<_Carousel> {
           onPageChanged: (i) => setState(() => page = i),
           itemBuilder: (_, i) => GestureDetector(
             onTap: () => showPhotoViewer(context, widget.urls, initial: i),
-            child: Image.network(widget.urls[i], fit: BoxFit.cover,
-                loadingBuilder: (_, child, p) => p == null ? child : const Center(child: YmSpinner()),
+            child: YmNetImage(widget.urls[i], fit: BoxFit.cover,
+                placeholder: const Center(child: YmSpinner()),
                 errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
           ),
         ),

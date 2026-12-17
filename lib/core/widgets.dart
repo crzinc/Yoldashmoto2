@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'l10n.dart' show upperFor;
@@ -1525,5 +1526,35 @@ class YmBigTile extends StatelessWidget {
     return square
         ? LayoutBuilder(builder: (_, c) => c.hasBoundedHeight ? tile : AspectRatio(aspectRatio: 1, child: tile))
         : SizedBox(height: height, child: tile);
+  }
+}
+
+/// Network photo cached on disk and decoded at the size it is shown
+/// (a 1600px upload in an 84px thumbnail no longer costs 10 MB of memory).
+class YmNetImage extends StatelessWidget {
+  final String url;
+  final double? width, height;
+  final BoxFit? fit;
+  final ImageErrorWidgetBuilder? errorBuilder;
+  final Widget? placeholder;
+  const YmNetImage(this.url, {super.key, this.width, this.height, this.fit, this.errorBuilder, this.placeholder});
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, c) {
+      final w = width ?? (c.hasBoundedWidth ? c.maxWidth : null);
+      final px = w == null ? 1600 : (w * dpr).round().clamp(64, 1600);
+      return CachedNetworkImage(
+        imageUrl: url,
+        width: width,
+        height: height,
+        fit: fit,
+        memCacheWidth: px,
+        fadeInDuration: const Duration(milliseconds: 120),
+        placeholder: (_, __) => placeholder ?? ColoredBox(color: context.ym.soft),
+        errorWidget: (ctx, _, e) => errorBuilder?.call(ctx, e, null) ?? const SizedBox.shrink(),
+      );
+    });
   }
 }
