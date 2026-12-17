@@ -4,17 +4,17 @@
 # functions.env (git-ignored) holding the secrets — see functions.env.example.
 . "$(dirname "$0")/lib.sh"
 need NEW_REF
-cd "$HERE/.."   # supabase/ — the CLI finds functions/ here
+cd "$HERE/../.."   # repo root — the CLI finds supabase/functions/ here
 SB="npx -y supabase@latest"
 
 [ -s "$HERE/functions.env" ] || { echo "Missing functions.env — copy functions.env.example and fill it in."; exit 1; }
 echo "→ secrets"
-$SB secrets set --project-ref "$NEW_REF" --env-file "$HERE/functions.env"
+$SB secrets set --project-ref "$NEW_REF" --yes --env-file "$HERE/functions.env"
 
 echo "→ functions"
 # notify (DB trigger) and billing (Google Pub/Sub, pg_cron) are called without a user JWT.
-$SB functions deploy notify  --project-ref "$NEW_REF" --no-verify-jwt
-$SB functions deploy billing --project-ref "$NEW_REF" --no-verify-jwt
-$SB functions deploy admin-reset-password --project-ref "$NEW_REF"
-$SB functions deploy delete-user          --project-ref "$NEW_REF"
+$SB functions deploy notify  --project-ref "$NEW_REF" --yes --no-verify-jwt
+$SB functions deploy billing --project-ref "$NEW_REF" --yes --no-verify-jwt
+$SB functions deploy admin-reset-password --project-ref "$NEW_REF" --yes
+$SB functions deploy delete-user          --project-ref "$NEW_REF" --yes
 echo "✓ functions deployed"
