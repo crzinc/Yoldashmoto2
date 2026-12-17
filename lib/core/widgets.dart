@@ -1432,3 +1432,48 @@ Future<String?> ymPrompt(BuildContext context,
   c.dispose();
   return (r == null || r.isEmpty) ? null : r;
 }
+
+/// Big tap target for a main filter (selected = accent fill); square or a wide row.
+class YmBigTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? sub;
+  final bool selected, square;
+  final double height;
+  final VoidCallback onTap;
+  const YmBigTile({super.key, required this.icon, required this.label, this.sub, required this.selected, this.square = false, this.height = 60, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    final fg = selected ? p.onAccent : p.ink;
+    final body = square
+        ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: sub == null ? 26 : 34, color: fg),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label, maxLines: 1, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg)),
+              ),
+            ),
+            if (sub != null) Text(sub!, style: TextStyle(fontSize: 12, color: selected ? fg : p.muted)),
+          ])
+        : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 24, color: fg),
+            const SizedBox(width: 8),
+            Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg))),
+            if (sub != null) Text('  $sub', style: TextStyle(fontSize: 12, color: selected ? fg : p.muted)),
+          ]);
+    final tile = Material(
+      color: selected ? p.accent : p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: selected ? p.accent : p.line, width: 1.5),
+      ),
+      child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(16), child: body),
+    );
+    return square ? AspectRatio(aspectRatio: 1, child: tile) : SizedBox(height: height, child: tile);
+  }
+}

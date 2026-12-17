@@ -72,6 +72,9 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
   late final q = TextEditingController(text: ref.read(forumFilterProvider).q);
   Timer? _debounce;
 
+  /// Only questions nobody has answered yet (so mechanics can help).
+  bool unanswered = false;
+
   @override
   void dispose() {
     _debounce?.cancel();
@@ -92,7 +95,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
     final l = ref.watch(l10nProvider);
     final f = ref.watch(forumFilterProvider);
     final async = ref.watch(forumFeedProvider);
-    final list = async.valueOrNull ?? const <ForumPost>[];
+    final list = [for (final x in async.valueOrNull ?? const <ForumPost>[]) if (!unanswered || x.replies == 0) x];
     void set({String? cat, bool clearCat = false, String? sort}) => ref.read(forumFilterProvider.notifier).state =
         (cat: clearCat ? null : (cat ?? f.cat), sort: sort ?? f.sort, q: f.q);
 
@@ -127,22 +130,52 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        YmChipBar(chips: [
-          YmChip(label: l.t('fsort_new'), selected: f.sort == 'new', onTap: () => set(sort: 'new')),
-          YmChip(label: l.t('fsort_top'), selected: f.sort == 'top', onTap: () => set(sort: 'top')),
-          const SizedBox(width: 4),
-          YmChip(label: l.t('all'), selected: f.cat == null, onTap: () => set(clearCat: true)),
-          for (final c in forumCats) YmChip(label: l.t('fcat_$c'), selected: f.cat == c, onTap: () => set(cat: f.cat == c ? null : c, clearCat: f.cat == c)),
-        ]),
       ]),
       children: [
+        GridView.count(
+          crossAxisCount: 3,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 1.45,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          children: [
+            for (final c in forumCats)
+              YmBigTile(
+                square: true,
+                icon: _catIcon(c),
+                label: l.t('fcat_$c'),
+                selected: f.cat == c && !unanswered,
+                onTap: () {
+                  setState(() => unanswered = false);
+                  set(cat: f.cat == c ? null : c, clearCat: f.cat == c);
+                },
+              ),
+            YmBigTile(
+              square: true,
+              icon: Icons.help_outline_rounded,
+              label: l.t('unansweredLbl'),
+              selected: unanswered,
+              onTap: () {
+                setState(() => unanswered = !unanswered);
+                set(clearCat: true);
+              },
+            ),
+          ],
+        ),
+        Row(children: [
+          for (final s in ['new', 'top']) ...[
+            if (s == 'top') const SizedBox(width: 6),
+            YmChip(label: l.t('fsort_$s'), selected: f.sort == s, onTap: () => set(sort: s)),
+          ],
+        ]),
         if (async.isLoading && !async.hasValue)
           for (var i = 0; i < 4; i++) const YmSkeleton(height: 132)
         else if (async.hasError && !async.hasValue)
           YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(forumFeedProvider))
         else if (list.isEmpty)
-          f.q.isEmpty && f.cat == null
+          f.q.isEmpty && f.cat == null && !unanswered
               ? YmEmpty(l.t('forumEmpty'), subtitle: l.t('forumEmptySub'), icon: Icons.forum_outlined, actionLabel: l.t('forumNew'), onAction: () => showForumPostForm(context))
               : YmEmptyBox(l.t('nothingFound'))
         else
@@ -151,6 +184,14 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
     );
   }
 }
+
+IconData _catIcon(String c) => switch (c) {
+      'repair' => Icons.build_rounded,
+      'parts' => Icons.inventory_2_rounded,
+      'route' => Icons.route_rounded,
+      'question' => Icons.quiz_rounded,
+      _ => Icons.more_horiz_rounded,
+    };
 
 class ForumPostCard extends ConsumerWidget {
   final ForumPost post;

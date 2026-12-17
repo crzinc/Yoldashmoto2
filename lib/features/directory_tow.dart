@@ -49,55 +49,206 @@ void startMechanicCall(BuildContext context, WidgetRef ref) {
 
 /// Workshops first ("ride over"), and right on top the alternative:
 /// don't want to ride to a workshop? Call a mechanic to you.
-class MastersScreen extends ConsumerWidget {
+class MastersScreen extends ConsumerStatefulWidget {
   const MastersScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MastersScreen> createState() => _MastersScreenState();
+}
+
+class _MastersScreenState extends ConsumerState<MastersScreen> {
+  String q = '';
+
+  /// garage | mobile | null (both).
+  String? kind;
+
+  /// near | rating
+  String sort = 'near';
+
+  @override
+  Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     final filter = ref.watch(servicesFilterProvider);
     final async = ref.watch(mechanicsProvider);
     final role = ref.watch(sessionProvider.select((s) => s.role));
     final all = async.valueOrNull ?? const <MechanicInfo>[];
-    final shown = all.where((m) => servesEngine(m.services, filter)).toList();
-    final garages = shown.where((m) => m.kind != 'mobile').toList();
-    final mobile = shown.where((m) => m.kind == 'mobile').toList();
+    final needle = q.toLowerCase();
+    bool kindOk(MechanicInfo m) => kind == null || m.kind == 'both' || m.kind == kind;
+    final shown = [
+      for (final m in all)
+        if (servesEngine(m.services, filter) && kindOk(m) &&
+            (needle.isEmpty || '${m.name} ${m.area ?? ''} ${m.note ?? ''}'.toLowerCase().contains(needle)))
+          m
+    ]..sort((a, b) => a.top != b.top
+        ? (a.top ? -1 : 1)
+        : sort == 'rating'
+            ? b.rating.compareTo(a.rating)
+            : a.distKm.compareTo(b.distKm));
+    int engineCount(String e) => all.where((m) => servesEngine(m.services, e) && kindOk(m)).length;
+    int kindCount(String k) => all.where((m) => servesEngine(m.services, filter) && (m.kind == 'both' || m.kind == k)).length;
+    final onCall = mechanicsOnCall(all, engine: filter).length;
     var i = 0;
 
     return YmPage(
       title: l.t('mastersTitle'),
-      subtitle: l.t('mastersSub'),
       onRefresh: () async => ref.invalidate(mechanicsProvider),
-      header: YmChipBar(chips: [
-        YmChip(label: l.t('all'), selected: filter == null, onTap: () => ref.read(servicesFilterProvider.notifier).state = null),
-        for (final e in engines)
-          YmChip(label: l.t('eng_$e'), selected: filter == e, onTap: () => ref.read(servicesFilterProvider.notifier).state = filter == e ? null : e),
-      ]),
+      header: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
+        child: TextField(
+          onChanged: (v) => setState(() => q = v.trim()),
+          style: const TextStyle(fontSize: 15),
+          decoration: InputDecoration(hintText: l.t('searchMaster'), prefixIcon: const Icon(Icons.search_rounded)),
+        ),
+      ),
       children: [
         if (role == UserRole.mechanic)
           YmCta(text: l.t('workCtaText'), button: l.t('workCtaBtn'), onTap: () => context.push('/work'))
         else
-          YmAppear(child: CallHeroCard(onCall: mechanicsOnCall(all, engine: filter).length)),
-        if (role == UserRole.rider)
-          YmCard(children: [
-            Row(children: [
-              Expanded(child: Text(l.t('joinCta'), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
-              const SizedBox(width: 12),
-              YmBtn(l.t('joinAsMaster'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterForm(context)),
-            ]),
-          ]),
+          _CallStrip(onCall: onCall),
+        Row(children: [
+          for (final (n, e) in engines.indexed) ...[
+            if (n > 0) const SizedBox(width: 8),
+            Expanded(
+              child: YmBigTile(
+                icon: e == 'electric' ? Icons.bolt_rounded : Icons.local_gas_station_rounded,
+                label: l.t(e == 'electric' ? 'tileElectric' : 'tilePetrol'),
+                sub: '${engineCount(e)}',
+                selected: filter == e,
+                onTap: () => ref.read(servicesFilterProvider.notifier).state = filter == e ? null : e,
+              ),
+            ),
+          ],
+        ]),
+        Row(children: [
+          for (final (n, k) in ['garage', 'mobile'].indexed) ...[
+            if (n > 0) const SizedBox(width: 8),
+            Expanded(
+              child: YmBigTile(
+                icon: k == 'garage' ? Icons.storefront_rounded : Icons.airport_shuttle_rounded,
+                label: l.t(k == 'garage' ? 'tileWorkshop' : 'tileComes'),
+                sub: '${kindCount(k)}',
+                selected: kind == k,
+                onTap: () => setState(() => kind = kind == k ? null : k),
+              ),
+            ),
+          ],
+        ]),
+        _ResultsBar(
+          label: l.n('mastersN', shown.length),
+          sort: sort,
+          options: [('near', l.t('sortNear')), ('rating', l.t('sortRating'))],
+          onSort: (v) => setState(() => sort = v),
+        ),
         if (async.isLoading && !async.hasValue)
           for (var k = 0; k < 3; k++) const YmSkeleton(height: 150)
         else if (async.hasError && !async.hasValue)
           YmEmpty(l.t('errLoad'), icon: Icons.cloud_off_rounded, actionLabel: l.t('retry'), onAction: () => ref.invalidate(mechanicsProvider))
         else if (shown.isEmpty)
           YmEmptyBox(l.t('noMasterSvc'))
-        else ...[
-          if (garages.isNotEmpty) YmLbl(l.f('workshopsN', {'n': '${garages.length}'})),
-          for (final m in garages) YmAppear(index: i++, child: MasterCard(m: m)),
-          if (mobile.isNotEmpty) YmLbl(l.f('mobileMechsN', {'n': '${mobile.length}'})),
-          for (final m in mobile) YmAppear(index: i++, child: MasterCard(m: m)),
-        ],
+        else
+          for (final m in shown) YmAppear(index: i++, child: MasterCard(m: m)),
+        if (role == UserRole.rider)
+          _JoinStrip(icon: Icons.handyman_rounded, text: l.t('joinCta'), button: l.t('joinAsMaster'), onTap: () => showMasterForm(context)),
       ],
+    );
+  }
+}
+
+/// "N mechanics" + sort menu above a list.
+class _ResultsBar extends StatelessWidget {
+  final String label, sort;
+  final List<(String, String)> options;
+  final ValueChanged<String> onSort;
+  const _ResultsBar({required this.label, required this.sort, required this.options, required this.onSort});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    return Row(children: [
+      Expanded(child: YmLbl(label)),
+      DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: sort,
+          borderRadius: BorderRadius.circular(12),
+          dropdownColor: p.surface,
+          style: TextStyle(fontSize: 14, color: p.ink, fontFamily: YmFonts.body),
+          items: [for (final (v, t) in options) DropdownMenuItem(value: v, child: Text(t))],
+          onChanged: (v) => onSort(v ?? options.first.$1),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Dashed "open your own page" row at the bottom of a directory.
+class _JoinStrip extends StatelessWidget {
+  final IconData icon;
+  final String text, button;
+  final VoidCallback onTap;
+  const _JoinStrip({required this.icon, required this.text, required this.button, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: p.line, width: 1.5)),
+        child: Row(children: [
+          Icon(icon, color: p.muted),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: TextStyle(fontSize: 13.5, color: p.ink, height: 1.3))),
+          const SizedBox(width: 8),
+          Text(button, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: p.ink)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Compact dark strip: call a mechanic to you.
+class _CallStrip extends ConsumerWidget {
+  final int onCall;
+  const _CallStrip({required this.onCall});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final order = ref.watch(myOrderProvider);
+    return Material(
+      color: const Color(0xFF151A26),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => startMechanicCall(context, ref),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.t('callStripTitle'), style: const TextStyle(color: YmColors.welcomeText, fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 3),
+                Row(children: [
+                  YmDot(onCall > 0 ? context.ym.ok : YmColors.welcomeMuted, size: 7),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      order != null
+                          ? l.f('callHeroLive', {'status': l.t('st_${order.status.name}')})
+                          : onCall > 0
+                              ? l.n('onCallNear', onCall)
+                              : l.t('callStripNobody'),
+                      maxLines: 2,
+                      style: const TextStyle(fontSize: 12.5, color: YmColors.welcomeMuted),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 10),
+            YmBtn(order != null ? l.t('callHeroOpen') : l.t('callStripBtn'), small: true, kind: YmBtnKind.accent,
+                onTap: () => startMechanicCall(context, ref)),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -176,40 +327,82 @@ List<Widget> mechanicTags(L10n l, MechanicInfo m) => [
       for (final e in servedEngines(m.services)) YmTag(l.t('eng_$e')),
     ];
 
-/// Demo masters `article.card`.
+/// Directory card: name, rating · distance · area, open pill, tags, big buttons.
 class MasterCard extends ConsumerWidget {
   final MechanicInfo m;
   const MasterCard({super.key, required this.m});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
+    final p = context.ym;
     final mine = m.ownerId != null && m.ownerId == myUid;
+    final live = m.kind != 'garage' && m.online;
     return YmCard(
-      borderColor: m.top ? context.ym.accent : null,
+      borderColor: m.top ? p.accent : null,
       borderWidth: m.top ? 2 : 1,
       onTap: () => showMasterSheet(context, m),
       children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _Avatar(url: m.photoUrl, icon: Icons.build_rounded),
+          const SizedBox(width: 12),
           Expanded(
-            child: Text.rich(TextSpan(children: [
-              if (m.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
-              if (m.top) const WidgetSpan(child: SizedBox(width: 6)),
-              TextSpan(text: m.name),
-              if (mine) const WidgetSpan(child: SizedBox(width: 6)),
-              if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
-            ]), style: context.text.titleLarge),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text.rich(TextSpan(children: [
+                if (m.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
+                if (m.top) const WidgetSpan(child: SizedBox(width: 6)),
+                TextSpan(text: m.name),
+                if (mine) const WidgetSpan(child: SizedBox(width: 6)),
+                if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
+              ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              Text.rich(TextSpan(children: [
+                const WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.star_rounded, size: 15, color: Color(0xFFE0A800))),
+                TextSpan(text: ' ${m.rating.toStringAsFixed(1)}'),
+                if (m.ordersDone > 0) TextSpan(text: ' (${m.ordersDone})'),
+                if (m.point != null) TextSpan(text: ' · ${fmtKm(m.distKm)}'),
+                if (m.area?.isNotEmpty == true) TextSpan(text: ' · ${m.area}'),
+              ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.muted)),
+            ]),
           ),
-          if (m.point != null) Text(fmtKm(m.distKm), style: ymDisplay(context, 21)),
+          if (live) ...[const SizedBox(width: 6), YmStatusPill(l.t('onCallNow'), kind: YmPillKind.free)],
         ]),
-        YmMeta([m.area, m.hours, '★ ${m.rating.toStringAsFixed(1)}', if (m.online && m.kind != 'garage') l.t('onCallNow')]),
-        Wrap(spacing: 8, runSpacing: 8, children: mechanicTags(l, m)),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          if (m.phone != null) YmBtn(l.t('call'), small: true, icon: Icons.call_rounded, onTap: () => callPhone(m.phone)),
-          if (m.point != null && m.kind != 'mobile')
-            YmBtn(l.t('routeBtn'), small: true, kind: YmBtnKind.ghost, icon: Icons.near_me_rounded, onTap: () => openNav(m.point!)),
-          YmBtn(l.t('more'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m)),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          ...mechanicTags(l, m),
+          if (m.hours?.isNotEmpty == true) YmTag('🕘 ${m.hours}'),
+        ]),
+        Row(children: [
+          if (m.phone != null)
+            Expanded(child: YmBtn(l.t('call'), small: true, block: true, kind: YmBtnKind.accent, icon: Icons.call_rounded, onTap: () => callPhone(m.phone))),
+          if (m.point != null && m.kind != 'mobile') ...[
+            const SizedBox(width: 8),
+            Expanded(child: YmBtn(l.t('routeBtn'), small: true, block: true, kind: YmBtnKind.ghost, icon: Icons.near_me_rounded, onTap: () => openNav(m.point!))),
+          ],
+          const SizedBox(width: 8),
+          Expanded(child: YmBtn(l.t('more'), small: true, block: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, m))),
         ]),
       ],
+    );
+  }
+}
+
+/// Rounded photo, or an icon on a soft square.
+class _Avatar extends StatelessWidget {
+  final String? url;
+  final IconData icon;
+  const _Avatar({this.url, required this.icon});
+  @override
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    final fallback = Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(14)),
+      child: Icon(icon, color: p.muted),
+    );
+    if (url == null) return fallback;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Image.network(url!, width: 52, height: 52, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback),
     );
   }
 }
@@ -328,28 +521,68 @@ class _ReportLink extends ConsumerWidget {
 
 // ═════════════════════════ Tow tab ═════════════════════════
 
-class TowScreen extends ConsumerWidget {
+class TowScreen extends ConsumerStatefulWidget {
   const TowScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TowScreen> createState() => _TowScreenState();
+}
+
+class _TowScreenState extends ConsumerState<TowScreen> {
+  bool freeOnly = false;
+
+  /// near | rating
+  String sort = 'near';
+
+  @override
+  Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
     final async = ref.watch(towProvider);
     final mine = ref.watch(myTowProvider).valueOrNull;
-    final list = async.valueOrNull ?? const <TowInfo>[];
+    final all = async.valueOrNull ?? const <TowInfo>[];
+    final list = [for (final t in all) if (!freeOnly || t.availableNow) t]..sort((a, b) => a.top != b.top
+        ? (a.top ? -1 : 1)
+        : sort == 'rating'
+            ? b.rating.compareTo(a.rating)
+            : a.distKm.compareTo(b.distKm));
+    // Nearest free truck with a phone: one tap to call when stuck.
+    final nearest = ([for (final t in all) if (t.availableNow && t.phone != null && t.point != null) t]
+          ..sort((a, b) => a.distKm.compareTo(b.distKm)))
+        .firstOrNull;
     return YmPage(
       title: l.t('towTitle'),
-      subtitle: l.t('towSub'),
       onRefresh: () async {
         ref.invalidate(towProvider);
         ref.invalidate(myTowProvider);
       },
       children: [
-        YmCta(
-          text: mine == null ? l.t('towCtaNew') : (mine.verified ? l.t('towCtaMine') : l.t('towCtaReview')),
-          button: mine == null ? l.t('openPage') : l.t('editMyPage'),
-          onTap: () => showTowForm(context),
+        _StuckCard(nearest: nearest),
+        Row(children: [
+          Expanded(
+            child: YmBigTile(
+              icon: Icons.local_shipping_rounded,
+              label: l.t('all'),
+              sub: '${all.length}',
+              selected: !freeOnly,
+              onTap: () => setState(() => freeOnly = false),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: YmBigTile(
+              icon: Icons.check_circle_rounded,
+              label: l.t('availableNow'),
+              sub: '${all.where((t) => t.availableNow).length}',
+              selected: freeOnly,
+              onTap: () => setState(() => freeOnly = !freeOnly),
+            ),
+          ),
+        ]),
+        _ResultsBar(
+          label: l.n('towsN', list.length),
+          sort: sort,
+          options: [('near', l.t('sortNear')), ('rating', l.t('sortRating'))],
+          onSort: (v) => setState(() => sort = v),
         ),
-        YmLbl(l.t('nearTowsLbl')),
         if (async.isLoading && !async.hasValue)
           for (var i = 0; i < 3; i++) const YmSkeleton(height: 140)
         else if (async.hasError && !async.hasValue)
@@ -358,48 +591,126 @@ class TowScreen extends ConsumerWidget {
           YmEmptyBox(l.t('noTows'))
         else
           for (final t in list) TowCard(t: t),
+        _JoinStrip(
+          icon: Icons.local_shipping_outlined,
+          text: mine == null ? l.t('towCtaNew') : (mine.verified ? l.t('towCtaMine') : l.t('towCtaReview')),
+          button: mine == null ? l.t('openPage') : l.t('editMyPage'),
+          onTap: () => showTowForm(context),
+        ),
         YmNote(l.t('towPayNote')),
       ],
     );
   }
 }
 
-/// Demo `towCard()`.
+/// Red "stuck on the road?" card: call the nearest free tow truck.
+class _StuckCard extends ConsumerWidget {
+  final TowInfo? nearest;
+  const _StuckCard({this.nearest});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final t = nearest;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: p.sos, borderRadius: BorderRadius.circular(18)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(l.t('stuckTitle'), style: TextStyle(color: p.onSos, fontSize: 17, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 3),
+        Text(t == null ? l.t('stuckNobody') : l.t('stuckSub'), style: TextStyle(color: p.onSos.withValues(alpha: .9), fontSize: 13)),
+        const SizedBox(height: 12),
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              HapticFeedback.mediumImpact();
+              if (t != null) {
+                callPhone(t.phone);
+              } else {
+                context.push('/sos/new');
+              }
+            },
+            child: SizedBox(
+              height: 46,
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(t == null ? Icons.sos_rounded : Icons.phone_in_talk_rounded, color: p.sos, size: 20),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    t == null ? l.t('stuckAsk') : '${l.t('stuckCall')} · ${fmtKm(t.distKm)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.sos, fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Tow card: name, rating · distance · area, free/busy, prices in boxes, Call + WhatsApp.
 class TowCard extends ConsumerWidget {
   final TowInfo t;
   const TowCard({super.key, required this.t});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
+    final p = context.ym;
     final mine = t.ownerId != null && t.ownerId == myUid;
-    return YmCard(borderColor: t.top ? context.ym.accent : null, borderWidth: t.top ? 2 : 1, children: [
-      Row(children: [
-        const TruckTile(),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text.rich(TextSpan(children: [
-              if (t.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
-              if (t.top) const WidgetSpan(child: SizedBox(width: 6)),
-              TextSpan(text: t.name),
-              if (mine) const WidgetSpan(child: SizedBox(width: 6)),
-              if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
-            ]), style: context.text.titleLarge),
-            YmMeta([if (t.truckType != null) l.t('truck_${t.truckType}'), t.area]),
-          ]),
-        ),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (t.point != null) Text(fmtKm(t.distKm), style: ymDisplay(context, 21)),
-          const SizedBox(height: 4),
+    return YmCard(
+      borderColor: t.top ? p.accent : null,
+      borderWidth: t.top ? 2 : 1,
+      onTap: () => showTowSheet(context, t),
+      children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const _Avatar(icon: Icons.local_shipping_rounded),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text.rich(TextSpan(children: [
+                if (t.top) const WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill('TOP', kind: YmPillKind.vip)),
+                if (t.top) const WidgetSpan(child: SizedBox(width: 6)),
+                TextSpan(text: t.name),
+                if (mine) const WidgetSpan(child: SizedBox(width: 6)),
+                if (mine) WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('yours'))),
+              ]), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 3),
+              Text.rich(TextSpan(children: [
+                const WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(Icons.star_rounded, size: 15, color: Color(0xFFE0A800))),
+                TextSpan(text: ' ${t.rating.toStringAsFixed(1)}'),
+                if (t.point != null) TextSpan(text: ' · ${fmtKm(t.distKm)}'),
+                if (t.area?.isNotEmpty == true) TextSpan(text: ' · ${t.area}'),
+                if (t.hours?.isNotEmpty == true) TextSpan(text: ' · ${t.hours}'),
+              ]), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.muted)),
+            ]),
+          ),
+          const SizedBox(width: 6),
           YmStatusPill(t.availableNow ? l.t('availableNow') : l.t('busy'), kind: t.availableNow ? YmPillKind.free : YmPillKind.busy),
         ]),
-      ]),
-      if (t.priceLines.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: [for (final p in t.priceLines) YmTag(p)]),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (t.phone != null) YmBtn(fmtPhone(t.phone), emoji: '📞', small: true, kind: YmBtnKind.accent, onTap: () => callPhone(t.phone)),
-        YmBtn(l.t('pageBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => showTowSheet(context, t)),
-      ]),
-    ]);
+        if (t.priceLines.isNotEmpty)
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final line in t.priceLines.take(3))
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(10)),
+                child: Text(line, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+              ),
+          ]),
+        if (t.phone != null)
+          Row(children: [
+            Expanded(child: YmBtn(l.t('call'), small: true, block: true, kind: YmBtnKind.accent, icon: Icons.call_rounded, onTap: () => callPhone(t.phone))),
+            const SizedBox(width: 8),
+            Expanded(child: YmBtn('WhatsApp', small: true, block: true, kind: YmBtnKind.ok, icon: Icons.chat_rounded, onTap: () => openWhatsApp(t.phone))),
+          ]),
+      ],
+    );
   }
 }
 

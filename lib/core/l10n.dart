@@ -131,6 +131,16 @@ class L10n {
       'ru': ['{n} ответ', '{n} ответа', '{n} ответов'],
       'en': ['{n} answer', '{n} answers'],
     },
+    'mastersN': {
+      'az': ['{n} usta'],
+      'ru': ['{n} мастер', '{n} мастера', '{n} мастеров'],
+      'en': ['{n} mechanic', '{n} mechanics'],
+    },
+    'towsN': {
+      'az': ['{n} evakuator'],
+      'ru': ['{n} эвакуатор', '{n} эвакуатора', '{n} эвакуаторов'],
+      'en': ['{n} tow truck', '{n} tow trucks'],
+    },
     'onCallNear': {
       'az': ['Yaxında {n} usta çağırışa hazırdır'],
       'ru': ['{n} механик на выезде рядом', '{n} механика на выезде рядом', '{n} механиков на выезде рядом'],

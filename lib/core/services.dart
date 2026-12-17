@@ -425,6 +425,15 @@ Future<void> callPhone(String? phone) async {
   await launchUrl(Uri.parse('tel:$p'));
 }
 
+/// WhatsApp chat with a number (Azerbaijani local numbers get +994).
+Future<void> openWhatsApp(String? phone) async {
+  if (phone == null || phone.trim().isEmpty) return;
+  var d = phone.replaceAll(RegExp(r'\D'), '');
+  if (d.startsWith('0')) d = '994${d.substring(1)}';
+  if (d.length == 9) d = '994$d';
+  await launchUrl(Uri.parse('https://wa.me/$d'), mode: LaunchMode.externalApplication);
+}
+
 /// Turn-by-turn in Waze or Google Maps. On iOS the https link would end up
 /// in Safari / Apple Maps, so the Google Maps app is opened directly when
 /// installed.

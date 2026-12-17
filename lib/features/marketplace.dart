@@ -342,7 +342,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
           for (final (i, t) in listingTypes.indexed) ...[
             if (i > 0) const SizedBox(width: 8),
             Expanded(
-              child: _BigTile(
+              child: YmBigTile(
                 icon: switch (t) { 'moped' => Icons.moped_rounded, 'scooter' => Icons.electric_scooter_rounded, _ => Icons.two_wheeler_rounded },
                 label: l.t('lt_$t'),
                 sub: l.t('adsCount').replaceAll('{n}', '${typeCount[t] ?? 0}'),
@@ -357,7 +357,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
           for (final (i, g) in engineTypes.indexed) ...[
             if (i > 0) const SizedBox(width: 8),
             Expanded(
-              child: _BigTile(
+              child: YmBigTile(
                 icon: g == 'electric' ? Icons.bolt_rounded : Icons.local_gas_station_rounded,
                 label: l.t(g == 'electric' ? 'tileElectric' : 'tilePetrol'),
                 selected: engine == g,
@@ -406,43 +406,6 @@ class _MarketState extends ConsumerState<MarketScreen> {
         ]), style: TextStyle(fontSize: 13, color: p.muted)),
       ],
     );
-  }
-}
-
-/// Big tap target for the listing type and engine (selected = accent fill).
-class _BigTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String? sub;
-  final bool selected, square;
-  final VoidCallback onTap;
-  const _BigTile({required this.icon, required this.label, this.sub, required this.selected, this.square = false, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.ym;
-    final fg = selected ? p.onAccent : p.ink;
-    final body = square
-        ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 34, color: fg),
-            const SizedBox(height: 6),
-            Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg)),
-            if (sub != null) Text(sub!, style: TextStyle(fontSize: 12, color: selected ? fg : p.muted)),
-          ])
-        : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 24, color: fg),
-            const SizedBox(width: 8),
-            Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg)),
-          ]);
-    final tile = Material(
-      color: selected ? p.accent : p.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: selected ? p.accent : p.line, width: 1.5),
-      ),
-      child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(16), child: body),
-    );
-    return square ? AspectRatio(aspectRatio: 1, child: tile) : SizedBox(height: 60, child: tile);
   }
 }
 
