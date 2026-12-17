@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,7 +23,11 @@ import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 import 'forum.dart' show MyForumPostsCard;
 
-const appVersion = '1.0.0';
+/// Version from the app bundle (pubspec version + build).
+final appVersionProvider = FutureProvider<String>((_) async {
+  final i = await PackageInfo.fromPlatform();
+  return '${i.version} (${i.buildNumber})';
+});
 
 const roleEmoji = {UserRole.rider: '🏍️', UserRole.mechanic: '🔧', UserRole.tow: '🚛', UserRole.admin: '🛡'};
 
@@ -68,11 +73,32 @@ class ProfileScreen extends ConsumerWidget {
                     softWrap: false,
                     overflow: TextOverflow.fade,
                     style: TextStyle(fontSize: 13, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()])),
+                const SizedBox(height: 6),
+                _RolePill('${roleEmoji[sess.role]} ${l.t('role_${sess.role.name}_t')}'),
               ]),
             ),
-            _RolePill('${roleEmoji[sess.role]} ${l.t('role_${sess.role.name}_t')}'),
           ]),
         ]),
+
+        // ── Quick tiles ──
+        GridView.count(
+          crossAxisCount: 4,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: .95,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          children: [
+            for (final (icon, key, route) in [
+              (Icons.two_wheeler_rounded, 'garage', '/garage'),
+              (Icons.sell_rounded, 'myListings', '/my-listings'),
+              (Icons.chat_bubble_rounded, 'messages', '/chats'),
+              (Icons.notifications_rounded, 'notifs', '/notifs'),
+            ])
+              YmBigTile(square: true, icon: icon, label: l.t(key), selected: false, onTap: () => context.push(route)),
+          ],
+        ),
 
         // ── Role card ──
         switch (sess.role) {
@@ -86,17 +112,14 @@ class ProfileScreen extends ConsumerWidget {
 
         // ── Radius ──
         YmLbl(l.t('notifRadius')),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final r in sosRadii)
-            YmChip(
-              label: '${r.toStringAsFixed(0)} ${unitLabel('km')}',
-              selected: s.sosRadiusKm == r,
-              onTap: () {
-                sn.setRadius(r);
-                ref.read(sosFeedProvider.notifier).load();
-              },
-            ),
-        ]),
+        YmSegmented<double>(
+          value: s.sosRadiusKm,
+          options: [for (final r in sosRadii) (r, '${r.toStringAsFixed(0)} ${unitLabel('km')}')],
+          onChanged: (r) {
+            sn.setRadius(r);
+            ref.read(sosFeedProvider.notifier).load();
+          },
+        ),
 
         // ── Crash detection ──
         YmLbl(l.t('crashDetection')),
@@ -141,12 +164,8 @@ class ProfileScreen extends ConsumerWidget {
               title: l.t('flProfileRow'),
               subtitle: l.t('flProfileSub'),
               onTap: () => context.push('/fleet')),
-          YmRow(icon: Icons.two_wheeler_outlined, title: l.t('garage'), onTap: () => context.push('/garage')),
-          YmRow(icon: Icons.sell_outlined, title: l.t('myListings'), onTap: () => context.push('/my-listings')),
           YmRow(icon: Icons.history_rounded, title: l.t('activity'), onTap: () => context.push('/activity')),
-          YmRow(icon: Icons.chat_bubble_outline_rounded, title: l.t('messages'), onTap: () => context.push('/chats')),
           YmRow(icon: Icons.block_rounded, title: l.t('blockedUsers'), onTap: () => context.push('/blocked')),
-          YmRow(icon: Icons.notifications_none_rounded, title: l.t('notifs'), onTap: () => context.push('/notifs')),
           YmRow(
             icon: Icons.contact_phone_outlined,
             title: l.t('emergencyContacts'),
@@ -185,7 +204,7 @@ class ProfileScreen extends ConsumerWidget {
             child: Text(l.t('deleteAccount'), style: TextStyle(color: p.sos, fontSize: 13)),
           ),
         ),
-        Center(child: Text('YoldashMoto $appVersion', style: TextStyle(fontSize: 12, color: p.muted))),
+        Center(child: Text('YoldashMoto ${ref.watch(appVersionProvider).valueOrNull ?? ''}', style: TextStyle(fontSize: 12, color: p.muted))),
       ],
     );
   }
@@ -336,9 +355,8 @@ class _RiderCard extends ConsumerWidget {
     return YmCard(children: [
       _cardHead(context, l.t('myData'), l.t('change'), () => showYmSheet(context, const _RiderEditSheet())),
       _EditRows([
-        (l.t('fullName'), ref.watch(profileNameProvider)),
-        (l.t('username'), ref.watch(profileUsernameProvider).isEmpty ? null : '@${ref.watch(profileUsernameProvider)}'),
-        (l.t('phone'), ref.watch(profilePhoneProvider).isEmpty ? l.t('noPhone') : fmtPhone(ref.watch(profilePhoneProvider))),
+        // Name, login and phone are on the card above; only what is not.
+        if (ref.watch(profilePhoneProvider).isEmpty) (l.t('phone'), l.t('noPhone')),
         (l.t('bikeLbl'), bike?.title ?? '—'),
         (l.t('howRide'), l.t('riding_${ref.watch(profileRidingProvider)}')),
       ]),

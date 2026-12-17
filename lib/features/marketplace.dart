@@ -343,7 +343,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
             if (i > 0) const SizedBox(width: 8),
             Expanded(
               child: YmBigTile(
-                icon: switch (t) { 'moped' => Icons.moped_rounded, 'scooter' => Icons.electric_scooter_rounded, _ => Icons.two_wheeler_rounded },
+                icon: typeIcon(t),
                 label: l.t('lt_$t'),
                 sub: l.t('adsCount').replaceAll('{n}', '${typeCount[t] ?? 0}'),
                 selected: type == t,
@@ -408,6 +408,8 @@ class _MarketState extends ConsumerState<MarketScreen> {
     );
   }
 }
+
+IconData typeIcon(String t) => switch (t) { 'moped' => Icons.moped_rounded, 'scooter' => Icons.electric_scooter_rounded, _ => Icons.two_wheeler_rounded };
 
 /// Year of manufacture limits (form + filter); next year's models are on sale.
 const minListingYear = 1950;
@@ -1228,9 +1230,42 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('type')),
         const SizedBox(height: 6),
-        YmSegmented<String>(value: type, onChanged: (v) => setState(() => type = v), options: [for (final t in listingTypes) (t, l.t('lt_$t'))]),
+        Row(children: [
+          for (final (i, t) in listingTypes.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 92,
+                child: YmBigTile(
+                  square: true,
+                  icon: typeIcon(t),
+                  label: l.t('lt_$t'),
+                  selected: type == t,
+                  onTap: () => setState(() => type = t),
+                ),
+              ),
+            ),
+          ],
+        ]),
       ]),
-      choice<String>('${l.t('engineType')} *', engine, [for (final g in engineTypes) (g, l.t('eng_$g'))], (v) => engine = v),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl('${l.t('engineType')} *'),
+        const SizedBox(height: 6),
+        Row(children: [
+          for (final (i, g) in engineTypes.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: YmBigTile(
+                icon: g == 'electric' ? Icons.bolt_rounded : Icons.local_gas_station_rounded,
+                label: l.t(g == 'electric' ? 'tileElectric' : 'tilePetrol'),
+                height: 54,
+                selected: engine == g,
+                onTap: () => setState(() => engine = g),
+              ),
+            ),
+          ],
+        ]),
+      ]),
       MotoPickField(
         label: '${l.t('brandLbl')} *',
         value: otherBrand ? l.t('otherBrand') : brand,

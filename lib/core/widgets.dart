@@ -432,9 +432,57 @@ class YmSegmented<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   const YmSegmented({super.key, required this.options, required this.value, required this.onChanged});
   @override
-  Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final o in options) YmChip(label: o.$2, selected: o.$1 == value, onTap: () => onChanged(o.$1)),
-      ]);
+  Widget build(BuildContext context) {
+    final p = context.ym;
+    // Up to 4 in one row, otherwise rows of 3.
+    final per = options.length <= 4 ? options.length : 3;
+    final rows = <List<(T, String)>>[
+      for (var i = 0; i < options.length; i += per) options.sublist(i, (i + per).clamp(0, options.length)),
+    ];
+    Widget seg((T, String) o) {
+      final on = o.$1 == value;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onChanged(o.$1);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            height: 42,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: on ? p.accent : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(o.$2,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 14.5, fontWeight: on ? FontWeight.w700 : FontWeight.w600, color: on ? p.onAccent : p.ink)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(14), border: Border.all(color: p.line)),
+      child: Column(children: [
+        for (final (i, r) in rows.indexed) ...[
+          if (i > 0) const SizedBox(height: 4),
+          Row(children: [
+            for (final (j, o) in r.indexed) ...[if (j > 0) const SizedBox(width: 4), seg(o)],
+            // Keep widths equal on a short last row.
+            for (var k = r.length; k < per; k++) ...[const SizedBox(width: 4), const Expanded(child: SizedBox())],
+          ]),
+        ],
+      ]),
+    );
+  }
 }
 
 /// Demo `.tag`: small bordered pill.
@@ -1474,6 +1522,8 @@ class YmBigTile extends StatelessWidget {
       ),
       child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(16), child: body),
     );
-    return square ? AspectRatio(aspectRatio: 1, child: tile) : SizedBox(height: height, child: tile);
+    return square
+        ? LayoutBuilder(builder: (_, c) => c.hasBoundedHeight ? tile : AspectRatio(aspectRatio: 1, child: tile))
+        : SizedBox(height: height, child: tile);
   }
 }

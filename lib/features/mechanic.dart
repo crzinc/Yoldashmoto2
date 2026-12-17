@@ -180,8 +180,17 @@ class _CallState extends ConsumerState<CallMechanicScreen> {
                   child: YmBtn(l.t('addBike'), small: true, kind: YmBtnKind.ghost, icon: Icons.add_rounded, onTap: () => context.push('/garage')),
                 )
               else
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final b in bikes) YmChip(label: b.title, selected: bikeId == b.id, onTap: () => setState(() => bikeId = b.id)),
+                Column(children: [
+                  for (final (i, b) in bikes.indexed) ...[
+                    if (i > 0) const SizedBox(height: 8),
+                    YmBigTile(
+                      icon: Icons.two_wheeler_rounded,
+                      label: b.title,
+                      height: 52,
+                      selected: bikeId == b.id,
+                      onTap: () => setState(() => bikeId = b.id),
+                    ),
+                  ],
                 ]),
               const SizedBox(height: YmSpace.md),
               YmField(hint: l.t('callCommentHint'), ctrl: comment, maxLines: 3, minLines: 1, maxLength: 300),
@@ -714,10 +723,30 @@ class _RateSheetState extends ConsumerState<_RateSheet> {
               ),
           ]),
           const SizedBox(height: YmSpace.md),
-          Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-            for (final t in tagIds)
-              YmChip(label: l.t(t), selected: tags.contains(t), onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t))),
-          ]),
+          GridView.count(
+            crossAxisCount: 2,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 3.4,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            children: [
+              for (final t in tagIds)
+                YmBigTile(
+                  icon: switch (t) {
+                    'tagFast' => Icons.bolt_rounded,
+                    'tagFair' => Icons.payments_rounded,
+                    'tagPolite' => Icons.sentiment_satisfied_rounded,
+                    _ => Icons.verified_rounded,
+                  },
+                  label: l.t(t),
+                  height: 48,
+                  selected: tags.contains(t),
+                  onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t)),
+                ),
+            ],
+          ),
           const SizedBox(height: YmSpace.lg),
           YmField(hint: l.t('reviewHint'), ctrl: text, maxLines: 3, minLines: 2),
           const SizedBox(height: YmSpace.lg),

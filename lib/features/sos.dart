@@ -236,6 +236,16 @@ class _PinPickerState extends ConsumerState<PinPicker> {
 /// Quick tags of the SOS form, in display order (labels: `sosTag_<id>`).
 const sosTags = ['flat', 'fuel', 'battery', 'chain', 'start', 'crash', 'other'];
 
+IconData _sosTagIcon(String t) => switch (t) {
+      'flat' => Icons.trip_origin_rounded,
+      'fuel' => Icons.local_gas_station_rounded,
+      'battery' => Icons.battery_alert_rounded,
+      'chain' => Icons.link_off_rounded,
+      'start' => Icons.key_rounded,
+      'crash' => Icons.car_crash_rounded,
+      _ => Icons.build_rounded,
+    };
+
 /// The SOS note helpers read: picked tags (in [sosTags] order), then the
 /// rider's own text, e.g. "🛞 Flat tire, ⛽ Out of fuel · Khirdalan turn".
 String composeSosNote(Set<String> picked, String note, String Function(String) label) => [
@@ -407,14 +417,25 @@ class _SosFormState extends ConsumerState<SosFormSheet> {
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('whatHappenedQ')),
         const SizedBox(height: 6),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final t in sosTags)
-            YmChip(
-              label: l.t('sosTag_$t'),
-              selected: tags.contains(t),
-              onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t)),
-            ),
-        ]),
+        GridView.count(
+          crossAxisCount: 3,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 1.3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          children: [
+            for (final t in sosTags)
+              YmBigTile(
+                square: true,
+                icon: _sosTagIcon(t),
+                label: l.t('sosTag_$t').replaceFirst(RegExp(r'^\S+\s+'), ''),
+                selected: tags.contains(t),
+                onTap: () => setState(() => tags.contains(t) ? tags.remove(t) : tags.add(t)),
+              ),
+          ],
+        ),
       ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('bikeMovesQ')),
