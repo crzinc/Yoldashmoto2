@@ -24,11 +24,14 @@ Future<MotoPick?> pickMotoBrand(BuildContext context,
     showYmSheet<MotoPick>(context, _BrandSheet(only: only, counts: counts, allowOther: allowOther));
 
 /// Model picker for one make, with "Other model" at the end.
-Future<MotoPick?> pickMotoModel(BuildContext context, MotoBrand brand) =>
+/// The market filter passes [counts] and no "Other model".
+Future<MotoPick?> pickMotoModel(BuildContext context, MotoBrand brand,
+        {Map<String, int>? counts, bool allowOther = true}) =>
     showYmSheet<MotoPick>(context, _ListSheet(
       titleKey: 'pickModel',
       items: brand.models,
-      otherKey: 'otherModel',
+      counts: counts,
+      otherKey: allowOther ? 'otherModel' : null,
     ));
 
 class _BrandSheet extends ConsumerWidget {
@@ -59,6 +62,11 @@ class _BrandSheet extends ConsumerWidget {
         // Makes typed by hand ("Other") still appear in the filter.
         for (final n in only!.where((n) => !known.contains(n)).toList()..sort()) MotoBrand(id: n, name: n),
       ];
+    }
+    if (only == null && counts != null) {
+      // Full catalog, plus makes typed by hand that have listings.
+      final known = brands.map((b) => b.name).toSet();
+      brands = [...brands, for (final n in counts!.keys.where((n) => !known.contains(n))) MotoBrand(id: n, name: n)];
     }
     final popular = only == null ? brands.where((b) => b.popular).map((b) => b.name).toList() : const <String>[];
     final all = brands.map((b) => b.name).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));

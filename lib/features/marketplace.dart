@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 import '../core/art.dart';
 import '../core/backend.dart';
+import '../core/config.dart';
 import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -97,19 +99,62 @@ class _MarketState extends ConsumerState<MarketScreen> {
   String q = '';
   bool favOnly = false;
 
-  /// Make filter (null = all makes).
-  String? brandF;
+  /// Make and model filters (null = all).
+  String? brandF, modelF;
+
+  /// Price, mileage, city, condition and photo filters.
+  ListingFilters more = const ListingFilters();
 
   Future<void> _pickBrandFilter(List<Listing> all) async {
-    if (brandF != null) return setState(() => brandF = null);
+    if (brandF != null) {
+      return setState(() {
+        brandF = null;
+        modelF = null;
+      });
+    }
     final counts = <String, int>{};
     for (final e in all) {
       if (e.brand != null) counts[e.brand!] = (counts[e.brand!] ?? 0) + 1;
     }
-    final r = await pickMotoBrand(context, only: counts.keys.toSet(), counts: counts, allowOther: false);
+    // Every make in the catalog, with the number of listings next to it.
+    final r = await pickMotoBrand(context, counts: counts, allowOther: false);
     if (r?.value == null || !mounted) return;
-    setState(() => brandF = r!.value);
+    setState(() {
+      brandF = r!.value;
+      modelF = null;
+    });
   }
+
+  Future<void> _pickModelFilter(List<Listing> all) async {
+    if (modelF != null) return setState(() => modelF = null);
+    final counts = <String, int>{};
+    for (final e in all) {
+      if (e.brand == brandF && e.model != null) counts[e.model!] = (counts[e.model!] ?? 0) + 1;
+    }
+    final catalog = ref.read(motoCatalogProvider).valueOrNull ?? const <MotoBrand>[];
+    final known = catalog.where((b) => b.name == brandF).firstOrNull;
+    final models = {...?known?.models, ...counts.keys}.toList();
+    if (models.isEmpty) return;
+    final brand = MotoBrand(id: brandF!, name: brandF!, models: models);
+    final r = await pickMotoModel(context, brand, counts: counts, allowOther: false);
+    if (r?.value == null || !mounted) return;
+    setState(() => modelF = r!.value);
+  }
+
+  Future<void> _pickMore(List<Listing> all) async {
+    final cities = all.map((e) => e.city).where((c) => c.trim().isNotEmpty).toSet().toList()..sort();
+    final r = await showYmSheet<ListingFilters>(context, _FiltersSheet(initial: more, cities: cities));
+    if (r != null && mounted) setState(() => more = r);
+  }
+
+  void _resetAll() => setState(() {
+        type = 'all';
+        engine = 'all';
+        favOnly = false;
+        brandF = modelF = null;
+        yearFrom = yearTo = null;
+        more = const ListingFilters();
+      });
 
   /// Electro Garage section instead of riders' listings.
   late bool shop = widget.shop;
@@ -158,11 +203,20 @@ class _MarketState extends ConsumerState<MarketScreen> {
     final async = ref.watch(listingsProvider);
     final favs = ref.watch(favoritesProvider);
     final everything = async.valueOrNull ?? const <Listing>[];
+    final filtered = type != 'all' || engine != 'all' || favOnly || brandF != null ||
+        yearFrom != null || yearTo != null || more.active > 0;
     var list = [...everything];
     if (brandF != null) list = list.where((e) => e.brand == brandF).toList();
+    if (modelF != null) list = list.where((e) => e.model == modelF).toList();
+    list = list.where(more.matches).toList();
     if (type != 'all') list = list.where((e) => e.type == type).toList();
     if (engine != 'all') list = list.where((e) => e.engine == engine).toList();
-    if (q.isNotEmpty) list = list.where((e) => e.title.toLowerCase().contains(q.toLowerCase())).toList();
+    if (q.isNotEmpty) {
+      final needle = q.toLowerCase();
+      list = list
+          .where((e) => '${e.title} ${e.brand ?? ''} ${e.model ?? ''}'.toLowerCase().contains(needle))
+          .toList();
+    }
     if (favOnly) list = list.where((e) => favs.contains(e.id)).toList();
     if (yearFrom != null) list = list.where((e) => e.year >= yearFrom!).toList();
     if (yearTo != null) list = list.where((e) => e.year <= yearTo!).toList();
@@ -228,16 +282,21 @@ class _MarketState extends ConsumerState<MarketScreen> {
         ]),
         const SizedBox(height: 8),
         YmChipBar(chips: [
-          for (final g in engineTypes)
-            YmChip(
-              label: l.t('eng_$g'),
-              selected: engine == g,
-              onTap: () => setState(() => engine = engine == g ? 'all' : g),
-            ),
           YmChip(
             label: brandF == null ? '🏍️ ${l.t('brandLbl')}' : '🏍️ $brandF  ✕',
             selected: brandF != null,
             onTap: () => _pickBrandFilter(everything),
+          ),
+          if (brandF != null)
+            YmChip(
+              label: modelF == null ? '🔧 ${l.t('modelLbl')}' : '🔧 $modelF  ✕',
+              selected: modelF != null,
+              onTap: () => _pickModelFilter(everything),
+            ),
+          YmChip(
+            label: more.active == 0 ? '⚙️ ${l.t('filtersLbl')}' : '⚙️ ${l.t('filtersLbl')} · ${more.active}',
+            selected: more.active > 0,
+            onTap: () => _pickMore(everything),
           ),
           YmChip(
             label: yearFrom == null && yearTo == null
@@ -246,6 +305,14 @@ class _MarketState extends ConsumerState<MarketScreen> {
             selected: yearFrom != null || yearTo != null,
             onTap: _pickYears,
           ),
+          for (final g in engineTypes)
+            YmChip(
+              label: l.t('eng_$g'),
+              selected: engine == g,
+              onTap: () => setState(() => engine = engine == g ? 'all' : g),
+            ),
+          if (filtered)
+            YmChip(label: '✕ ${l.t('resetFilters')}', selected: false, onTap: _resetAll),
         ]),
       ]),
       children: [
@@ -271,6 +338,108 @@ class _MarketState extends ConsumerState<MarketScreen> {
             ),
       ],
     );
+  }
+}
+
+/// The market's extra filters ("⚙️ Filters" sheet).
+class ListingFilters {
+  final int? priceMin, priceMax, kmMax;
+  final String? city;
+  final String? cond; // new | used
+  final bool photo;
+  const ListingFilters({this.priceMin, this.priceMax, this.kmMax, this.city, this.cond, this.photo = false});
+
+  int get active => [priceMin, priceMax, kmMax, city, cond].where((v) => v != null).length + (photo ? 1 : 0);
+
+  bool matches(Listing e) =>
+      (priceMin == null || e.priceAzn >= priceMin!) &&
+      (priceMax == null || e.priceAzn <= priceMax!) &&
+      (kmMax == null || e.mileage <= kmMax!) &&
+      (city == null || e.city == city) &&
+      (cond == null || e.condition == cond) &&
+      (!photo || e.photos.isNotEmpty);
+}
+
+class _FiltersSheet extends ConsumerStatefulWidget {
+  final ListingFilters initial;
+  final List<String> cities;
+  const _FiltersSheet({required this.initial, required this.cities});
+  @override
+  ConsumerState<_FiltersSheet> createState() => _FiltersSheetState();
+}
+
+class _FiltersSheetState extends ConsumerState<_FiltersSheet> {
+  late final priceMin = TextEditingController(text: widget.initial.priceMin?.toString() ?? '');
+  late final priceMax = TextEditingController(text: widget.initial.priceMax?.toString() ?? '');
+  late final kmMax = TextEditingController(text: widget.initial.kmMax?.toString() ?? '');
+  late String? city = widget.initial.city;
+  late String? cond = widget.initial.cond;
+  late bool photo = widget.initial.photo;
+
+  @override
+  void dispose() {
+    priceMin.dispose();
+    priceMax.dispose();
+    kmMax.dispose();
+    super.dispose();
+  }
+
+  int? _num(TextEditingController c) {
+    final v = int.tryParse(c.text.trim());
+    return v == null || v <= 0 ? null : v;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = ref.watch(l10nProvider);
+    final p = context.ym;
+    final digits = [FilteringTextInputFormatter.digitsOnly];
+    Widget select(String? value, String allLabel, List<(String, String)> items, ValueChanged<String?> onChanged) =>
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(12), border: Border.all(color: p.line)),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String?>(
+              value: value,
+              isExpanded: true,
+              borderRadius: BorderRadius.circular(12),
+              dropdownColor: p.surface,
+              style: TextStyle(fontSize: 15, color: p.ink, fontFamily: YmFonts.body),
+              items: [
+                DropdownMenuItem<String?>(value: null, child: Text(allLabel)),
+                for (final (v, label) in items) DropdownMenuItem<String?>(value: v, child: Text(label)),
+              ],
+              onChanged: onChanged,
+            ),
+          ),
+        );
+    return YmSheetBody(children: [
+      Text(l.t('filtersLbl'), style: context.text.headlineSmall),
+      Row(children: [
+        Expanded(child: YmField(label: l.t('priceFrom'), hint: '0', ctrl: priceMin, keyboard: TextInputType.number, formatters: digits, maxLength: 7)),
+        const SizedBox(width: 10),
+        Expanded(child: YmField(label: l.t('priceTo'), hint: '∞', ctrl: priceMax, keyboard: TextInputType.number, formatters: digits, maxLength: 7)),
+      ]),
+      YmField(label: l.t('kmTo'), hint: '∞', ctrl: kmMax, keyboard: TextInputType.number, formatters: digits, maxLength: 7),
+      YmLbl(l.t('city')),
+      select(city, l.t('allCities'), [for (final c in widget.cities) (c, c)], (v) => setState(() => city = v)),
+      YmLbl(l.t('conditionLbl')),
+      select(cond, l.t('anyCondition'), [('new', l.t('cond_new')), ('used', l.t('cond_used'))], (v) => setState(() => cond = v)),
+      YmSwitchRow(title: l.t('withPhoto'), value: photo, onChanged: (v) => setState(() => photo = v)),
+      Row(children: [
+        YmBtn(l.t('reset'), kind: YmBtnKind.ghost, onTap: () => Navigator.pop(context, const ListingFilters())),
+        const SizedBox(width: 8),
+        Expanded(
+          child: YmBtn(l.t('apply'), block: true, kind: YmBtnKind.accent, onTap: () {
+            var (a, b) = (_num(priceMin), _num(priceMax));
+            if (a != null && b != null && a > b) (a, b) = (b, a);
+            Navigator.pop(
+                context,
+                ListingFilters(priceMin: a, priceMax: b, kmMax: _num(kmMax), city: city, cond: cond, photo: photo));
+          }),
+        ),
+      ]),
+    ]);
   }
 }
 
@@ -415,6 +584,19 @@ class ListingSheet extends ConsumerWidget {
         (l.t('seller'), fmtPhone(e.phone)),
       ]),
       Text(e.desc?.isNotEmpty == true ? e.desc! : l.t('noDesc'), style: context.text.bodyLarge),
+      Row(children: [
+        Expanded(
+          child: Text(
+            [
+              '${l.t('listingNo')}${e.id.substring(0, 8).toUpperCase()}',
+              if (e.createdAt != null) '${l.t('postedOn')}: ${l.day(e.createdAt!)}',
+            ].join(' · '),
+            style: TextStyle(fontSize: 12, color: p.muted),
+          ),
+        ),
+        YmBtn(l.t('shareLbl'), small: true, kind: YmBtnKind.ghost, icon: Icons.ios_share_rounded,
+            onTap: () => Share.share('${e.title} · ${fmtPrice(e.priceAzn)}\n${AppConfig.siteUrl}/elanlar/${e.id}')),
+      ]),
       if (e.inspected)
         YmCard(borderColor: p.ok, children: [
           Text(l.t('inspPassed'), style: TextStyle(fontWeight: FontWeight.w700, color: p.ok)),
@@ -481,6 +663,7 @@ class ListingSheet extends ConsumerWidget {
           YmBtn(fav ? l.t('faved') : l.t('addFav'), kind: YmBtnKind.ghost, onTap: () => toggleFavorite(ref, e.id)),
         ]),
       _Comments(listing: e, mine: mine),
+      ..._similar(context, l, e, async.valueOrNull ?? const <Listing>[]),
       if (!mine)
         Center(
           child: TextButton(
@@ -505,6 +688,25 @@ class ListingSheet extends ConsumerWidget {
         ),
     ]);
   }
+}
+
+/// Up to 4 other listings: same make first, else the same kind of bike.
+List<Widget> _similar(BuildContext context, L10n l, Listing e, List<Listing> all) {
+  final others = all.where((x) => x.id != e.id && !x.blocked).toList()..sort((a, b) => b.sortAt.compareTo(a.sortAt));
+  var pick = e.brand == null ? <Listing>[] : others.where((x) => x.brand == e.brand).take(4).toList();
+  if (pick.isEmpty) pick = others.where((x) => x.type == e.type).take(4).toList();
+  if (pick.isEmpty) return const [];
+  return [
+    YmLbl(l.t('similarAds')),
+    for (var i = 0; i < pick.length; i += 2)
+      IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: ListingCard(e: pick[i])),
+          const SizedBox(width: 10),
+          Expanded(child: i + 1 < pick.length ? ListingCard(e: pick[i + 1]) : const SizedBox()),
+        ]),
+      ),
+  ];
 }
 
 /// Public questions under a listing. The seller (and admins) may remove any

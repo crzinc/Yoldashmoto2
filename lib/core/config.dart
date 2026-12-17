@@ -27,6 +27,8 @@ class AppConfig {
 
   /// Public privacy policy (Google Play requires it in the store listing
   /// and inside the app).
+  /// Public website: listing links shared from the app open there.
+  static const siteUrl = String.fromEnvironment('SITE_URL', defaultValue: 'https://yoldashmoto-teal.vercel.app');
   static const privacyUrl = String.fromEnvironment('PRIVACY_URL', defaultValue: 'https://crzinc.github.io/Yoldashmoto2/privacy.html');
 
   // Monitoring.
