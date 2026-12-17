@@ -51,6 +51,10 @@ class Repo {
       point: p,
       ordersDone: (r['orders_done'] as num?)?.toInt() ?? 0,
       topUntil: _tn(r['top_until']),
+      skills: _strs(r['skills']),
+      brands: _strs(r['brands']),
+      priceFrom: (r['price_from'] as num?)?.toInt(),
+      yearsExp: (r['years_exp'] as num?)?.toInt(),
     );
   }
 
@@ -101,6 +105,10 @@ class Repo {
       hours: r['hours'] as String?,
       point: p,
       topUntil: _tn(r['top_until']),
+      etaMin: (r['eta_min'] as num?)?.toInt(),
+      priceFrom: (r['price_from'] as num?)?.toInt(),
+      maxBikes: (r['max_bikes'] as num?)?.toInt(),
+      priceKm: (r['price_km'] as num?)?.toDouble(),
     );
   }
 
@@ -351,6 +359,10 @@ class Repo {
         online: r['online'] == true,
         radiusKm: _d(r['radius_km'], 10),
         topUntil: _tn(r['top_until']),
+        skills: _strs(r['skills']),
+        brands: _strs(r['brands']),
+        priceFrom: (r['price_from'] as num?)?.toInt(),
+        yearsExp: (r['years_exp'] as num?)?.toInt(),
       );
 
   static MechProfile? _demoMech;
@@ -379,9 +391,17 @@ class Repo {
     String? note,
     String? photoUrl,
     LatLng? addr,
+    List<String> skills = const [],
+    List<String> brands = const [],
+    int? priceFrom,
+    int? yearsExp,
   }) async {
     if (!hasSupabase) {
       _demoMech = MechProfile(
+          skills: skills,
+          brands: brands,
+          priceFrom: priceFrom,
+          yearsExp: yearsExp,
           photoUrl: photoUrl,
           addr: addr,
           id: id ?? 'me',
@@ -409,6 +429,10 @@ class Repo {
         'phone': phone,
         'note': note,
         'photo_url': photoUrl,
+        'skills': skills,
+        'brands': brands,
+        'price_from': priceFrom,
+        'years_exp': yearsExp,
         // Mobile-only mechanics have no fixed address.
         if (addr != null || kind == 'mobile') 'addr_lat': addr?.latitude,
         if (addr != null || kind == 'mobile') 'addr_lng': addr?.longitude,
@@ -433,6 +457,7 @@ class Repo {
       final m = _demoMech;
       if (m != null) {
         _demoMech = MechProfile(
+            skills: m.skills, brands: m.brands, priceFrom: m.priceFrom, yearsExp: m.yearsExp,
             id: m.id,
             status: m.status,
             kind: m.kind,
@@ -548,6 +573,10 @@ class Repo {
     String? phone,
     bool available = true,
     LatLng? at,
+    int? etaMin,
+    int? priceFrom,
+    double? priceKm,
+    int? maxBikes,
   }) async {
     if (!hasSupabase) {
       _demoTow = TowInfo(
@@ -563,7 +592,11 @@ class Repo {
           truckType: truckType,
           hours: hours,
           point: at,
-          topUntil: _demoTow?.topUntil);
+          topUntil: _demoTow?.topUntil,
+          etaMin: etaMin,
+          priceFrom: priceFrom,
+          priceKm: priceKm,
+          maxBikes: maxBikes);
       return true;
     }
     final uid = myUid;
@@ -578,6 +611,10 @@ class Repo {
         'hours': hours,
         'phone': phone,
         'available_now': available,
+        'eta_min': etaMin,
+        'price_from': priceFrom,
+        'price_km': priceKm,
+        'max_bikes': maxBikes,
         if (at != null) 'cur_lat': at.latitude,
         if (at != null) 'cur_lng': at.longitude,
       };
@@ -598,6 +635,7 @@ class Repo {
       final t = _demoTow;
       if (t != null) {
         _demoTow = TowInfo(
+            etaMin: t.etaMin, priceFrom: t.priceFrom, priceKm: t.priceKm, maxBikes: t.maxBikes,
             id: t.id,
             name: t.name,
             distKm: 0,
@@ -761,6 +799,7 @@ class Repo {
         final m = _demoMech;
         if (kind == 'mechanic' && m != null && m.status == 'unpaid') {
           _demoMech = MechProfile(
+              skills: m.skills, brands: m.brands, priceFrom: m.priceFrom, yearsExp: m.yearsExp,
               id: m.id,
               status: 'approved',
               kind: m.kind,
@@ -778,6 +817,7 @@ class Repo {
         final t = _demoTow;
         if (kind == 'tow' && t != null) {
           _demoTow = TowInfo(
+              etaMin: t.etaMin, priceFrom: t.priceFrom, priceKm: t.priceKm, maxBikes: t.maxBikes,
               id: t.id,
               name: t.name,
               distKm: 0,
@@ -803,6 +843,7 @@ class Repo {
         final m = _demoMech, t = _demoTow;
         if (m != null && m.id == target) {
           _demoMech = MechProfile(
+              skills: m.skills, brands: m.brands, priceFrom: m.priceFrom, yearsExp: m.yearsExp,
               id: m.id,
               status: m.status,
               kind: m.kind,
@@ -819,6 +860,7 @@ class Repo {
               topUntil: plus(m.topUntil, 7));
         } else if (t != null && t.id == target) {
           _demoTow = TowInfo(
+              etaMin: t.etaMin, priceFrom: t.priceFrom, priceKm: t.priceKm, maxBikes: t.maxBikes,
               id: t.id,
               name: t.name,
               distKm: 0,

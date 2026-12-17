@@ -153,6 +153,10 @@ class MechanicInfo {
   final LatLng? point;
   final int ordersDone;
   final DateTime? topUntil;
+
+  /// What they fix (mechSkills) and which makes they know best.
+  final List<String> skills, brands;
+  final int? priceFrom, yearsExp;
   const MechanicInfo({
     required this.id,
     required this.name,
@@ -172,6 +176,10 @@ class MechanicInfo {
     this.point,
     this.ordersDone = 0,
     this.topUntil,
+    this.skills = const [],
+    this.brands = const [],
+    this.priceFrom,
+    this.yearsExp,
   });
 
   /// Paid "TOP": first in the directory, with a badge.
@@ -190,6 +198,8 @@ class MechProfile {
   final bool online;
   final double radiusKm;
   final DateTime? topUntil;
+  final List<String> skills, brands;
+  final int? priceFrom, yearsExp;
   const MechProfile({
     required this.id,
     required this.status,
@@ -206,6 +216,10 @@ class MechProfile {
     this.online = false,
     this.radiusKm = 10,
     this.topUntil,
+    this.skills = const [],
+    this.brands = const [],
+    this.priceFrom,
+    this.yearsExp,
   });
   bool get approved => status == 'approved';
   bool get top => topUntil != null && topUntil!.isAfter(DateTime.now());
@@ -220,6 +234,10 @@ class TowInfo {
   final String? phone, area, truckType, hours;
   final LatLng? point;
   final DateTime? topUntil;
+
+  /// Typical arrival (minutes), starting price (₼), price per km, bikes per trip.
+  final int? etaMin, priceFrom, maxBikes;
+  final double? priceKm;
   const TowInfo({
     required this.id,
     required this.name,
@@ -236,6 +254,10 @@ class TowInfo {
     this.hours,
     this.point,
     this.topUntil,
+    this.etaMin,
+    this.priceFrom,
+    this.maxBikes,
+    this.priceKm,
   });
 
   bool get top => topUntil != null && topUntil!.isAfter(DateTime.now());

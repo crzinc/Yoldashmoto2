@@ -17,9 +17,62 @@ import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show PageTopCard, SubscriptionTile;
+import 'moto_picker.dart' show pickMotoBrand;
+
+/// What a mechanic can fix (mechanic_profiles.skills).
+const mechSkills = [
+  'engine', 'fuel', 'electrics', 'chain', 'brakes', 'tires',
+  'suspension', 'battery', 'diagnostics', 'service', 'tuning', 'body',
+];
+
+IconData skillIcon(String s) => switch (s) {
+      'engine' => Icons.settings_rounded,
+      'fuel' => Icons.local_gas_station_rounded,
+      'electrics' => Icons.electrical_services_rounded,
+      'chain' => Icons.link_rounded,
+      'brakes' => Icons.do_not_step_rounded,
+      'tires' => Icons.trip_origin_rounded,
+      'suspension' => Icons.height_rounded,
+      'battery' => Icons.battery_charging_full_rounded,
+      'diagnostics' => Icons.monitor_heart_rounded,
+      'service' => Icons.oil_barrel_rounded,
+      'tuning' => Icons.speed_rounded,
+      _ => Icons.format_paint_rounded,
+    };
+
+/// Grid of small square tiles (4 per row).
+Widget skillGrid(L10n l, {required bool Function(String) selected, required ValueChanged<String> onTap, Map<String, int>? counts}) =>
+    GridView.count(
+      crossAxisCount: 4,
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      childAspectRatio: counts == null ? 1.05 : .95,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      children: [
+        for (final k in mechSkills)
+          YmBigTile(
+            square: true,
+            icon: skillIcon(k),
+            label: l.t('sk_$k'),
+            sub: counts == null ? null : '${counts[k] ?? 0}',
+            selected: selected(k),
+            onTap: () => onTap(k),
+          ),
+      ],
+    );
 
 /// Engine filter on the Masters tab (set from SOS sheets): petrol | electric.
 final servicesFilterProvider = StateProvider<String?>((_) => null);
+
+/// Whole number typed in a form field, if it is within [min]..[max].
+int? _int(TextEditingController c, int min, int max) {
+  final v = int.tryParse(c.text.trim());
+  return v == null || v < min || v > max ? null : v;
+}
+
+String fmtNum(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
 
 Future<void> _copyPhone(BuildContext context, L10n l, String? phone) async {
   if (phone == null) return;
@@ -61,8 +114,11 @@ class _MastersScreenState extends ConsumerState<MastersScreen> {
   /// garage | mobile | null (both).
   String? kind;
 
-  /// near | rating
+  /// near | rating | cheap
   String sort = 'near';
+
+  /// What needs fixing (one of mechSkills).
+  String? skill;
 
   @override
   Widget build(BuildContext context) {
@@ -75,14 +131,24 @@ class _MastersScreenState extends ConsumerState<MastersScreen> {
     bool kindOk(MechanicInfo m) => kind == null || m.kind == 'both' || m.kind == kind;
     final shown = [
       for (final m in all)
-        if (servesEngine(m.services, filter) && kindOk(m) &&
-            (needle.isEmpty || '${m.name} ${m.area ?? ''} ${m.note ?? ''}'.toLowerCase().contains(needle)))
+        if (servesEngine(m.services, filter) && kindOk(m) && (skill == null || m.skills.contains(skill)) &&
+            (needle.isEmpty || '${m.name} ${m.area ?? ''} ${m.note ?? ''} ${m.brands.join(' ')} ${[for (final k in m.skills) l.t('sk_$k')].join(' ')}'.toLowerCase().contains(needle)))
           m
     ]..sort((a, b) => a.top != b.top
         ? (a.top ? -1 : 1)
-        : sort == 'rating'
-            ? b.rating.compareTo(a.rating)
-            : a.distKm.compareTo(b.distKm));
+        : switch (sort) {
+            'rating' => b.rating.compareTo(a.rating),
+            'cheap' => (a.priceFrom ?? 1 << 30).compareTo(b.priceFrom ?? 1 << 30),
+            _ => a.distKm.compareTo(b.distKm),
+          });
+    final skillCount = <String, int>{};
+    for (final m in all) {
+      if (servesEngine(m.services, filter) && kindOk(m)) {
+        for (final k in m.skills) {
+          skillCount[k] = (skillCount[k] ?? 0) + 1;
+        }
+      }
+    }
     int engineCount(String e) => all.where((m) => servesEngine(m.services, e) && kindOk(m)).length;
     int kindCount(String k) => all.where((m) => servesEngine(m.services, filter) && (m.kind == 'both' || m.kind == k)).length;
     final onCall = mechanicsOnCall(all, engine: filter).length;
@@ -132,10 +198,12 @@ class _MastersScreenState extends ConsumerState<MastersScreen> {
             ),
           ],
         ]),
+        YmLbl(l.t('whatNeeded')),
+        skillGrid(l, counts: skillCount, selected: (k) => skill == k, onTap: (k) => setState(() => skill = skill == k ? null : k)),
         _ResultsBar(
           label: l.n('mastersN', shown.length),
           sort: sort,
-          options: [('near', l.t('sortNear')), ('rating', l.t('sortRating'))],
+          options: [('near', l.t('sortNear')), ('rating', l.t('sortRating')), ('cheap', l.t('sortCheap'))],
           onSort: (v) => setState(() => sort = v),
         ),
         if (async.isLoading && !async.hasValue)
@@ -367,7 +435,12 @@ class MasterCard extends ConsumerWidget {
           if (live) ...[const SizedBox(width: 6), YmStatusPill(l.t('onCallNow'), kind: YmPillKind.free)],
         ]),
         Wrap(spacing: 6, runSpacing: 6, children: [
+          if (m.priceFrom != null) YmTag(l.t('fromPrice').replaceAll('{n}', '${m.priceFrom}')),
+          if (m.yearsExp != null && m.yearsExp! > 0) YmTag(l.t('yearsExpN').replaceAll('{n}', '${m.yearsExp}')),
           ...mechanicTags(l, m),
+          for (final k in m.skills.take(4)) YmTag(l.t('sk_$k')),
+          if (m.skills.length > 4) YmTag('+${m.skills.length - 4}'),
+          if (m.brands.isNotEmpty) YmTag(m.brands.take(3).join(', ') + (m.brands.length > 3 ? '…' : '')),
           if (m.hours?.isNotEmpty == true) YmTag('🕘 ${m.hours}'),
         ]),
         Row(children: [
@@ -433,6 +506,10 @@ class MasterSheet extends ConsumerWidget {
         (l.t('hours'), m.hours),
         (l.t('rating'), '★ ${m.rating.toStringAsFixed(1)}${m.ordersDone > 0 ? ' · ${l.n('ordersDone', m.ordersDone)}' : ''}'),
         (l.t('phone'), fmtPhone(m.phone)),
+        (l.t('skillsLbl'), m.skills.isEmpty ? null : [for (final k in m.skills) l.t('sk_$k')].join(', ')),
+        (l.t('brandLbl'), m.brands.isEmpty ? null : m.brands.join(', ')),
+        (l.t('priceFromLbl'), m.priceFrom == null ? null : '${m.priceFrom} ₼'),
+        (l.t('yearsExpLbl'), m.yearsExp?.toString()),
       ]),
       if (m.note?.isNotEmpty == true) Text(m.note!, style: context.text.bodyLarge),
       Wrap(spacing: 8, runSpacing: 8, children: [
@@ -530,7 +607,7 @@ class TowScreen extends ConsumerStatefulWidget {
 class _TowScreenState extends ConsumerState<TowScreen> {
   bool freeOnly = false;
 
-  /// near | rating
+  /// near | cheap | fast | rating
   String sort = 'near';
 
   @override
@@ -541,9 +618,12 @@ class _TowScreenState extends ConsumerState<TowScreen> {
     final all = async.valueOrNull ?? const <TowInfo>[];
     final list = [for (final t in all) if (!freeOnly || t.availableNow) t]..sort((a, b) => a.top != b.top
         ? (a.top ? -1 : 1)
-        : sort == 'rating'
-            ? b.rating.compareTo(a.rating)
-            : a.distKm.compareTo(b.distKm));
+        : switch (sort) {
+            'rating' => b.rating.compareTo(a.rating),
+            'cheap' => (a.priceFrom ?? 1 << 30).compareTo(b.priceFrom ?? 1 << 30),
+            'fast' => (a.etaMin ?? 1 << 30).compareTo(b.etaMin ?? 1 << 30),
+            _ => a.distKm.compareTo(b.distKm),
+          });
     // Nearest free truck with a phone: one tap to call when stuck.
     final nearest = ([for (final t in all) if (t.availableNow && t.phone != null && t.point != null) t]
           ..sort((a, b) => a.distKm.compareTo(b.distKm)))
@@ -580,7 +660,7 @@ class _TowScreenState extends ConsumerState<TowScreen> {
         _ResultsBar(
           label: l.n('towsN', list.length),
           sort: sort,
-          options: [('near', l.t('sortNear')), ('rating', l.t('sortRating'))],
+          options: [('near', l.t('sortNear')), ('cheap', l.t('sortCheap')), ('fast', l.t('sortFast')), ('rating', l.t('sortRating'))],
           onSort: (v) => setState(() => sort = v),
         ),
         if (async.isLoading && !async.hasValue)
@@ -694,6 +774,27 @@ class TowCard extends ConsumerWidget {
           const SizedBox(width: 6),
           YmStatusPill(t.availableNow ? l.t('availableNow') : l.t('busy'), kind: t.availableNow ? YmPillKind.free : YmPillKind.busy),
         ]),
+        if (t.priceFrom != null || t.priceKm != null || t.etaMin != null)
+          Row(children: [
+            for (final (n, (v, cap)) in [
+              if (t.priceFrom != null) ('${t.priceFrom} ₼', l.t('startPrice')),
+              if (t.priceKm != null) ('${fmtNum(t.priceKm!)} ₼', l.t('perKm')),
+              if (t.etaMin != null) ('~${t.etaMin} ${l.t('minShort')}', l.t('etaShort')),
+              if (t.maxBikes != null && t.maxBikes! > 1) ('${t.maxBikes}', l.t('bikesShort')),
+            ].indexed) ...[
+              if (n > 0) const SizedBox(width: 6),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(10)),
+                  child: Column(children: [
+                    FittedBox(fit: BoxFit.scaleDown, child: Text(v, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                    Text(cap, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.muted)),
+                  ]),
+                ),
+              ),
+            ],
+          ]),
         if (t.priceLines.isNotEmpty)
           Wrap(spacing: 6, runSpacing: 6, children: [
             for (final line in t.priceLines.take(3))
@@ -749,6 +850,10 @@ class TowSheet extends ConsumerWidget {
         (l.t('area'), t.area),
         (l.t('hours'), t.hours),
         (l.t('distance'), t.point == null ? null : fmtKm(t.distKm)),
+        (l.t('priceFromLbl'), t.priceFrom == null ? null : '${t.priceFrom} ₼'),
+        (l.t('priceKmLbl'), t.priceKm == null ? null : '${fmtNum(t.priceKm!)} ₼'),
+        (l.t('etaLbl'), t.etaMin == null ? null : '~${t.etaMin}'),
+        (l.t('maxBikesLbl'), t.maxBikes?.toString()),
       ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('phone')),
@@ -841,6 +946,8 @@ class _TowFormState extends ConsumerState<TowForm> {
   final phone = TextEditingController();
   final area = TextEditingController();
   final hours = TextEditingController();
+  final eta = TextEditingController(), priceFrom = TextEditingController();
+  final priceKm = TextEditingController(), maxBikes = TextEditingController();
   final List<TextEditingController> prices = [];
   String truck = 'platform';
   bool free = true;
@@ -850,7 +957,7 @@ class _TowFormState extends ConsumerState<TowForm> {
 
   @override
   void dispose() {
-    for (final c in [name, phone, area, hours, ...prices]) {
+    for (final c in [name, phone, area, hours, eta, priceFrom, priceKm, maxBikes, ...prices]) {
       c.dispose();
     }
     super.dispose();
@@ -872,6 +979,10 @@ class _TowFormState extends ConsumerState<TowForm> {
     hours.text = t.hours ?? '';
     truck = t.truckType ?? 'platform';
     free = t.availableNow;
+    eta.text = t.etaMin?.toString() ?? '';
+    priceFrom.text = t.priceFrom?.toString() ?? '';
+    priceKm.text = t.priceKm == null ? '' : fmtNum(t.priceKm!);
+    maxBikes.text = t.maxBikes?.toString() ?? '';
     prices.addAll(t.priceLines.map((e) => TextEditingController(text: e)));
     if (prices.isEmpty) prices.add(TextEditingController());
   }
@@ -896,6 +1007,13 @@ class _TowFormState extends ConsumerState<TowForm> {
       phone: normalizePhone(phone.text),
       available: free,
       at: place,
+      etaMin: _int(eta, 1, 600),
+      priceFrom: _int(priceFrom, 0, 100000),
+      priceKm: (() {
+        final v = double.tryParse(priceKm.text.trim().replaceAll(',', '.'));
+        return v == null || v < 0 || v > 1000 ? null : v;
+      })(),
+      maxBikes: _int(maxBikes, 1, 20),
     );
     if (!mounted) return;
     setState(() => saving = false);
@@ -954,6 +1072,16 @@ class _TowFormState extends ConsumerState<TowForm> {
       ]),
       YmField(label: l.t('workArea'), hint: l.t('workAreaHint'), ctrl: area, maxLength: 50),
       YmLocationField(label: l.t('towBase'), value: place, onChanged: (v) => setState(() => place = v)),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: YmField(label: l.t('priceFromLbl'), hint: '25', ctrl: priceFrom, keyboard: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 6)),
+        const SizedBox(width: 8),
+        Expanded(child: YmField(label: l.t('priceKmLbl'), hint: '1', ctrl: priceKm, keyboard: const TextInputType.numberWithOptions(decimal: true), maxLength: 6)),
+      ]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: YmField(label: l.t('etaLbl'), hint: '20', ctrl: eta, keyboard: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 3)),
+        const SizedBox(width: 8),
+        Expanded(child: YmField(label: l.t('maxBikesLbl'), hint: '1', ctrl: maxBikes, keyboard: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 2)),
+      ]),
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         YmLbl(l.t('pricesAny')),
         const SizedBox(height: 6),
@@ -1017,6 +1145,9 @@ class _MasterFormState extends ConsumerState<MasterForm> {
   final area = TextEditingController();
   final hours = TextEditingController();
   final note = TextEditingController();
+  final priceFrom = TextEditingController(), yearsExp = TextEditingController();
+  final Set<String> skills = {};
+  final List<String> brands = [];
   final Set<String> sel = {};
   String kind = 'garage';
   LatLng? place;
@@ -1027,7 +1158,7 @@ class _MasterFormState extends ConsumerState<MasterForm> {
 
   @override
   void dispose() {
-    for (final c in [name, phone, area, hours, note]) {
+    for (final c in [name, phone, area, hours, note, priceFrom, yearsExp]) {
       c.dispose();
     }
     super.dispose();
@@ -1050,6 +1181,10 @@ class _MasterFormState extends ConsumerState<MasterForm> {
     area.text = mp.area ?? '';
     hours.text = mp.hours ?? '';
     note.text = mp.note ?? '';
+    priceFrom.text = mp.priceFrom?.toString() ?? '';
+    yearsExp.text = mp.yearsExp?.toString() ?? '';
+    skills.addAll(mp.skills.where(mechSkills.contains));
+    brands.addAll(mp.brands);
     // Pages from before engine types keep serving both until edited.
     sel.addAll(servedEngines(mp.services));
   }
@@ -1084,6 +1219,10 @@ class _MasterFormState extends ConsumerState<MasterForm> {
       note: note.text.trim(),
       photoUrl: photo,
       addr: kind == 'mobile' ? null : place,
+      skills: mechSkills.where(skills.contains).toList(),
+      brands: brands,
+      priceFrom: _int(priceFrom, 0, 100000),
+      yearsExp: _int(yearsExp, 0, 70),
     );
     if (!mounted) return;
     setState(() => saving = false);
@@ -1159,6 +1298,34 @@ class _MasterFormState extends ConsumerState<MasterForm> {
           subtitle: (e) => l.t('engMechSub_$e'),
           onTap: (e) => setState(() => sel.contains(e) ? sel.remove(e) : sel.add(e)),
         ),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        YmLbl(l.t('skillsLbl')),
+        const SizedBox(height: 6),
+        skillGrid(l, selected: skills.contains, onTap: (k) => setState(() => skills.contains(k) ? skills.remove(k) : skills.add(k))),
+      ]),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        YmLbl(l.t('brandsLbl')),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final b in brands)
+            InputChip(label: Text(b), onDeleted: () => setState(() => brands.remove(b))),
+          if (brands.length < 20)
+            ActionChip(
+              label: Text(l.t('addBrand')),
+              onPressed: () async {
+                final r = await pickMotoBrand(context, allowOther: true);
+                final v = r?.value?.trim();
+                if (v == null || v.isEmpty || brands.contains(v) || !mounted) return;
+                setState(() => brands.add(v.length > 30 ? v.substring(0, 30) : v));
+              },
+            ),
+        ]),
+      ]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: YmField(label: l.t('priceFromLbl'), hint: '15', ctrl: priceFrom, keyboard: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 6)),
+        const SizedBox(width: 8),
+        Expanded(child: YmField(label: l.t('yearsExpLbl'), hint: '5', ctrl: yearsExp, keyboard: TextInputType.number, formatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 2)),
       ]),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('mechKind')),
