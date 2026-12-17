@@ -99,19 +99,52 @@ class _MarketState extends ConsumerState<MarketScreen> {
   String q = '';
   bool favOnly = false;
 
-  /// Make and model filters (null = all).
+  /// Make and model (null = all).
   String? brandF, modelF;
 
-  /// Price, mileage, city, condition and photo filters.
-  ListingFilters more = const ListingFilters();
+  /// Year, price and mileage limits, typed in the form.
+  final yearFrom = TextEditingController(), yearTo = TextEditingController();
+  final priceFrom = TextEditingController(), priceTo = TextEditingController();
+  final kmTo = TextEditingController();
+  String? city, cond;
+  bool photoOnly = false;
+  bool moreOpen = false;
+
+  /// "Show N listings" scrolls here.
+  final _results = GlobalKey();
+
+  /// Electro Garage section instead of riders' listings.
+  late bool shop = widget.shop;
+
+  @override
+  void dispose() {
+    for (final c in [yearFrom, yearTo, priceFrom, priceTo, kmTo]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int? _num(TextEditingController c) {
+    final v = int.tryParse(c.text.trim());
+    return v == null || v <= 0 ? null : v;
+  }
+
+  bool get _filtered =>
+      type != 'all' || engine != 'all' || favOnly || brandF != null || city != null || cond != null || photoOnly ||
+      [yearFrom, yearTo, priceFrom, priceTo, kmTo].any((c) => c.text.trim().isNotEmpty);
+
+  void _resetAll() => setState(() {
+        type = 'all';
+        engine = 'all';
+        favOnly = false;
+        brandF = modelF = city = cond = null;
+        photoOnly = false;
+        for (final c in [yearFrom, yearTo, priceFrom, priceTo, kmTo]) {
+          c.clear();
+        }
+      });
 
   Future<void> _pickBrandFilter(List<Listing> all) async {
-    if (brandF != null) {
-      return setState(() {
-        brandF = null;
-        modelF = null;
-      });
-    }
     final counts = <String, int>{};
     for (final e in all) {
       if (e.brand != null) counts[e.brand!] = (counts[e.brand!] ?? 0) + 1;
@@ -120,80 +153,26 @@ class _MarketState extends ConsumerState<MarketScreen> {
     final r = await pickMotoBrand(context, counts: counts, allowOther: false);
     if (r?.value == null || !mounted) return;
     setState(() {
-      brandF = r!.value;
-      modelF = null;
+      if (r!.value != brandF) modelF = null;
+      brandF = r.value;
     });
   }
 
   Future<void> _pickModelFilter(List<Listing> all) async {
-    if (modelF != null) return setState(() => modelF = null);
+    if (brandF == null) return _pickBrandFilter(all);
     final counts = <String, int>{};
     for (final e in all) {
       if (e.brand == brandF && e.model != null) counts[e.model!] = (counts[e.model!] ?? 0) + 1;
     }
     final catalog = ref.read(motoCatalogProvider).valueOrNull ?? const <MotoBrand>[];
     final known = catalog.where((b) => b.name == brandF).firstOrNull;
-    final models = {...?known?.models, ...counts.keys}.toList();
+    final models = {...?known?.models, ...counts.keys}.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (models.isEmpty) return;
-    final brand = MotoBrand(id: brandF!, name: brandF!, models: models);
-    final r = await pickMotoModel(context, brand, counts: counts, allowOther: false);
+    final r = await pickMotoModel(context, MotoBrand(id: brandF!, name: brandF!, models: models),
+        counts: counts, allowOther: false);
     if (r?.value == null || !mounted) return;
     setState(() => modelF = r!.value);
-  }
-
-  Future<void> _pickMore(List<Listing> all) async {
-    final cities = all.map((e) => e.city).where((c) => c.trim().isNotEmpty).toSet().toList()..sort();
-    final r = await showYmSheet<ListingFilters>(context, _FiltersSheet(initial: more, cities: cities));
-    if (r != null && mounted) setState(() => more = r);
-  }
-
-  void _resetAll() => setState(() {
-        type = 'all';
-        engine = 'all';
-        favOnly = false;
-        brandF = modelF = null;
-        yearFrom = yearTo = null;
-        more = const ListingFilters();
-      });
-
-  /// Electro Garage section instead of riders' listings.
-  late bool shop = widget.shop;
-
-  /// Year of manufacture range (null = no limit).
-  int? yearFrom, yearTo;
-
-  Future<void> _pickYears() async {
-    final l = ref.read(l10nProvider);
-    final from = TextEditingController(text: yearFrom?.toString() ?? '');
-    final to = TextEditingController(text: yearTo?.toString() ?? '');
-    final digits = [FilteringTextInputFormatter.digitsOnly];
-    final res = await showDialog<(int?, int?)>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(l.t('yearMade')),
-        content: Row(children: [
-          Expanded(child: YmField(label: l.t('yearFrom'), hint: '$minListingYear', ctrl: from, keyboard: TextInputType.number, formatters: digits, maxLength: 4)),
-          const SizedBox(width: 10),
-          Expanded(child: YmField(label: l.t('yearTo'), hint: '${maxListingYear()}', ctrl: to, keyboard: TextInputType.number, formatters: digits, maxLength: 4)),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, (null, null)), child: Text(l.t('reset'))),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, (int.tryParse(from.text), int.tryParse(to.text))),
-              child: Text(l.t('apply'))),
-        ],
-      ),
-    );
-    from.dispose();
-    to.dispose();
-    if (res == null || !mounted) return;
-    int? clamp(int? y) => y?.clamp(minListingYear, maxListingYear());
-    var (a, b) = (clamp(res.$1), clamp(res.$2));
-    if (a != null && b != null && a > b) (a, b) = (b, a);
-    setState(() {
-      yearFrom = a;
-      yearTo = b;
-    });
   }
 
   @override
@@ -203,23 +182,35 @@ class _MarketState extends ConsumerState<MarketScreen> {
     final async = ref.watch(listingsProvider);
     final favs = ref.watch(favoritesProvider);
     final everything = async.valueOrNull ?? const <Listing>[];
-    final filtered = type != 'all' || engine != 'all' || favOnly || brandF != null ||
-        yearFrom != null || yearTo != null || more.active > 0;
-    var list = [...everything];
-    if (brandF != null) list = list.where((e) => e.brand == brandF).toList();
-    if (modelF != null) list = list.where((e) => e.model == modelF).toList();
-    list = list.where(more.matches).toList();
-    if (type != 'all') list = list.where((e) => e.type == type).toList();
-    if (engine != 'all') list = list.where((e) => e.engine == engine).toList();
-    if (q.isNotEmpty) {
-      final needle = q.toLowerCase();
-      list = list
-          .where((e) => '${e.title} ${e.brand ?? ''} ${e.model ?? ''}'.toLowerCase().contains(needle))
-          .toList();
+
+    var (y1, y2) = (_num(yearFrom), _num(yearTo));
+    if (y1 != null && y2 != null && y1 > y2) (y1, y2) = (y2, y1);
+    var (p1, p2) = (_num(priceFrom), _num(priceTo));
+    if (p1 != null && p2 != null && p1 > p2) (p1, p2) = (p2, p1);
+    final km = _num(kmTo);
+    final needle = q.toLowerCase();
+
+    // Everything but the type, so each type tile can show its own count.
+    bool base(Listing e) =>
+        (engine == 'all' || e.engine == engine) &&
+        (brandF == null || e.brand == brandF) &&
+        (modelF == null || e.model == modelF) &&
+        (y1 == null || e.year >= y1) &&
+        (y2 == null || e.year <= y2) &&
+        (p1 == null || e.priceAzn >= p1) &&
+        (p2 == null || e.priceAzn <= p2) &&
+        (km == null || e.mileage <= km) &&
+        (city == null || e.city == city) &&
+        (cond == null || e.condition == cond) &&
+        (!photoOnly || e.photos.isNotEmpty) &&
+        (!favOnly || favs.contains(e.id)) &&
+        (needle.isEmpty || '${e.title} ${e.brand ?? ''} ${e.model ?? ''}'.toLowerCase().contains(needle));
+    final pool = everything.where(base).toList();
+    final typeCount = <String, int>{};
+    for (final e in pool) {
+      typeCount[e.type] = (typeCount[e.type] ?? 0) + 1;
     }
-    if (favOnly) list = list.where((e) => favs.contains(e.id)).toList();
-    if (yearFrom != null) list = list.where((e) => e.year >= yearFrom!).toList();
-    if (yearTo != null) list = list.where((e) => e.year <= yearTo!).toList();
+    final list = type == 'all' ? pool : pool.where((e) => e.type == type).toList();
     list.sort((a, b) => switch (sort) {
           'cheap' => a.priceAzn.compareTo(b.priceAzn),
           'exp' => b.priceAzn.compareTo(a.priceAzn),
@@ -230,12 +221,105 @@ class _MarketState extends ConsumerState<MarketScreen> {
                   ? (a.boosted ? -1 : 1)
                   : b.sortAt.compareTo(a.sortAt),
         });
+    final cities = everything.map((e) => e.city).where((c) => c.trim().isNotEmpty).toSet().toList()..sort();
 
     final segment = Padding(
       padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
       child: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)),
     );
     if (shop) return EgShopView(segment: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)));
+
+    final digits = [FilteringTextInputFormatter.digitsOnly];
+    Widget numField(TextEditingController c, String hint, {int max = 7}) => TextField(
+          controller: c,
+          keyboardType: TextInputType.number,
+          inputFormatters: digits,
+          maxLength: max,
+          onChanged: (_) => setState(() {}),
+          style: const TextStyle(fontSize: 15),
+          decoration: InputDecoration(hintText: hint, counterText: ''),
+        );
+    Widget pair(String label, Widget a, Widget b) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(label),
+          const SizedBox(height: 6),
+          Row(children: [Expanded(child: a), const SizedBox(width: 8), Expanded(child: b)]),
+        ]);
+    Widget select(String label, String? value, String allLabel, List<(String, String)> items, ValueChanged<String?> onChanged) =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(label),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<String?>(
+            value: value,
+            isExpanded: true,
+            borderRadius: BorderRadius.circular(12),
+            dropdownColor: p.surface,
+            style: TextStyle(fontSize: 15, color: p.ink, fontFamily: YmFonts.body),
+            items: [
+              DropdownMenuItem<String?>(value: null, child: Text(allLabel)),
+              for (final (v, t) in items) DropdownMenuItem<String?>(value: v, child: Text(t)),
+            ],
+            onChanged: onChanged,
+          ),
+        ]);
+
+    final form = YmCard(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: MotoPickField(
+            label: l.t('brandLbl'),
+            value: brandF,
+            placeholder: l.t('allBrands'),
+            onTap: () => _pickBrandFilter(everything),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: MotoPickField(
+            label: l.t('modelLbl'),
+            value: modelF,
+            placeholder: l.t('allBrands'),
+            onTap: () => _pickModelFilter(everything),
+          ),
+        ),
+      ]),
+      pair(l.t('yearMade'), numField(yearFrom, l.t('fromLbl'), max: 4), numField(yearTo, l.t('toLbl'), max: 4)),
+      pair(l.t('priceLbl'), numField(priceFrom, l.t('fromLbl')), numField(priceTo, l.t('toLbl'))),
+      InkWell(
+        onTap: () => setState(() => moreOpen = !moreOpen),
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(children: [
+            Icon(Icons.tune_rounded, size: 18, color: p.muted),
+            const SizedBox(width: 8),
+            Expanded(child: Text(l.t('moreFiltersLbl'), style: TextStyle(fontSize: 14, color: p.muted))),
+            Icon(moreOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: p.muted),
+          ]),
+        ),
+      ),
+      if (moreOpen) ...[
+        select(l.t('city'), city, l.t('allCities'), [for (final c in cities) (c, c)], (v) => setState(() => city = v)),
+        select(l.t('conditionLbl'), cond, l.t('anyCondition'), [('new', l.t('cond_new')), ('used', l.t('cond_used'))],
+            (v) => setState(() => cond = v)),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          YmLbl(l.t('kmTo')),
+          const SizedBox(height: 6),
+          numField(kmTo, '∞'),
+        ]),
+        YmSwitchRow(title: l.t('withPhoto'), value: photoOnly, onChanged: (v) => setState(() => photoOnly = v)),
+      ],
+      Row(children: [
+        if (_filtered) YmBtn(l.t('reset'), kind: YmBtnKind.ghost, onTap: _resetAll),
+        if (_filtered) const SizedBox(width: 8),
+        Expanded(
+          child: YmBtn(l.t('showAds').replaceAll('{n}', '${list.length}'), block: true, kind: YmBtnKind.accent, onTap: () {
+            FocusScope.of(context).unfocus();
+            final c = _results.currentContext;
+            if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+          }),
+        ),
+      ]),
+    ]);
 
     return YmPage(
       title: l.t('marketTitle'),
@@ -246,81 +330,61 @@ class _MarketState extends ConsumerState<MarketScreen> {
         const SizedBox(height: 14),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
-          child: Row(children: [
-            Expanded(
-              child: TextField(
-                onChanged: (v) => setState(() => q = v.trim()),
-                style: const TextStyle(fontSize: 15),
-                decoration: InputDecoration(hintText: l.t('searchModel')),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(12), border: Border.all(color: p.line)),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: sort,
-                  borderRadius: BorderRadius.circular(12),
-                  dropdownColor: p.surface,
-                  style: TextStyle(fontSize: 15, color: p.ink, fontFamily: YmFonts.body),
-                  items: [for (final s in ['new', 'cheap', 'exp']) DropdownMenuItem(value: s, child: Text(l.t('sort_$s')))],
-                  onChanged: (v) => setState(() => sort = v ?? 'new'),
-                ),
-              ),
-            ),
-          ]),
+          child: TextField(
+            onChanged: (v) => setState(() => q = v.trim()),
+            style: const TextStyle(fontSize: 15),
+            decoration: InputDecoration(hintText: l.t('searchModel'), prefixIcon: const Icon(Icons.search_rounded)),
+          ),
         ),
-        const SizedBox(height: 14),
-        YmChipBar(chips: [
-          YmChip(label: l.t('all'), selected: type == 'all' && !favOnly, onTap: () => setState(() {
-                type = 'all';
-                favOnly = false;
-              })),
-          for (final t in listingTypes) YmChip(label: l.t('lt_$t'), selected: type == t, onTap: () => setState(() => type = t)),
-          YmChip(label: '❤️ ${l.t('favorites')}', selected: favOnly, onTap: () => setState(() => favOnly = !favOnly)),
-        ]),
-        const SizedBox(height: 8),
-        YmChipBar(chips: [
-          YmChip(
-            label: brandF == null ? '🏍️ ${l.t('brandLbl')}' : '🏍️ $brandF  ✕',
-            selected: brandF != null,
-            onTap: () => _pickBrandFilter(everything),
-          ),
-          if (brandF != null)
-            YmChip(
-              label: modelF == null ? '🔧 ${l.t('modelLbl')}' : '🔧 $modelF  ✕',
-              selected: modelF != null,
-              onTap: () => _pickModelFilter(everything),
-            ),
-          YmChip(
-            label: more.active == 0 ? '⚙️ ${l.t('filtersLbl')}' : '⚙️ ${l.t('filtersLbl')} · ${more.active}',
-            selected: more.active > 0,
-            onTap: () => _pickMore(everything),
-          ),
-          YmChip(
-            label: yearFrom == null && yearTo == null
-                ? '📅 ${l.t('yearMade')}'
-                : '📅 ${yearFrom ?? minListingYear}–${yearTo ?? maxListingYear()}',
-            selected: yearFrom != null || yearTo != null,
-            onTap: _pickYears,
-          ),
-          for (final g in engineTypes)
-            YmChip(
-              label: l.t('eng_$g'),
-              selected: engine == g,
-              onTap: () => setState(() => engine = engine == g ? 'all' : g),
-            ),
-          if (filtered)
-            YmChip(label: '✕ ${l.t('resetFilters')}', selected: false, onTap: _resetAll),
-        ]),
       ]),
       children: [
-        Text.rich(TextSpan(children: [
-          WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk)),
-          TextSpan(text: '  ${l.t('checkedNote')}'),
-        ]), style: TextStyle(fontSize: 13, color: p.muted)),
-        YmLbl(l.t('adsCount').replaceAll('{n}', '${list.length}')),
+        Row(children: [
+          for (final (i, t) in listingTypes.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: _BigTile(
+                icon: switch (t) { 'moped' => Icons.moped_rounded, 'scooter' => Icons.electric_scooter_rounded, _ => Icons.two_wheeler_rounded },
+                label: l.t('lt_$t'),
+                sub: l.t('adsCount').replaceAll('{n}', '${typeCount[t] ?? 0}'),
+                selected: type == t,
+                square: true,
+                onTap: () => setState(() => type = type == t ? 'all' : t),
+              ),
+            ),
+          ],
+        ]),
+        Row(children: [
+          for (final (i, g) in engineTypes.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: _BigTile(
+                icon: g == 'electric' ? Icons.bolt_rounded : Icons.local_gas_station_rounded,
+                label: l.t(g == 'electric' ? 'tileElectric' : 'tilePetrol'),
+                selected: engine == g,
+                onTap: () => setState(() => engine = engine == g ? 'all' : g),
+              ),
+            ),
+          ],
+        ]),
+        form,
+        Row(key: _results, children: [
+          Expanded(child: YmLbl(l.t('adsCount').replaceAll('{n}', '${list.length}'))),
+          IconButton(
+            tooltip: l.t('favorites'),
+            onPressed: () => setState(() => favOnly = !favOnly),
+            icon: Icon(favOnly ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: favOnly ? p.sos : p.muted),
+          ),
+          DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: sort,
+              borderRadius: BorderRadius.circular(12),
+              dropdownColor: p.surface,
+              style: TextStyle(fontSize: 14, color: p.ink, fontFamily: YmFonts.body),
+              items: [for (final s in ['new', 'cheap', 'exp']) DropdownMenuItem(value: s, child: Text(l.t('sort_$s')))],
+              onChanged: (v) => setState(() => sort = v ?? 'new'),
+            ),
+          ),
+        ]),
         if (async.isLoading && !async.hasValue)
           const Row(children: [Expanded(child: YmSkeleton(height: 230)), SizedBox(width: 10), Expanded(child: YmSkeleton(height: 230))])
         else if (async.hasError && !async.hasValue)
@@ -336,110 +400,49 @@ class _MarketState extends ConsumerState<MarketScreen> {
                 Expanded(child: i + 1 < list.length ? ListingCard(e: list[i + 1]) : const SizedBox()),
               ]),
             ),
+        Text.rich(TextSpan(children: [
+          WidgetSpan(alignment: PlaceholderAlignment.middle, child: YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk)),
+          TextSpan(text: '  ${l.t('checkedNote')}'),
+        ]), style: TextStyle(fontSize: 13, color: p.muted)),
       ],
     );
   }
 }
 
-/// The market's extra filters ("⚙️ Filters" sheet).
-class ListingFilters {
-  final int? priceMin, priceMax, kmMax;
-  final String? city;
-  final String? cond; // new | used
-  final bool photo;
-  const ListingFilters({this.priceMin, this.priceMax, this.kmMax, this.city, this.cond, this.photo = false});
-
-  int get active => [priceMin, priceMax, kmMax, city, cond].where((v) => v != null).length + (photo ? 1 : 0);
-
-  bool matches(Listing e) =>
-      (priceMin == null || e.priceAzn >= priceMin!) &&
-      (priceMax == null || e.priceAzn <= priceMax!) &&
-      (kmMax == null || e.mileage <= kmMax!) &&
-      (city == null || e.city == city) &&
-      (cond == null || e.condition == cond) &&
-      (!photo || e.photos.isNotEmpty);
-}
-
-class _FiltersSheet extends ConsumerStatefulWidget {
-  final ListingFilters initial;
-  final List<String> cities;
-  const _FiltersSheet({required this.initial, required this.cities});
-  @override
-  ConsumerState<_FiltersSheet> createState() => _FiltersSheetState();
-}
-
-class _FiltersSheetState extends ConsumerState<_FiltersSheet> {
-  late final priceMin = TextEditingController(text: widget.initial.priceMin?.toString() ?? '');
-  late final priceMax = TextEditingController(text: widget.initial.priceMax?.toString() ?? '');
-  late final kmMax = TextEditingController(text: widget.initial.kmMax?.toString() ?? '');
-  late String? city = widget.initial.city;
-  late String? cond = widget.initial.cond;
-  late bool photo = widget.initial.photo;
-
-  @override
-  void dispose() {
-    priceMin.dispose();
-    priceMax.dispose();
-    kmMax.dispose();
-    super.dispose();
-  }
-
-  int? _num(TextEditingController c) {
-    final v = int.tryParse(c.text.trim());
-    return v == null || v <= 0 ? null : v;
-  }
+/// Big tap target for the listing type and engine (selected = accent fill).
+class _BigTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? sub;
+  final bool selected, square;
+  final VoidCallback onTap;
+  const _BigTile({required this.icon, required this.label, this.sub, required this.selected, this.square = false, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final l = ref.watch(l10nProvider);
     final p = context.ym;
-    final digits = [FilteringTextInputFormatter.digitsOnly];
-    Widget select(String? value, String allLabel, List<(String, String)> items, ValueChanged<String?> onChanged) =>
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(color: p.soft, borderRadius: BorderRadius.circular(12), border: Border.all(color: p.line)),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String?>(
-              value: value,
-              isExpanded: true,
-              borderRadius: BorderRadius.circular(12),
-              dropdownColor: p.surface,
-              style: TextStyle(fontSize: 15, color: p.ink, fontFamily: YmFonts.body),
-              items: [
-                DropdownMenuItem<String?>(value: null, child: Text(allLabel)),
-                for (final (v, label) in items) DropdownMenuItem<String?>(value: v, child: Text(label)),
-              ],
-              onChanged: onChanged,
-            ),
-          ),
-        );
-    return YmSheetBody(children: [
-      Text(l.t('filtersLbl'), style: context.text.headlineSmall),
-      Row(children: [
-        Expanded(child: YmField(label: l.t('priceFrom'), hint: '0', ctrl: priceMin, keyboard: TextInputType.number, formatters: digits, maxLength: 7)),
-        const SizedBox(width: 10),
-        Expanded(child: YmField(label: l.t('priceTo'), hint: '∞', ctrl: priceMax, keyboard: TextInputType.number, formatters: digits, maxLength: 7)),
-      ]),
-      YmField(label: l.t('kmTo'), hint: '∞', ctrl: kmMax, keyboard: TextInputType.number, formatters: digits, maxLength: 7),
-      YmLbl(l.t('city')),
-      select(city, l.t('allCities'), [for (final c in widget.cities) (c, c)], (v) => setState(() => city = v)),
-      YmLbl(l.t('conditionLbl')),
-      select(cond, l.t('anyCondition'), [('new', l.t('cond_new')), ('used', l.t('cond_used'))], (v) => setState(() => cond = v)),
-      YmSwitchRow(title: l.t('withPhoto'), value: photo, onChanged: (v) => setState(() => photo = v)),
-      Row(children: [
-        YmBtn(l.t('reset'), kind: YmBtnKind.ghost, onTap: () => Navigator.pop(context, const ListingFilters())),
-        const SizedBox(width: 8),
-        Expanded(
-          child: YmBtn(l.t('apply'), block: true, kind: YmBtnKind.accent, onTap: () {
-            var (a, b) = (_num(priceMin), _num(priceMax));
-            if (a != null && b != null && a > b) (a, b) = (b, a);
-            Navigator.pop(
-                context,
-                ListingFilters(priceMin: a, priceMax: b, kmMax: _num(kmMax), city: city, cond: cond, photo: photo));
-          }),
-        ),
-      ]),
-    ]);
+    final fg = selected ? p.onAccent : p.ink;
+    final body = square
+        ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 34, color: fg),
+            const SizedBox(height: 6),
+            Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg)),
+            if (sub != null) Text(sub!, style: TextStyle(fontSize: 12, color: selected ? fg : p.muted)),
+          ])
+        : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 24, color: fg),
+            const SizedBox(width: 8),
+            Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: fg)),
+          ]);
+    final tile = Material(
+      color: selected ? p.accent : p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: selected ? p.accent : p.line, width: 1.5),
+      ),
+      child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(16), child: body),
+    );
+    return square ? AspectRatio(aspectRatio: 1, child: tile) : SizedBox(height: 60, child: tile);
   }
 }
 
