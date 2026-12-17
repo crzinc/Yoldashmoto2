@@ -505,7 +505,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
     } else if ((needPhone || phone.text.trim().isNotEmpty) &&
         !isValidPhone(phone.text)) {
       err = l.t(needPhone ? 'errPhoneProvider' : 'errPhone');
-    } else if (password.text.length < 6) {
+    } else if (password.text.length < 8) {
       err = l.t('errWeakPassword');
     } else if (role != UserRole.rider && garage.text.trim().isEmpty) {
       err = l.t('errCompany');

@@ -550,7 +550,7 @@ class _PasswordSheetState extends ConsumerState<_PasswordSheet> {
 
   Future<void> _save() async {
     final l = ref.read(l10nProvider);
-    if (pass.text.length < 6) return ymToast(context, l.t('errWeakPassword'));
+    if (pass.text.length < 8) return ymToast(context, l.t('errWeakPassword'));
     if (pass.text != again.text) return ymToast(context, l.t('errPasswordsDiffer'));
     setState(() => saving = true);
     try {

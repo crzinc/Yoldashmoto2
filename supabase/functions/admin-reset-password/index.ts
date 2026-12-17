@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const target = String(body.user_id ?? '');
     const password = String(body.password ?? '');
-    if (!UUID.test(target) || password.length < 6 || password.length > 72) {
+    if (!UUID.test(target) || password.length < 8 || password.length > 72) {
       return json({ error: 'bad_request' }, 400);
     }
 

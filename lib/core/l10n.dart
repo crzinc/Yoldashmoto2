@@ -224,7 +224,7 @@ class L10n {
     'yourName': {'az': 'Adınız', 'ru': 'Ваше имя', 'en': 'Your name'},
     'phone': {'az': 'Telefon', 'ru': 'Телефон', 'en': 'Phone'},
     'password': {'az': 'Şifrə', 'ru': 'Пароль', 'en': 'Password'},
-    'passwordHint': {'az': 'Ən azı 6 simvol', 'ru': 'Минимум 6 символов', 'en': 'At least 6 characters'},
+    'passwordHint': {'az': 'Ən azı 8 simvol', 'ru': 'Минимум 8 символов', 'en': 'At least 8 characters'},
     'agreeTo': {'az': 'Razıyam:', 'ru': 'Я принимаю', 'en': 'I agree to the'},
     'termsLink': {'az': 'şərtlər və məxfilik', 'ru': 'условия и политику конфиденциальности', 'en': 'terms and privacy policy'},
     'ridingType': {'az': 'Sürüş tipi', 'ru': 'Как вы ездите', 'en': 'Riding type'},
@@ -260,7 +260,7 @@ class L10n {
     // ── Errors ──
     'errBadCredentials': {'az': 'Telefon və ya şifrə yanlışdır', 'ru': 'Неверный телефон или пароль', 'en': 'Wrong phone or password'},
     'errPhoneTaken': {'az': 'Bu nömrə artıq qeydiyyatdadır', 'ru': 'Этот номер уже зарегистрирован', 'en': 'This number is already registered'},
-    'errWeakPassword': {'az': 'Şifrə ən azı 6 simvol olmalıdır', 'ru': 'Пароль должен быть не короче 6 символов', 'en': 'Password must be at least 6 characters'},
+    'errWeakPassword': {'az': 'Şifrə ən azı 8 simvol olmalıdır', 'ru': 'Пароль должен быть не короче 8 символов', 'en': 'Password must be at least 8 characters'},
     'errRateLimit': {'az': 'Çox cəhd. Bir az sonra yenidən yoxlayın', 'ru': 'Слишком много попыток. Попробуйте позже', 'en': 'Too many attempts. Try again later'},
     'errNetwork': {'az': 'İnternet yoxdur. Bağlantını yoxlayın', 'ru': 'Нет соединения. Проверьте интернет', 'en': 'No connection. Check your internet'},
     'errForbidden': {'az': 'Bu əməliyyata icazə yoxdur', 'ru': 'Нет доступа к этому действию', 'en': 'You are not allowed to do this'},
