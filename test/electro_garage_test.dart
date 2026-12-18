@@ -10,11 +10,13 @@ import 'package:yoldashmoto/features/electro_garage.dart';
 
 void main() {
   test('models and prices match electrogarage.az', () {
-    expect({for (final m in egModels) m.id: m.price}, {'tc': 3900, 'tsx': 3900, 'tcmax': 7500, 'tssh': 6500, 'tcw': 6500});
+    expect({for (final m in egModels) m.id: m.price}, {'tc': 3900, 'tsx': 3900, 'tcmax': 7500, 'tssh': 6500, 'tcw': 6500, 'mnk3': 2000, 'mnw8': 2000});
     expect(egModels.where((m) => m.popular).map((m) => m.id), ['tc', 'tsx']);
     expect(egModelById('tcmax')!.speed, 110);
     expect(egModelById('tc')!.range2, 280);
     expect(egModelById('tcmax')!.range2, isNull);
+    expect(egModelById('mnk3')!.fullName, 'Luyuan MNK3');
+    expect(egModelById('mnw8')!.oldPrice, 2600);
   });
 
   test('every image of every model and both logos exist', () {
@@ -33,10 +35,10 @@ void main() {
     }
   });
 
-  test('each model has a colour, 4 details and specs', () {
+  test('each model has a colour, 0 or 4 details and specs', () {
     for (final m in egModels) {
       expect(m.colors, isNotEmpty, reason: m.id);
-      expect(m.details.length, 4, reason: m.id);
+      expect(m.details.length, anyOf(0, 4), reason: m.id);
       expect(m.specs.any((s) => s.$2.contains('km/saat')), isTrue, reason: m.id);
     }
   });

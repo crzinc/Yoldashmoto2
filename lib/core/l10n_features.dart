@@ -273,9 +273,9 @@ const featureStrings = <String, Map<String, String>>{
   'egHeroL1': {'az': 'SƏSSİZ. GÜCLÜ.', 'ru': 'ТИХО. МОЩНО.', 'en': 'SILENT. POWERFUL.'},
   'egHeroL2': {'az': '100% ELEKTRİK.', 'ru': '100% ЭЛЕКТРО.', 'en': '100% ELECTRIC.'},
   'egHeroSub': {
-    'az': 'Bakıda Super Soco elektrik motosikletləri: 3 900 ₼-dan. Servis, ehtiyat hissələri və test sürüşü bizdə.',
-    'ru': 'Электромотоциклы Super Soco в Баку: от 3 900 ₼. Сервис, запчасти и тест-драйв у нас.',
-    'en': 'Super Soco electric motorcycles in Baku from 3 900 ₼. Service, spare parts and test rides with us.'
+    'az': 'Bakıda Super Soco elektrik motosikletləri və Luyuan skuterləri: 2 000 ₼-dan. Servis, ehtiyat hissələri və test sürüşü bizdə.',
+    'ru': 'Электромотоциклы Super Soco и скутеры Luyuan в Баку: от 2 000 ₼. Сервис, запчасти и тест-драйв у нас.',
+    'en': 'Super Soco electric motorcycles and Luyuan scooters in Baku from 2 000 ₼. Service, spare parts and test rides with us.'
   },
   'egSeeModels': {'az': 'Modellərə bax', 'ru': 'Смотреть модели', 'en': 'See models'},
   'egWriteWa': {'az': 'WhatsApp-da yaz', 'ru': 'Написать в WhatsApp', 'en': 'Write on WhatsApp'},
@@ -300,16 +300,17 @@ const featureStrings = <String, Map<String, String>>{
   'egPrice': {'az': 'QİYMƏT', 'ru': 'ЦЕНА', 'en': 'PRICE'},
   'egPriceRow': {'az': 'Qiymət', 'ru': 'Цена', 'en': 'Price'},
   'egCashDeal': {'az': 'Nağd alışda endirim', 'ru': 'Скидка при оплате наличными', 'en': 'Cash discount'},
+  'egSave': {'az': '{n} endirim', 'ru': 'скидка {n}', 'en': '{n} off'},
   'egCashDealLower': {'az': 'nağd alışda endirim', 'ru': 'скидка за наличные', 'en': 'cash discount'},
   'egMore': {'az': 'Ətraflı bax', 'ru': 'Подробнее', 'en': 'View details'},
   'egMoreShort': {'az': 'Ətraflı', 'ru': 'Подробнее', 'en': 'Details'},
   'egOrder': {'az': 'Sifariş et', 'ru': 'Заказать', 'en': 'Order'},
   'egSeries': {'az': 'MODEL SERİYASI', 'ru': 'МОДЕЛЬНЫЙ РЯД', 'en': 'MODEL RANGE'},
-  'egSeriesTitle': {'az': 'Hər üsluba bir Super Soco', 'ru': 'Super Soco на любой вкус', 'en': 'A Super Soco for every style'},
+  'egSeriesTitle': {'az': 'Hər üsluba bir model', 'ru': 'Модель на любой вкус', 'en': 'A model for every style'},
   'egSeriesText': {
-    'az': 'Retro, şəhər, kafe-reyser, sport və skrembler — 5 model.',
-    'ru': 'Ретро, город, кафе-рейсер, спорт и скрэмблер — 5 моделей.',
-    'en': 'Retro, urban, café racer, sport and scrambler — 5 models.'
+    'az': 'Retro, şəhər, kafe-reyser, sport, skrembler və şəhər skuterləri — 7 model.',
+    'ru': 'Ретро, город, кафе-рейсер, спорт, скрэмблер и городские скутеры — 7 моделей.',
+    'en': 'Retro, urban, café racer, sport, scrambler and city scooters — 7 models.'
   },
   'egSpeedRange': {'az': '{speed} km/saat · {range} km-ə qədər', 'ru': '{speed} км/ч · до {range} км', 'en': '{speed} km/h · up to {range} km'},
   'egWhy': {'az': 'NİYƏ ELEKTRİK?', 'ru': 'ПОЧЕМУ ЭЛЕКТРО?', 'en': 'WHY ELECTRIC?'},
@@ -350,7 +351,7 @@ const featureStrings = <String, Map<String, String>>{
   'egDailyKm': {'az': 'Gündə {n} km', 'ru': '{n} км в день', 'en': '{n} km a day'},
   'egFuelPrice': {'az': 'Benzin: {p} ₼/L', 'ru': 'Бензин: {p} ₼/л', 'en': 'Petrol: {p} ₼/L'},
   'egPetrolYear': {'az': 'Benzinli motosiklet / il', 'ru': 'Бензиновый мотоцикл / год', 'en': 'Petrol motorcycle / year'},
-  'egElectricYear': {'az': 'Super Soco / il', 'ru': 'Super Soco / год', 'en': 'Super Soco / year'},
+  'egElectricYear': {'az': 'Elektrikli / il', 'ru': 'Электро / год', 'en': 'Electric / year'},
   'egSavedYear': {'az': 'İllik qənaət', 'ru': 'Экономия за год', 'en': 'Saved per year'},
   'egCalcNote': {
     'az': 'Hesablama: benzinli 3.5 L/100 km, elektrik 4.5 kVt·s/100 km, 0.10 ₼/kVt·s.',
@@ -414,9 +415,9 @@ const featureStrings = <String, Map<String, String>>{
   'egOthers': {'az': 'DİGƏR MODELLƏR', 'ru': 'ДРУГИЕ МОДЕЛИ', 'en': 'OTHER MODELS'},
   'egOthersTitle': {'az': 'Bunlara da bax', 'ru': 'Посмотрите также', 'en': 'See also'},
   'egWaShop': {
-    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. Super Soco modelləri barədə məlumat almaq istəyirəm.',
-    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать о моделях Super Soco.',
-    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about Super Soco models."
+    'az': 'Salam! Yoldaş Moto tətbiqindən yazıram. Super Soco və Luyuan modelləri barədə məlumat almaq istəyirəm.',
+    'ru': 'Здравствуйте! Пишу из приложения Yoldaş Moto. Хочу узнать о моделях Super Soco и Luyuan.',
+    'en': "Hello! I'm writing from the Yoldaş Moto app. I'd like to know about Super Soco and Luyuan models."
   },
   'egWaOrder': {
     'az': 'Salam! {name} modelini almaq istəyirəm ({price}). Mövcud rənglər və çatdırılma barədə məlumat verə bilərsiniz?',

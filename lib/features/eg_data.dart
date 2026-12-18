@@ -18,8 +18,14 @@ class EgDetail {
 
 class EgModel {
   final String id, slug, name, tag;
+
+  /// Maker; most models are Super Soco.
+  final String brand;
   final bool popular;
   final int price;
+
+  /// Price before the current discount, when there is one.
+  final int? oldPrice;
   final bool cashDiscount;
 
   /// Full charge time, e.g. "2 saat".
@@ -30,8 +36,8 @@ class EgModel {
   final String banner;
   final List<String> gallery;
   final List<EgDetail> details;
-  final int speed, range1, torque;
-  final int? range2;
+  final int speed, range1;
+  final int? range2, torque;
   final double power;
   final List<(String, String)> specs;
   const EgModel({
@@ -39,8 +45,10 @@ class EgModel {
     required this.slug,
     required this.name,
     required this.tag,
+    this.brand = 'Super Soco',
     this.popular = false,
     required this.price,
+    this.oldPrice,
     this.cashDiscount = false,
     required this.charge,
     required this.slogan,
@@ -55,11 +63,11 @@ class EgModel {
     required this.range1,
     this.range2,
     required this.power,
-    required this.torque,
+    this.torque,
     required this.specs,
   });
 
-  String get fullName => 'Super Soco $name';
+  String get fullName => '$brand $name';
 
   /// Longest range (two batteries when the model takes them).
   int get range => range2 ?? range1;
@@ -298,6 +306,84 @@ const egModels = <EgModel>[
       ('Dırmanma bucağı', '20°'),
       ('Çəki (batareyasız)', '89 kg'),
       ('Oturacaq hündürlüyü', '770 mm'),
+    ],
+  ),
+  EgModel(
+    id: 'mnk3',
+    slug: 'luyuan-mnk3',
+    brand: 'Luyuan',
+    name: 'MNK3',
+    tag: 'Scooter · Şəhər',
+    price: 2000,
+    oldPrice: 2600,
+    charge: '4 saat',
+    slogan: 'Şəhər üçün sərfəli skuter.',
+    desc: 'Luyuan MNK3 — gündəlik şəhər yolları üçün sərfəli tam elektrik skuter. 1500 W yağ soyutmalı mühərrik, '
+        '72V/30Ah LiFePO4 batareya, 50 km/saat sürət və bir şarjla 100 km-ə qədər yürüş.',
+    long: 'Luyuan MNK3 şəhərdə gündəlik hərəkət üçün yaradılmış tam elektrik skuterdir. 1500 W gücündə yağ soyutmalı '
+        'mühərrik, uzunömürlü 72V/30Ah LiFePO4 (litium-dəmir-fosfat) batareya və bir şarjla 100 km-ə qədər yürüş. '
+        'Ön disk əyləc, hidravlik asqılar, LED işıqlandırma, LCD displey və oğurluq əleyhinə siqnalizasiya ilə təchiz '
+        'olunub. 100 km yolun şarj xərci cəmi 17 qəpikdir.',
+    colors: [EgColor('Mavi', 0xFF2B6A80, 'mnk3-cut.webp')],
+    banner: 'mnk3-banner.webp',
+    gallery: ['mnk3-banner.webp', 'mnk3-side.webp', 'mnk3-front.webp'],
+    details: [],
+    speed: 50,
+    range1: 100,
+    power: 1.5,
+    specs: [
+      ('Mühərrik', '72V 1500 W, yağ soyutmalı'),
+      ('Maksimum sürət', '50 km/saat'),
+      ('Yürüş', '100 km-ə qədər*'),
+      ('Batareya', '72V / 30Ah LiFePO4'),
+      ('Tam şarj', '4 saat'),
+      ('Ön əyləc', 'Disk'),
+      ('Asqı', 'Hidravlik (ön alüminium)'),
+      ('İşıqlar / ekran', 'LED / LCD'),
+      ('Siqnalizasiya', 'Var'),
+      ('Dırmanma bucağı', '17°'),
+      ('Klirens', '155 mm'),
+      ('Təkər bazası', '1330 mm'),
+      ('Çəki', '120 kg'),
+      ('Ölçülər (U×E×H)', '1825 × 723 × 1089 mm'),
+    ],
+  ),
+  EgModel(
+    id: 'mnw8',
+    slug: 'luyuan-mnw8',
+    brand: 'Luyuan',
+    name: 'MNW8',
+    tag: 'Scooter · Şəhər',
+    price: 2000,
+    oldPrice: 2600,
+    charge: '4 saat',
+    slogan: 'Yüngül, çevik, qənaətli.',
+    desc: 'Luyuan MNW8 — yüngül və çevik tam elektrik skuter. 1200 W yağ soyutmalı mühərrik, 72V/30Ah LiFePO4 '
+        'batareya, 60 km/saat sürət və bir şarjla 90–100 km yürüş.',
+    long: 'Luyuan MNW8 şəhər tıxacında rahat manevr üçün yüngül və çevik skuterdir. 1200 W yağ soyutmalı mühərrik '
+        '60 km/saata qədər sürət verir, 72V/30Ah LiFePO4 batareya ilə bir şarjla 90–100 km yol gedir. Ön disk əyləc, '
+        'hidravlik asqılar, LED işıqlar və LCD displey. 100 km yolun şarj xərci cəmi 17 qəpikdir.',
+    colors: [EgColor('Qara', 0xFF1B1B1B, 'mnw8-cut.webp')],
+    banner: 'mnw8-banner.webp',
+    gallery: ['mnw8-banner.webp', 'mnw8-front.webp'],
+    details: [],
+    speed: 60,
+    range1: 100,
+    power: 1.2,
+    specs: [
+      ('Mühərrik', '72V 1200 W, yağ soyutmalı'),
+      ('Maksimum sürət', '60 km/saat'),
+      ('Yürüş', '90–100 km*'),
+      ('Batareya', '72V / 30Ah LiFePO4'),
+      ('Tam şarj', '4 saat'),
+      ('Ön əyləc', 'Disk'),
+      ('Asqı', 'Hidravlik (ön alüminium)'),
+      ('İşıqlar / ekran', 'LED / LCD'),
+      ('Dırmanma bucağı', '15°'),
+      ('Klirens', '140 mm'),
+      ('Təkər bazası', '1320 mm'),
+      ('Çəki', '115 kg'),
+      ('Ölçülər (U×E×H)', '1820 × 720 × 1095 mm'),
     ],
   ),
 ];

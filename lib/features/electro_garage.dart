@@ -193,9 +193,24 @@ class _Badge extends StatelessWidget {
 }
 
 /// "% Nağd alışda endirim" chip.
+/// Old price struck through and the saving, or the cash-deal chip.
+List<Widget> _deals(L10n l, EgModel m, {bool onDark = false}) => [
+      if (m.oldPrice != null) ...[
+        Text(fmtPrice(m.oldPrice!),
+            style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.lineThrough,
+                color: onDark ? Colors.white54 : EgColors.muted)),
+        _DealChip(l, text: l.f('egSave', {'n': fmtPrice(m.oldPrice! - m.price)})),
+      ],
+      if (m.cashDiscount) _DealChip(l),
+    ];
+
 class _DealChip extends StatelessWidget {
   final L10n l;
-  const _DealChip(this.l);
+  final String? text;
+  const _DealChip(this.l, {this.text});
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -204,7 +219,7 @@ class _DealChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: EgColors.green.withValues(alpha: .3)),
         ),
-        child: Text('% ${l.t('egCashDeal')}',
+        child: Text('% ${text ?? l.t('egCashDeal')}',
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: EgColors.green)),
       );
 }
@@ -565,7 +580,7 @@ class _EgModelCardState extends ConsumerState<EgModelCard> {
         const SizedBox(height: 4),
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 6, children: [
           Text(fmtPrice(m.price), style: egHead(32, color: EgColors.navy)),
-          if (m.cashDiscount) _DealChip(l),
+          ..._deals(l, m),
         ]),
         const SizedBox(height: 16),
         EgButton(l.t('egMore'), onTap: () => openEgModel(context, m), arrow: true),
@@ -719,7 +734,7 @@ class _CompareTable extends StatelessWidget {
       (l.t('egRange1Row'), (m) => '${m.range1} km'),
       (l.t('egRange2Row'), (m) => m.range2 == null ? '—' : '${m.range2} km'),
       (l.t('egMaxPower'), (m) => '${_num(m.power)} kW'),
-      (l.t('egTorque'), (m) => '${m.torque} Nm'),
+      (l.t('egTorque'), (m) => m.torque == null ? '—' : '${m.torque} Nm'),
       (l.t('egFullCharge'), (m) => m.charge),
       (l.t('egBattery'), (m) => egCompareBattery[m.id] ?? '—'),
       (l.t('egSeat'), (m) => egCompareSeat[m.id] ?? '—'),
@@ -944,7 +959,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _Badge([if (m.popular) '★ ${l.t('egPopular')}', context.upper(m.tag)].join(' · '), yellow: true),
                 const SizedBox(height: 18),
-                Text('SUPER SOCO', style: egKicker(color: Colors.white54).copyWith(letterSpacing: 5)),
+                Text(m.brand.toUpperCase(), style: egKicker(color: Colors.white54).copyWith(letterSpacing: 5)),
                 const SizedBox(height: 2),
                 FittedBox(
                   fit: BoxFit.scaleDown,
@@ -962,7 +977,7 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                 const SizedBox(height: 4),
                 Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 6, children: [
                   Text(fmtPrice(m.price), style: egHead(36, color: Colors.white)),
-                  if (m.cashDiscount) _DealChip(l),
+                  ..._deals(l, m, onDark: true),
                 ]),
                 const SizedBox(height: 18),
                 SizedBox(
@@ -985,7 +1000,9 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                   Expanded(
                       child: m.range2 != null
                           ? _Stat('${m.range2}', 'km', l.t('egWith2'))
-                          : _Stat('${m.torque}', 'Nm', l.t('egTorque'))),
+                          : m.torque != null
+                              ? _Stat('${m.torque}', 'Nm', l.t('egTorque'))
+                              : _Stat(m.charge.split(' ').first, m.charge.split(' ').skip(1).join(' '), l.t('egFullCharge'))),
                   Expanded(child: _Stat(_num(m.power), 'kW', l.t('egMotorPower'))),
                 ]),
               ]),
@@ -1037,9 +1054,9 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
                 Text(l.t('egPrice'), style: egKicker(color: EgColors.muted)),
                 const SizedBox(height: 4),
                 Text(fmtPrice(m.price), style: egHead(34, color: EgColors.navy)),
-                if (m.cashDiscount) ...[
+                if (m.cashDiscount || m.oldPrice != null) ...[
                   const SizedBox(height: 8),
-                  Align(alignment: Alignment.centerLeft, child: _DealChip(l)),
+                  Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 6, children: _deals(l, m)),
                 ],
                 const Divider(height: 36, color: EgColors.line),
                 for (final t in checks)
@@ -1077,7 +1094,10 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
               ]),
               const SizedBox(height: 20),
               Row(children: [
-                Expanded(child: _Stat('${m.torque}', 'Nm', l.t('egTorque'))),
+                Expanded(
+                    child: m.torque != null
+                        ? _Stat('${m.torque}', 'Nm', l.t('egTorque'))
+                        : _Stat(m.charge.split(' ').first, m.charge.split(' ').skip(1).join(' '), l.t('egFullCharge'))),
                 Expanded(child: _Stat(_num(m.power), 'kW', l.t('egMotorPower'))),
               ]),
             ]),
@@ -1088,9 +1108,10 @@ class _EgModelScreenState extends ConsumerState<EgModelScreen> {
             padding: const EdgeInsets.fromLTRB(18, 36, 18, 0),
             child: _SectionHead(l.t('egAbout'), m.slogan, text: m.long),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
-            child: GridView.count(
+          if (m.details.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
+              child: GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
