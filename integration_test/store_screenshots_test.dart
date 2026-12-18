@@ -17,6 +17,7 @@ import 'package:yoldashmoto/core/router.dart';
 import 'package:yoldashmoto/core/store.dart';
 
 const _lang = String.fromEnvironment('SHOT_LANG', defaultValue: 'ru');
+const _dark = bool.fromEnvironment('SHOT_DARK');
 const _baku = LatLng(40.4093, 49.8671);
 
 /// A little more life in the preview data than the defaults.
@@ -67,7 +68,7 @@ void main() {
     await Future<void>.delayed(const Duration(seconds: 6));
     await t.pumpWidget(ProviderScope(
       overrides: [
-        settingsProvider.overrideWith((_) => SettingsN(const Settings(lang: _lang, themeMode: ThemeMode.light))),
+        settingsProvider.overrideWith((_) => SettingsN(const Settings(lang: _lang, themeMode: _dark ? ThemeMode.dark : ThemeMode.light))),
         sessionProvider.overrideWith((_) => SessionN(const Session(loggedIn: true))),
         profileNameProvider.overrideWith((_) => 'Rashad'),
         locationProvider.overrideWith((_) => _baku),
@@ -87,6 +88,7 @@ void main() {
     await open('/tow', '4_tow');
     await open('/market', '5_market');
     await open('/listing/l1', '6_listing');
+    await open('/forum', '7_forum');
     // ignore: avoid_print
     print('SHOTS DONE');
   });

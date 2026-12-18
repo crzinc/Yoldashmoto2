@@ -556,7 +556,7 @@ class ListingSheet extends ConsumerWidget {
         Expanded(
           child: Text(
             [
-              '${l.t('listingNo')}${e.id.substring(0, 8).toUpperCase()}',
+              '${l.t('listingNo')}${e.id.substring(0, e.id.length < 8 ? e.id.length : 8).toUpperCase()}',
               if (e.createdAt != null) '${l.t('postedOn')}: ${l.day(e.createdAt!)}',
             ].join(' · '),
             style: TextStyle(fontSize: 12, color: p.muted),

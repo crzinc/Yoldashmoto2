@@ -32,7 +32,11 @@ class Demo {
         hours: '09:00–21:00',
         phone: '+994000000001',
         point: LatLng(40.4170, 49.8590),
-        ordersDone: 214),
+        ordersDone: 214,
+        skills: ['engine', 'chain', 'brakes', 'diagnostics'],
+        brands: ['Honda', 'Yamaha', 'Bajaj'],
+        priceFrom: 15,
+        yearsExp: 12),
     const MechanicInfo(
         id: 'm2',
         name: 'Elvin Moto',
@@ -43,7 +47,11 @@ class Demo {
         area: 'Yasamal',
         phone: '+994000000002',
         point: LatLng(40.3990, 49.8420),
-        ordersDone: 96),
+        ordersDone: 96,
+        skills: ['electrics', 'battery', 'tires', 'chain'],
+        brands: ['Yadea', 'Super Soco'],
+        priceFrom: 10,
+        yearsExp: 6),
     const MechanicInfo(
         id: 'm3',
         name: 'Garage 28',
@@ -55,7 +63,10 @@ class Demo {
         area: '28 May',
         hours: '10:00–19:00',
         phone: '+994000000003',
-        point: LatLng(40.3790, 49.8490)),
+        point: LatLng(40.3790, 49.8490),
+        skills: ['electrics', 'battery', 'service'],
+        priceFrom: 20,
+        yearsExp: 4),
   ];
 
   static final tows = <TowInfo>[
@@ -68,7 +79,11 @@ class Demo {
         priceLines: ['City · 25–35 ₼', 'Night · 40 ₼'],
         phone: '+994000000004',
         hours: '24/7',
-        point: LatLng(40.4060, 49.8900)),
+        point: LatLng(40.4060, 49.8900),
+        etaMin: 15,
+        priceFrom: 25,
+        priceKm: 1.5,
+        maxBikes: 2),
     const TowInfo(
         id: 't2',
         name: 'Vusal Van',
@@ -78,7 +93,10 @@ class Demo {
         priceLines: ['City · 20–30 ₼'],
         availableNow: false,
         phone: '+994000000005',
-        point: LatLng(40.3880, 49.8200)),
+        point: LatLng(40.3880, 49.8200),
+        etaMin: 30,
+        priceFrom: 20,
+        priceKm: 1.2),
   ];
 
   /// Catalog for the demo build (the real one lives in Supabase).

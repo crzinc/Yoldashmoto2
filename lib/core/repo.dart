@@ -77,7 +77,11 @@ class Repo {
               hours: m.hours,
               point: m.point,
               ordersDone: m.ordersDone,
-              topUntil: m.topUntil)
+              topUntil: m.topUntil,
+              skills: m.skills,
+              brands: m.brands,
+              priceFrom: m.priceFrom,
+              yearsExp: m.yearsExp)
       ]..sort((a, b) => _byTopThenDist(a.top, a.distKm, b.top, b.distKm));
     }
     return _mapMechs(await _mechRows(), me);
@@ -131,7 +135,11 @@ class Repo {
               truckType: t.truckType,
               hours: t.hours,
               point: t.point,
-              topUntil: t.topUntil)
+              topUntil: t.topUntil,
+              etaMin: t.etaMin,
+              priceFrom: t.priceFrom,
+              priceKm: t.priceKm,
+              maxBikes: t.maxBikes)
       ]..sort(_towOrder);
     }
     return _mapTows(await _towRows(), me);
