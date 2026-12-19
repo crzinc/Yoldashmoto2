@@ -11,13 +11,18 @@ class Demo {
   static String tr(String az, String ru, String en) => switch (lang) { 'ru' => ru, 'en' => en, _ => az };
 
   static final bikes = <Bike>[
-    const Bike(
+    Bike(
         id: 'b1',
         make: 'Honda',
         model: 'CB125F',
         year: 2022,
         cc: 125,
-        plate: '10-AB-123'),
+        plate: '10-AB-123',
+        odometerKm: 11850,
+        oilEveryKm: 3000,
+        oilLastKm: 9100,
+        insuranceUntil: DateTime.now().add(const Duration(days: 9)),
+        inspectionUntil: DateTime.now().add(const Duration(days: 120))),
   ];
 
   static final mechanics = <MechanicInfo>[

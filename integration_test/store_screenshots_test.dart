@@ -18,6 +18,7 @@ import 'package:yoldashmoto/core/store.dart';
 
 const _lang = String.fromEnvironment('SHOT_LANG', defaultValue: 'ru');
 const _dark = bool.fromEnvironment('SHOT_DARK');
+const _set = String.fromEnvironment('SHOT_SET');
 const _baku = LatLng(40.4093, 49.8671);
 
 /// A little more life in the preview data than the defaults.
@@ -64,6 +65,7 @@ void main() {
 
   testWidgets('store screenshots', (t) async {
     _seed();
+    if (_set == 'social') Demo.sos.clear(); // friends' pins, not SOS cards
     // The host grants location / notification permissions meanwhile.
     await Future<void>.delayed(const Duration(seconds: 6));
     await t.pumpWidget(ProviderScope(
@@ -82,6 +84,15 @@ void main() {
     }
 
     await _settle(t, 8); // map tiles
+    if (_set == 'social') {
+      // 1.1.4: friends on the map, friends, group ride, service reminders.
+      await _shot(t, 's1_mapfriends');
+      await open('/friends', 's2_friends');
+      await open('/ride', 's3_ride');
+      // ignore: avoid_print
+      print('SHOTS DONE');
+      return;
+    }
     await _shot(t, '1_map');
     await open('/sos/new', '2_sos');
     await open('/masters', '3_mechanics');

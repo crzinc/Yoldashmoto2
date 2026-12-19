@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backend.dart';
+import 'config.dart';
 import 'prefs.dart';
 import 'services.dart';
 import 'store.dart';
@@ -55,9 +56,32 @@ LiveRider _live(Map r) => LiveRider(
       updatedAt: DateTime.tryParse('${r['updated_at']}')?.toLocal(),
     );
 
+/// Keyless demo (store screenshots, previews): a few friends and a ride.
+class _Demo {
+  static Ride? ride = AppConfig.showcase ? const Ride(id: 'demo', name: 'Qəbələ turu', code: 'K7M2QX', owner: '') : null;
+  static DateTime ago(int s) => DateTime.now().subtract(Duration(seconds: s));
+  static const friends = [
+    Friend(id: 'd1', name: 'Elvin Məmmədov', username: 'elvin', state: FriendState.friend),
+    Friend(id: 'd2', name: 'Nigar Əliyeva', username: 'nigar', state: FriendState.friend),
+    Friend(id: 'd3', name: 'Rauf Həsənov', username: 'rauf', state: FriendState.friend),
+    Friend(id: 'd4', name: 'Tural İsmayılov', username: 'tural', state: FriendState.incoming),
+  ];
+  static List<LiveRider> live() => [
+        LiveRider(id: 'd1', name: 'Elvin Məmmədov', username: 'elvin', point: const LatLng(40.4128, 49.8612), speedKmh: 42, updatedAt: ago(15)),
+        LiveRider(id: 'd2', name: 'Nigar Əliyeva', username: 'nigar', point: const LatLng(40.3978, 49.8835), speedKmh: 0, updatedAt: ago(60)),
+        LiveRider(id: 'd3', name: 'Rauf Həsənov', username: 'rauf', point: const LatLng(40.4205, 49.8890), speedKmh: 0, updatedAt: ago(900)),
+      ];
+  static List<LiveRider> rideLive() => [
+        LiveRider(id: 'd1', name: 'Elvin Məmmədov', username: 'elvin', point: const LatLng(40.4071, 49.8668), speedKmh: 54, updatedAt: ago(8)),
+        LiveRider(id: 'd2', name: 'Nigar Əliyeva', username: 'nigar', point: const LatLng(40.4018, 49.8641), speedKmh: 51, updatedAt: ago(12)),
+        LiveRider(id: 'd3', name: 'Rauf Həsənov', username: 'rauf', point: const LatLng(40.4095, 49.8742), speedKmh: 49, updatedAt: ago(6)),
+        LiveRider(id: 'd5', name: 'Kamal Quliyev', username: 'kamal', point: const LatLng(40.3860, 49.8420), speedKmh: 12, updatedAt: ago(20)),
+      ];
+}
+
 class SocialRepo {
   static Future<List<Friend>> friends() async {
-    if (!hasSupabase) return const [];
+    if (!hasSupabase) return _Demo.friends;
     final rows = await sb.rpc('friends_list') as List;
     return [
       for (final r in rows.cast<Map>())
@@ -74,30 +98,49 @@ class SocialRepo {
   static Future<String> request(String username) async => await sb.rpc('friend_request', params: {'p_username': username}) as String;
   static Future<void> respond(String id, bool accept) => sb.rpc('friend_respond', params: {'p_other': id, 'p_accept': accept});
   static Future<void> remove(String id) => sb.rpc('friend_remove', params: {'p_other': id});
-  static Future<void> setSharing(bool on) => sb.rpc('set_friend_sharing', params: {'p_on': on});
+  static Future<void> setSharing(bool on) async => !hasSupabase ? null : sb.rpc('set_friend_sharing', params: {'p_on': on});
 
   static Future<List<LiveRider>> friendsLive() async {
-    if (!hasSupabase) return const [];
+    if (!hasSupabase) return _Demo.live();
     final rows = await sb.rpc('friends_live') as List;
     return [for (final r in rows.cast<Map>()) _live(r)];
   }
 
   static Future<Ride?> myRide() async {
-    if (!hasSupabase) return null;
+    if (!hasSupabase) return _Demo.ride;
     final rows = await sb.rpc('ride_mine') as List;
     if (rows.isEmpty) return null;
     final r = rows.first as Map;
     return Ride(id: r['id'] as String, name: r['name'] as String, code: r['code'] as String, owner: r['owner'] as String);
   }
 
-  static Future<void> createRide(String name) => sb.rpc('ride_create', params: {'p_name': name});
+  static Future<void> createRide(String name) async {
+    if (!hasSupabase) {
+      _Demo.ride = Ride(id: 'demo', name: name, code: 'K7M2QX', owner: '');
+      return;
+    }
+    await sb.rpc('ride_create', params: {'p_name': name});
+  }
 
   /// false = no such ride (wrong code, ended or older than a day).
-  static Future<bool> joinRide(String code) async => await sb.rpc('ride_join', params: {'p_code': code}) != null;
-  static Future<void> leaveRide() => sb.rpc('ride_leave');
+  static Future<bool> joinRide(String code) async {
+    if (!hasSupabase) {
+      _Demo.ride = Ride(id: 'demo', name: 'Qəbələ turu', code: code.toUpperCase(), owner: 'd1');
+      return true;
+    }
+    return await sb.rpc('ride_join', params: {'p_code': code}) != null;
+  }
+
+  static Future<void> leaveRide() async {
+    if (!hasSupabase) {
+      _Demo.ride = null;
+      return;
+    }
+    await sb.rpc('ride_leave');
+  }
 
   static Future<List<LiveRider>> rideLive() async {
-    if (!hasSupabase) return const [];
+    if (!hasSupabase) return _Demo.ride == null ? const [] : _Demo.rideLive();
     final rows = await sb.rpc('ride_live') as List;
     return [for (final r in rows.cast<Map>()) _live(r)];
   }
@@ -163,7 +206,11 @@ class SocialNotifier extends StateNotifier<SocialState> {
   }
 
   Future<void> refresh() async {
-    if (!hasSupabase || myUid == null) return;
+    if (!hasSupabase) {
+      state = state.copyWith(hasFriends: true, ride: _Demo.ride, clearRide: _Demo.ride == null);
+      return;
+    }
+    if (myUid == null) return;
     try {
       final r = await Future.wait([SocialRepo.friends(), SocialRepo.myRide(), SocialRepo.myLink()]);
       if (!mounted) return;
