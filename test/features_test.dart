@@ -104,8 +104,8 @@ void main() {
 
     testWidgets('workshops tab with the call card ($lang)', (tester) async {
       await _pump(tester, lang, const MastersScreen());
-      expect(find.text(l.up(l.t('callHeroKicker'))), findsOneWidget);
-      expect(find.text(l.t('callHeroBtn')), findsOneWidget);
+      expect(find.text(l.t('callStripTitle')), findsOneWidget);
+      expect(find.text(l.t('callStripBtn')), findsWidgets);
       expect(find.byType(MasterCard), findsWidgets);
       expect(tester.takeException(), isNull);
     });
@@ -131,7 +131,7 @@ void main() {
       }
       expect(errors, isEmpty);
       expect(find.text(l.up(l.t('engT_petrol'))), findsOneWidget);
-      expect(find.text(l.t('sos_chain')), findsNothing);
+      expect(find.text(l.up(l.t('engT_electric'))), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
