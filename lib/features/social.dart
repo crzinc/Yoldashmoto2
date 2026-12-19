@@ -468,11 +468,13 @@ class _LiveLinkState extends ConsumerState<_LiveLinkSheet> {
       ref.read(socialProvider.notifier)
         ..setLink(link)
         ..pingNow();
-      await Share.share(l.f('liveLinkText', {'url': link.url}));
+      if (mounted) setState(() => busy = false);
+      // The link is live even if the share sheet fails; "send again" is there.
+      unawaited(Share.share(l.f('liveLinkText', {'url': link.url})).catchError((_) => const ShareResult('', ShareResultStatus.unavailable)));
     } catch (e) {
       if (mounted) ymToast(context, l.t(errorCode(e)));
     }
-    if (mounted) setState(() => busy = false);
+    if (mounted && busy) setState(() => busy = false);
   }
 
   Future<void> _stop() async {

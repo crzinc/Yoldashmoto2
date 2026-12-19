@@ -642,7 +642,7 @@ const featureStrings = <String, Map<String, String>>{
   'svcDateToday': {'az': '⚠️ {what} bu gün bitir', 'ru': '⚠️ {what} заканчивается сегодня', 'en': '⚠️ {what} ends today'},
   'svcDateOver': {'az': '❗ {what} bitib', 'ru': '❗ {what} истекла', 'en': '❗ {what} has expired'},
   // ── Saved searches ──
-  'ssSave': {'az': '🔔 Yeni elan çıxanda xəbər ver', 'ru': '🔔 Сообщать о новых объявлениях', 'en': '🔔 Tell me about new listings'},
+  'ssSave': {'az': 'Yeni elan çıxanda xəbər ver', 'ru': 'Сообщать о новых объявлениях', 'en': 'Tell me about new listings'},
   'ssSaved': {'az': 'Yadda saxlandı: {label}. Uyğun elan çıxan kimi bildiriş gələcək.', 'ru': 'Сохранено: {label}. Пришлём уведомление о новом подходящем объявлении.', 'en': 'Saved: {label}. You’ll get a push for each new match.'},
   'ssTitle': {'az': 'Yadda saxlanmış axtarışlar', 'ru': 'Сохранённые поиски', 'en': 'Saved searches'},
   'ssInfo': {'az': 'Bu axtarışlara uyğun yeni elan çıxanda bildiriş gəlir. 10-a qədər saxlamaq olar.', 'ru': 'Когда появится подходящее объявление, придёт уведомление. До 10 поисков.', 'en': 'You get a push when a new listing matches. Up to 10 searches.'},
