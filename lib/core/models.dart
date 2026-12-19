@@ -58,6 +58,11 @@ class Bike {
   final int year;
   final int? cc;
   final String? plate, color;
+
+  /// Service reminders: odometer now, oil change interval and the odometer
+  /// at the last change, insurance and technical inspection end dates.
+  final int? odometerKm, oilEveryKm, oilLastKm;
+  final DateTime? insuranceUntil, inspectionUntil;
   const Bike(
       {required this.id,
       required this.make,
@@ -65,7 +70,34 @@ class Bike {
       required this.year,
       this.cc,
       this.plate,
-      this.color});
+      this.color,
+      this.odometerKm,
+      this.oilEveryKm,
+      this.oilLastKm,
+      this.insuranceUntil,
+      this.inspectionUntil});
+
+  Bike withName(String make, String model) => Bike(
+      id: id, make: make, model: model, year: year, cc: cc, plate: plate, color: color,
+      odometerKm: odometerKm, oilEveryKm: oilEveryKm, oilLastKm: oilLastKm,
+      insuranceUntil: insuranceUntil, inspectionUntil: inspectionUntil);
+
+  /// Km left to the next oil change (negative = overdue), when all is known.
+  int? get oilLeftKm =>
+      odometerKm != null && oilEveryKm != null && oilLastKm != null ? oilLastKm! + oilEveryKm! - odometerKm! : null;
+
+  /// What needs attention: (kind, value) — kind oil/insurance/inspection,
+  /// value km left for oil, days left for the dates (negative = overdue).
+  List<(String, int)> get reminders {
+    final today = DateTime.now();
+    int days(DateTime d) => DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+    return [
+      if (oilLeftKm != null && oilLeftKm! <= 300) ('oil', oilLeftKm!),
+      if (insuranceUntil != null && days(insuranceUntil!) <= 14) ('insurance', days(insuranceUntil!)),
+      if (inspectionUntil != null && days(inspectionUntil!) <= 14) ('inspection', days(inspectionUntil!)),
+    ];
+  }
+
   String get title => '$make $model';
   String get subtitle => [
         '$year',

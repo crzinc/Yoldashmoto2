@@ -2,7 +2,7 @@
 // Called by the ym_notify() DB trigger (pg_net) on:
 //   sos_events INSERT/status UPDATE, sos_responders INSERT,
 //   mechanic_orders INSERT/status UPDATE, chat_messages INSERT,
-//   listing_comments INSERT, forum_replies INSERT.
+//   listing_comments INSERT, forum_replies INSERT, listings INSERT.
 // Wakes up devices with FCM (works when the app is closed). Emergency
 // contacts hear about an SOS through the app too: no paid SMS.
 //
@@ -45,6 +45,7 @@ const T: Record<string, Record<Lang, string>> = {
   contactCrash: { az: '🚨 {name} qəza keçirmiş ola bilər', ru: '🚨 {name}, возможно, попал(а) в аварию', en: '🚨 {name} may have crashed' },
   contactSos: { az: '🆘 {name} kömək istəyir', ru: '🆘 {name} просит помощи', en: '🆘 {name} needs help' },
   contactCrashBody: { az: 'Siz onun təcili kontaktısınız. Yerini xəritədə açın və zəng edin.', ru: 'Вы — его/её экстренный контакт. Откройте место на карте и позвоните.', en: "You're their emergency contact. Open the location and call them." },
+  savedSearch: { az: '🔔 Yeni elan: {label}', ru: '🔔 Новое объявление: {label}', en: '🔔 New listing: {label}' },
   forumReplyToYou: { az: 'Cavabınıza cavab yazdılar', ru: 'Вам ответили на форуме', en: 'Someone replied to you' },
 };
 
@@ -246,6 +247,20 @@ async function onListingComment(db: SupabaseClient, p: Payload) {
 }
 
 /** Forum reply → the post author, and the author of the answer replied to. */
+// A new listing: everyone whose saved search it matches.
+async function onListingInsert(db: SupabaseClient, p: Payload) {
+  const r = p.record;
+  if (r.blocked === true) return;
+  const { data } = await db.rpc('saved_search_targets', { l: r.id });
+  const rows = (data ?? []) as { user_id: string; lang: string | null; label: string }[];
+  const label = new Map(rows.map((x) => [x.user_id, x.label]));
+  await fanout(db, rows.map((x) => ({ user_id: x.user_id, lang: x.lang })), (t, l) => ({
+    title: tr('savedSearch', l).replace('{label}', label.get(t.user_id) ?? ''),
+    body: `${r.title ?? ''} · ${r.price_azn ?? ''} ₼`,
+    route: `/listing/${r.id}`,
+  }));
+}
+
 async function onForumReply(db: SupabaseClient, p: Payload) {
   const r = p.record;
   const { data: post } = await db.from('forum_posts').select('author').eq('id', r.post).maybeSingle();
@@ -294,6 +309,7 @@ Deno.serve(async (req) => {
     else if (p.table === 'chat_messages' && p.op === 'INSERT') await onChatMessage(db, p);
     else if (p.table === 'listing_comments' && p.op === 'INSERT') await onListingComment(db, p);
     else if (p.table === 'forum_replies' && p.op === 'INSERT') await onForumReply(db, p);
+    else if (p.table === 'listings' && p.op === 'INSERT') await onListingInsert(db, p);
     return Response.json({ ok: true });
   } catch (e) {
     console.error('notify failed', p.table, p.op, e);

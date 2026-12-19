@@ -79,6 +79,8 @@ String errorCode(Object e) {
     return 'errNetwork';
   }
   if (s.contains('chat_closed')) return 'errChatClosed';
+  if (s.contains('ride_full')) return 'errRideFull';
+  if (s.contains('ridenotfound')) return 'errRideNotFound';
   if (s.contains('blocked') || s.contains('forbidden') || s.contains('42501')) {
     return 'errForbidden';
   }

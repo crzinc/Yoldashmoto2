@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import '../core/backend.dart';
 import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/notify.dart';
 import '../core/geo.dart';
 import '../core/photos.dart';
 import '../core/pickers.dart';
@@ -23,6 +25,7 @@ import 'billing.dart' show PageTopCard, SubscriptionTile, openPlaySubscriptions;
 import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 import 'forum.dart' show MyForumPostsCard;
+import 'social.dart' show SocialSection;
 
 /// Version from the app bundle (pubspec version + build).
 final appVersionProvider = FutureProvider<String>((_) async {
@@ -157,6 +160,9 @@ class ProfileScreen extends ConsumerWidget {
             child: YmBtn(l.t('startCrashTest'), kind: YmBtnKind.sos, onTap: () => context.push('/crash?test=1')),
           ),
         ]),
+
+        // ── Friends, group ride, live link ──
+        const SocialSection(),
 
         // ── More ──
         YmSection(title: l.t('moreSettings'), children: [
@@ -500,15 +506,8 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
     final b = bike.text.trim();
     if (b.isNotEmpty && b != cur?.title) {
       final parts = b.split(RegExp(r'\s+'));
-      final nb = Bike(
-        id: cur?.id ?? nid(),
-        make: parts.first,
-        model: parts.length > 1 ? parts.sublist(1).join(' ') : '',
-        year: cur?.year ?? DateTime.now().year,
-        cc: cur?.cc,
-        plate: cur?.plate,
-        color: cur?.color,
-      );
+      final make = parts.first, model = parts.length > 1 ? parts.sublist(1).join(' ') : '';
+      final nb = cur?.withName(make, model) ?? Bike(id: nid(), make: make, model: model, year: DateTime.now().year);
       await Repo.saveBike(nb, isNew: cur == null);
       ref.invalidate(bikesProvider);
     }
@@ -745,7 +744,7 @@ class GarageScreen extends ConsumerWidget {
                           YmRow(
                             leading: const YmLeadingIcon(Icons.two_wheeler_outlined, size: 44),
                             title: b.title,
-                            subtitle: b.subtitle,
+                            subtitle: [b.subtitle, for (final r in b.reminders) bikeReminderText(l, r)].join('\n'),
                             onTap: () => showYmSheet(context, _BikeSheet(bike: b)),
                             trailing: IconButton(
                               tooltip: l.t('default'),
@@ -778,11 +777,21 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
   late final cc = TextEditingController(text: widget.bike?.cc?.toString() ?? '');
   late final plate = TextEditingController(text: widget.bike?.plate ?? '');
   late final color = TextEditingController(text: widget.bike?.color ?? '');
+  late final odo = TextEditingController(text: widget.bike?.odometerKm?.toString() ?? '');
+  late final oilEvery = TextEditingController(text: widget.bike?.oilEveryKm?.toString() ?? '');
+  late final oilLast = TextEditingController(text: widget.bike?.oilLastKm?.toString() ?? '');
+  late DateTime? insurance = widget.bike?.insuranceUntil, inspection = widget.bike?.inspectionUntil;
   bool saving = false;
+
+  Future<DateTime?> _pickDate(DateTime? cur) {
+    final now = DateTime.now();
+    return showDatePicker(
+        context: context, initialDate: cur ?? now, firstDate: DateTime(now.year - 2), lastDate: DateTime(now.year + 6));
+  }
 
   @override
   void dispose() {
-    for (final c in [make, model, year, cc, plate, color]) {
+    for (final c in [make, model, year, cc, plate, color, odo, oilEvery, oilLast]) {
       c.dispose();
     }
     super.dispose();
@@ -804,6 +813,11 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
       cc: int.tryParse(cc.text),
       plate: plate.text.trim().toUpperCase(),
       color: color.text.trim(),
+      odometerKm: int.tryParse(odo.text),
+      oilEveryKm: int.tryParse(oilEvery.text),
+      oilLastKm: int.tryParse(oilLast.text),
+      insuranceUntil: insurance,
+      inspectionUntil: inspection,
     );
     final ok = await Repo.saveBike(b, isNew: widget.bike == null);
     ref.invalidate(bikesProvider);
@@ -843,12 +857,75 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
           const SizedBox(height: YmSpace.lg),
           two(YmField(label: l.t('plate'), hint: '10-AB-123', ctrl: plate), YmField(label: l.t('color'), hint: '—', ctrl: color)),
           const SizedBox(height: YmSpace.xl),
+          Text(l.t('svcTitle'), style: context.text.titleMedium),
+          const SizedBox(height: 4),
+          Text(l.t('svcInfo'), style: TextStyle(fontSize: 13, color: context.muted)),
+          const SizedBox(height: YmSpace.lg),
+          YmField(label: l.t('svcOdo'), hint: '12500', ctrl: odo, keyboard: TextInputType.number, formatters: digits),
+          const SizedBox(height: YmSpace.lg),
+          two(
+            YmField(label: l.t('svcOilEvery'), hint: '3000', ctrl: oilEvery, keyboard: TextInputType.number, formatters: digits),
+            YmField(label: l.t('svcOilLast'), hint: '11000', ctrl: oilLast, keyboard: TextInputType.number, formatters: digits),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.oil_barrel_outlined, size: 18),
+              label: Text(l.t('svcOilToday')),
+              onPressed: () => setState(() => oilLast.text = odo.text),
+            ),
+          ),
+          YmSection(children: [
+            YmRow(
+              icon: Icons.shield_outlined,
+              title: l.t('svcInsurance'),
+              value: insurance == null ? l.t('svcPickDate') : '${l.day(insurance!)} ${insurance!.year}',
+              onTap: () async {
+                final d = await _pickDate(insurance);
+                if (d != null) setState(() => insurance = d);
+              },
+            ),
+            YmRow(
+              icon: Icons.fact_check_outlined,
+              title: l.t('svcInspection'),
+              value: inspection == null ? l.t('svcPickDate') : '${l.day(inspection!)} ${inspection!.year}',
+              onTap: () async {
+                final d = await _pickDate(inspection);
+                if (d != null) setState(() => inspection = d);
+              },
+            ),
+          ]),
+          const SizedBox(height: YmSpace.xl),
           FilledButton(onPressed: saving ? null : _save, child: saving ? const YmSpinner() : Text(l.t('save'))),
           if (widget.bike != null)
             TextButton(onPressed: _delete, style: TextButton.styleFrom(foregroundColor: YmColors.sos), child: Text(l.t('delete'))),
         ]),
       ),
     );
+  }
+}
+
+/// "⚠️ Oil change in 200 km" and the like.
+String bikeReminderText(L10n l, (String, int) r) {
+  final (kind, v) = r;
+  if (kind == 'oil') return v < 0 ? l.f('svcOilOver', {'n': '${-v}'}) : l.f('svcOilSoon', {'n': '$v'});
+  final what = l.t(kind == 'insurance' ? 'svcInsurance' : 'svcInspection');
+  if (v < 0) return l.f('svcDateOver', {'what': what});
+  return v == 0 ? l.f('svcDateToday', {'what': what}) : l.f('svcDateSoon', {'what': what, 'n': '$v'});
+}
+
+/// Once a day: a local notification for each bike that needs service.
+Future<void> checkBikeReminders(WidgetRef ref) async {
+  final sp = await SharedPreferences.getInstance();
+  final today = DateTime.now().toIso8601String().substring(0, 10);
+  if (sp.getString('ym.svcChecked') == today) return;
+  final bikes = await ref.read(bikesProvider.future).catchError((_) => const <Bike>[]);
+  await sp.setString('ym.svcChecked', today);
+  final l = ref.read(l10nProvider);
+  for (final b in bikes) {
+    final r = b.reminders;
+    if (r.isEmpty) continue;
+    await loudPush(ref, '🔧 ${b.title}', r.map((x) => bikeReminderText(l, x)).join(' · '), route: '/garage');
   }
 }
 

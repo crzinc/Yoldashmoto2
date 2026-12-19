@@ -702,9 +702,17 @@ class Repo {
           cc: (r['cc'] as num?)?.toInt(),
           plate: r['plate'] as String?,
           color: r['color'] as String?,
+          odometerKm: (r['odometer_km'] as num?)?.toInt(),
+          oilEveryKm: (r['oil_every_km'] as num?)?.toInt(),
+          oilLastKm: (r['oil_last_km'] as num?)?.toInt(),
+          insuranceUntil: DateTime.tryParse('${r['insurance_until']}'),
+          inspectionUntil: DateTime.tryParse('${r['inspection_until']}'),
         )
     ];
   }
+
+  static String? _day(DateTime? d) =>
+      d == null ? null : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   static Future<bool> saveBike(Bike b, {bool isNew = false}) async {
     if (!hasSupabase) {
@@ -721,6 +729,11 @@ class Repo {
         'cc': b.cc,
         'plate': b.plate,
         'color': b.color,
+        'odometer_km': b.odometerKm,
+        'oil_every_km': b.oilEveryKm,
+        'oil_last_km': b.oilLastKm,
+        'insurance_until': _day(b.insuranceUntil),
+        'inspection_until': _day(b.inspectionUntil),
       };
       if (isNew) {
         await sb.from('bikes').insert(row);

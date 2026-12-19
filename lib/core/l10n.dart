@@ -186,6 +186,16 @@ class L10n {
       'ru': ['{n} человек едет на помощь', '{n} человека едут на помощь', '{n} человек едут на помощь'],
       'en': ['{n} rider is on the way', '{n} riders are on the way'],
     },
+    'rideMembers': {
+      'az': ['Sürüşdə {n} nəfər'],
+      'ru': ['В поездке {n} человек', 'В поездке {n} человека', 'В поездке {n} человек'],
+      'en': ['{n} rider in the ride', '{n} riders in the ride'],
+    },
+    'hoursN': {
+      'az': ['{n} saat'],
+      'ru': ['{n} час', '{n} часа', '{n} часов'],
+      'en': ['{n} hour', '{n} hours'],
+    },
     'contactsCount': {
       'az': ['{n} kontakt'],
       'ru': ['{n} контакт', '{n} контакта', '{n} контактов'],
