@@ -228,7 +228,7 @@ class Backend {
     });
   }
 
-  /// Server copy lets the crash alert SMS contacts without the phone.
+  /// Server copy: an SOS or crash alert reaches these contacts through the app.
   static Future<bool> saveEmergencyContacts(List<String> phones) =>
       updateProfile({'emergency_contacts': phones.map(normalizePhone).take(5).toList()});
 

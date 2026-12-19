@@ -528,7 +528,6 @@ class _MySosState extends ConsumerState<MySosSheet> {
         YmBtn(l.t('close'), kind: YmBtnKind.ghost, block: true, onTap: () => _closeSheet(context, widget.asPage)),
       ]);
     }
-    final contacts = ref.watch(emergencyContactsProvider);
     final svc = engineOf(s.allProblems);
     final names = responders.map((e) => e.name).join(', ');
     return YmSheetBody(children: [
@@ -584,7 +583,7 @@ class _MySosState extends ConsumerState<MySosSheet> {
         }),
       YmBtn(l.t('shareLoc'), kind: YmBtnKind.ghost, block: true, onTap: () {
         final msg = '${l.t('shareSosText')} ${shareLocationUrl(s.point)}';
-        contacts.isNotEmpty ? smsMany(contacts, msg) : Share.share(msg);
+        Share.share(msg);
       }),
       YmBtn(l.t('closeSignal'),
           kind: YmBtnKind.sos, block: true, busy: closing, onTap: closing ? null : () => _close(s, resolved: true)),
@@ -830,7 +829,7 @@ class _CrashState extends ConsumerState<CrashScreen> {
     // true = stored on the server, false = queued (offline), null = not sent.
     bool? delivered;
     if (point != null) {
-      // auto=true: the server also SMSes the emergency contacts.
+      // The server pushes the emergency contacts who use the app.
       final id = nid();
       try {
         await Backend.insertSos(
@@ -870,13 +869,6 @@ class _CrashState extends ConsumerState<CrashScreen> {
       await loudPush(ref, l.t('crashNotSent'), l.t('crashNotSentBody'));
     } else {
       await loudPush(ref, l.t('crashSent'), l.t(delivered ? 'crashSentBody' : 'sosQueued'), route: '/sos/track');
-    }
-    // Fallback if server SMS is not configured / the rider is conscious.
-    final contacts = ref.read(emergencyContactsProvider);
-    if (contacts.isNotEmpty) {
-      try {
-        await smsMany(contacts, point != null ? '${l.t('crashSms')} ${shareLocationUrl(point)}' : l.t('crashSms'));
-      } catch (_) {}
     }
     if (!mounted) return;
     if (delivered == null) {

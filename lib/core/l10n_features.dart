@@ -231,12 +231,23 @@ const featureStrings = <String, Map<String, String>>{
   'sosTag_other': {'az': '🛠 Başqa', 'ru': '🛠 Другое', 'en': '🛠 Other'},
 
   // ── Emergency contacts nudge ──
+  'contactsInvite': {'az': 'Kontaktlara tətbiqi göndər', 'ru': 'Отправить приложение контактам', 'en': 'Send the app to your contacts'},
+  'contactsInviteHint': {
+    'az': 'Bildiriş yalnız YoldashMoto-nu yükləyib bu nömrə ilə qeydiyyatdan keçən kontakta çatır.',
+    'ru': 'Уведомление дойдёт только до контакта, который установил YoldashMoto и зарегистрировался с этим номером.',
+    'en': 'Alerts reach only contacts who install YoldashMoto and sign up with this number.'
+  },
+  'contactsInviteText': {
+    'az': 'Səni YoldashMoto-da təcili kontaktım etmişəm. Qəza olsa, sənə dərhal xəbər gələcək. Tətbiqi yüklə və bu nömrə ilə qeydiyyatdan keç: https://apps.apple.com/app/id6841433301',
+    'ru': 'Я добавил(а) тебя экстренным контактом в YoldashMoto. Если я попаду в аварию, тебе сразу придёт уведомление. Установи приложение и зарегистрируйся с этим номером: https://apps.apple.com/app/id6841433301',
+    'en': "I've added you as my emergency contact on YoldashMoto. If I crash, you'll be alerted right away. Install the app and sign up with this number: https://apps.apple.com/app/id6841433301"
+  },
   'noContactsTitle': {'az': 'Təcili kontakt yoxdur', 'ru': 'Нет экстренных контактов', 'en': 'No emergency contacts'},
-  'noContactsSub': {'az': 'Qəza olsa, heç kimə SMS getməz', 'ru': 'При аварии SMS никому не уйдёт', 'en': 'If you crash, no one gets an SMS'},
+  'noContactsSub': {'az': 'Qəza olsa, heç kim xəbər tutmaz', 'ru': 'При аварии никто не узнает', 'en': 'If you crash, no one will know'},
   'noContactsBody': {
-    'az': 'Qəza olsa, heç kimə SMS getməyəcək. Ən azı bir nömrə əlavə edin.',
-    'ru': 'При аварии SMS никому не уйдёт. Добавьте хотя бы один номер.',
-    'en': 'If you crash, no one gets an SMS. Add at least one number.'
+    'az': 'Qəza olsa, heç kimə xəbər getməyəcək. Ən azı bir yaxınınızı əlavə edin.',
+    'ru': 'При аварии никто не получит уведомление. Добавьте хотя бы одного близкого.',
+    'en': 'If you crash, no one gets alerted. Add at least one person close to you.'
   },
   'addContact': {'az': 'Əlavə et', 'ru': 'Добавить', 'en': 'Add'},
 

@@ -3,16 +3,15 @@
 //   sos_events INSERT/status UPDATE, sos_responders INSERT,
 //   mechanic_orders INSERT/status UPDATE, chat_messages INSERT,
 //   listing_comments INSERT, forum_replies INSERT.
-// Wakes up devices with FCM (works when the app is closed) and sends crash
-// SMS to emergency contacts.
+// Wakes up devices with FCM (works when the app is closed). Emergency
+// contacts hear about an SOS through the app too: no paid SMS.
 //
 // Deploy:  supabase functions deploy notify --no-verify-jwt
 // Secrets: NOTIFY_SECRET (same value as private.config.notify_secret),
-//          FCM_SERVICE_ACCOUNT, optional TWILIO_* (see _shared/sms.ts).
+//          FCM_SERVICE_ACCOUNT.
 
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { Push, sendPush, serviceAccount } from '../_shared/fcm.ts';
-import { sendSms, smsConfigured } from '../_shared/sms.ts';
 
 type Lang = 'az' | 'ru' | 'en';
 type Row = Record<string, unknown>;
@@ -44,6 +43,7 @@ const T: Record<string, Record<Lang, string>> = {
   forumReply: { az: 'Yazınıza cavab', ru: 'Ответ на ваш вопрос', en: 'New answer to your post' },
   forumReplyUsta: { az: '🔧 Usta yazınıza cavab verdi', ru: '🔧 Мастер ответил на ваш вопрос', en: '🔧 A mechanic answered your post' },
   contactCrash: { az: '🚨 {name} qəza keçirmiş ola bilər', ru: '🚨 {name}, возможно, попал(а) в аварию', en: '🚨 {name} may have crashed' },
+  contactSos: { az: '🆘 {name} kömək istəyir', ru: '🆘 {name} просит помощи', en: '🆘 {name} needs help' },
   contactCrashBody: { az: 'Siz onun təcili kontaktısınız. Yerini xəritədə açın və zəng edin.', ru: 'Вы — его/её экстренный контакт. Откройте место на карте и позвоните.', en: "You're their emergency contact. Open the location and call them." },
   forumReplyToYou: { az: 'Cavabınıza cavab yazdılar', ru: 'Вам ответили на форуме', en: 'Someone replied to you' },
 };
@@ -62,12 +62,6 @@ const PROBLEMS: Record<string, Record<Lang, string>> = {
   cable: { az: 'Tros', ru: 'Трос', en: 'Cable' },
   accident: { az: 'Qəza', ru: 'Авария', en: 'Accident' },
   other: { az: 'Digər', ru: 'Другое', en: 'Other' },
-};
-
-const CRASH_SMS: Record<Lang, string> = {
-  az: '{name} qəza keçirmiş ola bilər (YoldashMoto avtomatik siqnal). Yer: {link}',
-  ru: '{name}, возможно, попал(а) в аварию (автосигнал YoldashMoto). Место: {link}',
-  en: '{name} may have crashed (YoldashMoto automatic alert). Location: {link}',
 };
 
 const lang = (v: unknown): Lang => (v === 'ru' || v === 'en' ? v : 'az');
@@ -132,29 +126,22 @@ async function onSosInsert(db: SupabaseClient, p: Payload) {
     urgent: true,
   }));
 
-  // Crash: tell the sender's emergency contacts (the rider may be unconscious).
-  if (auto && r.sender) {
+  // The sender's emergency contacts (after a crash the rider may be unconscious).
+  if (r.sender) {
     const { data: me } = await db.from('profiles')
       .select('name,lang,emergency_contacts').eq('id', r.sender).maybeSingle();
     const contacts = ((me?.emergency_contacts as string[] | null) ?? []).slice(0, 5);
     if (!contacts.length) return;
     const name = (me?.name as string | null) || '';
 
-    // Contacts who use YoldashMoto get a loud push straight away, SMS or not.
+    // Contacts with a YoldashMoto account get a loud push (no paid SMS).
     const { data: users } = await db.from('profiles').select('id,lang').in('phone', contacts).neq('id', r.sender);
     await fanout(db, (users ?? []).map((u) => ({ user_id: u.id, lang: u.lang })), (_t, l) => ({
-      title: tr('contactCrash', l).replace('{name}', name),
+      title: tr(auto ? 'contactCrash' : 'contactSos', l).replace('{name}', name),
       body: tr('contactCrashBody', l),
       route: `/sos/view/${r.id}`,
       urgent: true,
     }));
-
-    // Everyone gets an SMS once an SMS provider is configured (TWILIO_* secrets).
-    if (smsConfigured() && p.lat != null && p.lng != null) {
-      const link = `https://maps.google.com/?q=${p.lat},${p.lng}`;
-      const text = CRASH_SMS[lang(me?.lang)].replace('{name}', name).replace('{link}', link);
-      await Promise.all(contacts.map((c) => sendSms(c, text).catch(() => false)));
-    }
   }
 }
 

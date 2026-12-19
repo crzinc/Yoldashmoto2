@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -297,7 +298,7 @@ Future<void> endSession(WidgetRef ref) async {
   // The next account on this device must not inherit these.
   ref.read(favoritesProvider.notifier).state = {};
   ref.read(selectedBikeProvider.notifier).state = null;
-  // Crash SMS must never reach the previous account's family.
+  // Crash alerts must never reach the previous account's family.
   ref.read(emergencyContactsProvider.notifier).state = const [];
   await Prefs.remove(Prefs.favs);
   await Prefs.remove(Prefs.bike);
@@ -658,7 +659,7 @@ class ContactsScreen extends ConsumerWidget {
     Future<void> setList(List<String> v) async {
       ref.read(emergencyContactsProvider.notifier).state = v;
       await Prefs.setList(Prefs.contacts, v);
-      // Server copy: crash alerts SMS these numbers even if the phone can't.
+      // Server copy: an SOS or crash alert reaches these contacts in the app.
       await Backend.saveEmergencyContacts(v);
     }
 
@@ -695,6 +696,14 @@ class ContactsScreen extends ConsumerWidget {
                   final p = normalizePhone(v);
                   if (!contacts.contains(p)) await setList([...contacts, p]);
                 },
+              ),
+            ]),
+          if (contacts.isNotEmpty)
+            YmSection(footer: l.t('contactsInviteHint'), children: [
+              YmRow(
+                icon: Icons.ios_share_rounded,
+                title: l.t('contactsInvite'),
+                onTap: () => Share.share(l.t('contactsInviteText')),
               ),
             ]),
           YmSection(children: [
