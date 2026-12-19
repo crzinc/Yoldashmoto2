@@ -345,7 +345,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
               child: YmBigTile(
                 icon: typeIcon(t),
                 label: l.t('lt_$t'),
-                sub: l.t('adsCount').replaceAll('{n}', '${typeCount[t] ?? 0}'),
+                sub: l.n('listingsCount', typeCount[t] ?? 0),
                 selected: type == t,
                 square: true,
                 onTap: () => setState(() => type = type == t ? 'all' : t),
@@ -368,7 +368,7 @@ class _MarketState extends ConsumerState<MarketScreen> {
         ]),
         form,
         Row(key: _results, children: [
-          Expanded(child: YmLbl(l.t('adsCount').replaceAll('{n}', '${list.length}'))),
+          Expanded(child: YmLbl(l.n('listingsCount', list.length))),
           IconButton(
             tooltip: l.t('favorites'),
             onPressed: () => setState(() => favOnly = !favOnly),
