@@ -43,6 +43,8 @@ const T: Record<string, Record<Lang, string>> = {
   st_searching: { az: 'Usta imtina etdi, yenisini axtarırıq', ru: 'Мастер отказался, ищем другого', en: 'The mechanic dropped out, searching again' },
   forumReply: { az: 'Yazınıza cavab', ru: 'Ответ на ваш вопрос', en: 'New answer to your post' },
   forumReplyUsta: { az: '🔧 Usta yazınıza cavab verdi', ru: '🔧 Мастер ответил на ваш вопрос', en: '🔧 A mechanic answered your post' },
+  contactCrash: { az: '🚨 {name} qəza keçirmiş ola bilər', ru: '🚨 {name}, возможно, попал(а) в аварию', en: '🚨 {name} may have crashed' },
+  contactCrashBody: { az: 'Siz onun təcili kontaktısınız. Yerini xəritədə açın və zəng edin.', ru: 'Вы — его/её экстренный контакт. Откройте место на карте и позвоните.', en: "You're their emergency contact. Open the location and call them." },
   forumReplyToYou: { az: 'Cavabınıza cavab yazdılar', ru: 'Вам ответили на форуме', en: 'Someone replied to you' },
 };
 
@@ -130,14 +132,29 @@ async function onSosInsert(db: SupabaseClient, p: Payload) {
     urgent: true,
   }));
 
-  // Crash: SMS the sender's emergency contacts (they may be unconscious).
-  if (auto && smsConfigured() && r.sender && p.lat != null && p.lng != null) {
+  // Crash: tell the sender's emergency contacts (the rider may be unconscious).
+  if (auto && r.sender) {
     const { data: me } = await db.from('profiles')
       .select('name,lang,emergency_contacts').eq('id', r.sender).maybeSingle();
     const contacts = ((me?.emergency_contacts as string[] | null) ?? []).slice(0, 5);
-    const link = `https://maps.google.com/?q=${p.lat},${p.lng}`;
-    const text = CRASH_SMS[lang(me?.lang)].replace('{name}', me?.name ?? '').replace('{link}', link);
-    await Promise.all(contacts.map((c) => sendSms(c, text).catch(() => false)));
+    if (!contacts.length) return;
+    const name = (me?.name as string | null) || '';
+
+    // Contacts who use YoldashMoto get a loud push straight away, SMS or not.
+    const { data: users } = await db.from('profiles').select('id,lang').in('phone', contacts).neq('id', r.sender);
+    await fanout(db, (users ?? []).map((u) => ({ user_id: u.id, lang: u.lang })), (_t, l) => ({
+      title: tr('contactCrash', l).replace('{name}', name),
+      body: tr('contactCrashBody', l),
+      route: `/sos/view/${r.id}`,
+      urgent: true,
+    }));
+
+    // Everyone gets an SMS once an SMS provider is configured (TWILIO_* secrets).
+    if (smsConfigured() && p.lat != null && p.lng != null) {
+      const link = `https://maps.google.com/?q=${p.lat},${p.lng}`;
+      const text = CRASH_SMS[lang(me?.lang)].replace('{name}', name).replace('{link}', link);
+      await Promise.all(contacts.map((c) => sendSms(c, text).catch(() => false)));
+    }
   }
 }
 
