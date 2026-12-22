@@ -18,6 +18,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'garage_history_profile.dart' show roleEmoji;
 import 'electro_garage.dart' show egImg, egLogoLight;
+import 'social_login.dart';
 
 /// AZ · RU · EN switcher.
 class LangSwitch extends ConsumerWidget {
@@ -418,6 +419,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
           block: true,
           busy: busy,
           onTap: busy ? null : _login),
+      const SocialButtons(),
       Center(
         child: TextButton(
           onPressed: () => ymAlert(context,
@@ -624,6 +626,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             selected: role == r,
             onTap: () => setState(() => role = r),
           ),
+        const SocialButtons(),
         const Spacer(),
         YmBtn(l.t('continue'),
             kind: YmBtnKind.accent,

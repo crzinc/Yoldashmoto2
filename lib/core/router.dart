@@ -17,6 +17,7 @@ import '../features/garage_history_profile.dart';
 import '../features/home_map.dart';
 import '../features/marketplace.dart';
 import '../features/mechanic.dart';
+import '../features/parts.dart';
 import '../features/misc.dart';
 import '../features/sos.dart';
 import 'art.dart';
@@ -88,6 +89,8 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/contacts', builder: (_, __) => const ContactsScreen()),
       GoRoute(path: '/eg/:id', builder: (_, st) => EgModelScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/fleet', builder: (_, __) => const FleetScreen()),
+      GoRoute(path: '/my-parts', builder: (_, __) => const MyPartsScreen()),
+      GoRoute(path: '/part/:id', builder: (_, st) => PartScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/my-listings', builder: (_, __) => const MyListingsScreen()),
       GoRoute(path: '/listing/new', builder: (_, __) => const ListingEditScreen()),
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),

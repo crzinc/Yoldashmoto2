@@ -18,6 +18,7 @@ import 'core/repo.dart';
 import 'core/store.dart';
 import 'core/telemetry.dart';
 import 'features/garage_history_profile.dart' show endSession;
+import 'features/social_login.dart';
 
 Future<void> main() => runWithTelemetry(_main);
 
@@ -132,12 +133,15 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
     super.initState();
     if (!hasSupabase) return;
     _sub = sb.auth.onAuthStateChange.listen((ev) {
-      if (ev.event == AuthChangeEvent.signedIn) setTelemetryUser(myUid);
+      if (ev.event == AuthChangeEvent.signedIn) {
+        setTelemetryUser(myUid);
+        unawaited(finishSocialSignIn(ref));
+      }
       if (ev.event == AuthChangeEvent.signedOut) {
         setTelemetryUser(null);
         if (ref.read(sessionProvider).loggedIn) ref.read(sessionProvider.notifier).logout();
       }
-    });
+    }, onError: (Object e) => socialSignInFailed(ref, e));
     if (ref.read(sessionProvider).loggedIn) unawaited(_syncProfile());
   }
 

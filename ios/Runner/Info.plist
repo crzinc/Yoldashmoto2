@@ -76,6 +76,23 @@
 	<false/>
 	<key>NSMotionUsageDescription</key>
 	<string>Motion sensors detect a hard impact so YoldashMoto can alert nearby riders after a crash.</string>
+	<!-- Google sign-in returns to app.yoldashmoto://login-callback; the
+	     Supabase plugin handles it, not the Flutter router. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>app.yoldashmoto.login</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>app.yoldashmoto</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>DartDefines</key>
 	<string>$(DART_DEFINES)</string>
 	<key>LSApplicationQueriesSchemes</key>

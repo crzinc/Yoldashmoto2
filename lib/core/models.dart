@@ -523,6 +523,35 @@ class ChatMsg {
 }
 
 /// Public question / remark under a listing.
+/// Spare part sold by a mechanic (table mech_parts). Name, phone and area
+/// come from the mechanic's page.
+class Part {
+  final String id, mechanicId, category, title, condition; // condition: new | used
+  final int priceAzn;
+  final String? fits, desc, ownerId, mechName, phone, area;
+  final List<String> photos;
+  final bool inStock, blocked;
+  final DateTime createdAt;
+  const Part({
+    required this.id,
+    required this.mechanicId,
+    required this.category,
+    required this.title,
+    required this.priceAzn,
+    required this.createdAt,
+    this.condition = 'new',
+    this.fits,
+    this.desc,
+    this.ownerId,
+    this.mechName,
+    this.phone,
+    this.area,
+    this.photos = const [],
+    this.inStock = true,
+    this.blocked = false,
+  });
+}
+
 class ListingComment {
   final String id, text;
   final String? authorId, authorName;

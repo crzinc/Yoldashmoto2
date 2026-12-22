@@ -26,6 +26,7 @@ import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 import 'forum.dart' show MyForumPostsCard;
 import 'social.dart' show SocialSection;
+import 'social_login.dart' show isSocialAccount;
 
 /// Version from the app bundle (pubspec version + build).
 final appVersionProvider = FutureProvider<String>((_) async {
@@ -193,7 +194,7 @@ class ProfileScreen extends ConsumerWidget {
                 [(ThemeMode.system, l.t('theme_system')), (ThemeMode.light, l.t('theme_light')), (ThemeMode.dark, l.t('theme_dark'))], s.themeMode, sn.setTheme),
           ),
           if (hasSupabase)
-            YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
+            if (!isSocialAccount) YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
           YmRow(
               icon: Icons.support_agent_rounded,
               title: l.t('support'),
@@ -404,6 +405,7 @@ class _MasterCard extends ConsumerWidget {
         YmBtn(l.t('editProfile'), small: true, kind: YmBtnKind.accent, onTap: () => showMasterForm(context)),
         if (public != null) YmBtn(l.t('viewMyPage'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, public)),
         if (mp.approved) YmBtn(l.t('workCtaBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => context.push('/work')),
+        if (mp.approved) YmBtn(l.t('myParts'), small: true, kind: YmBtnKind.ghost, onTap: () => context.push('/my-parts')),
       ]),
     ]);
   }

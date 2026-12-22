@@ -18,6 +18,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show PageTopCard, SubscriptionTile;
 import 'moto_picker.dart' show pickMotoBrand;
+import 'parts.dart' show MechanicParts;
 
 /// What a mechanic can fix (mechanic_profiles.skills).
 const mechSkills = [
@@ -525,6 +526,7 @@ class MasterSheet extends ConsumerWidget {
       ]),
       if (m.kind == 'garage' && ref.watch(sessionProvider).role != UserRole.mechanic)
         YmNote(l.t('garageNoCall')),
+      MechanicParts(mechanicId: m.id),
       _Reviews(mechanicId: m.id),
       if (m.ownerId != myUid) _ReportLink(refType: 'mechanic', refId: m.id),
     ]);

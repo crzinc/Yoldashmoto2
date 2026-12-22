@@ -170,6 +170,20 @@ final towProvider = StreamProvider<List<TowInfo>>(
 final listingsProvider =
     StreamProvider<List<Listing>>((ref) => Repo.listingsLive());
 
+/// Spare parts of every public mechanic page, newest first.
+final partsProvider = StreamProvider<List<Part>>((ref) => Repo.partsLive());
+
+/// The signed-in mechanic's own parts (sold and hidden ones too).
+final myPartsProvider = FutureProvider<List<Part>>((ref) async {
+  final mp = await ref.watch(myMechProvider.future);
+  return mp == null ? const [] : Repo.myParts(mp.id);
+});
+
+void refreshParts(WidgetRef ref) {
+  ref.invalidate(partsProvider);
+  ref.invalidate(myPartsProvider);
+}
+
 /// Motorcycle makes and models; loaded once per app run.
 final motoCatalogProvider = StreamProvider<List<MotoBrand>>((ref) => Repo.motoCatalogLive());
 

@@ -22,6 +22,7 @@ import 'billing.dart' show showPromoteListing;
 import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
 import 'electro_garage.dart';
 import 'moto_picker.dart';
+import 'parts.dart' show PartsView;
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -114,8 +115,8 @@ class _MarketState extends ConsumerState<MarketScreen> {
   /// "Show N listings" scrolls here.
   final _results = GlobalKey();
 
-  /// Electro Garage section instead of riders' listings.
-  late bool shop = widget.shop;
+  /// ads (riders' listings) | parts (mechanics) | shop (Electro Garage)
+  late String tab = widget.shop ? 'shop' : 'ads';
 
   @override
   void dispose() {
@@ -260,11 +261,10 @@ class _MarketState extends ConsumerState<MarketScreen> {
         });
     final cities = everything.map((e) => e.city).where((c) => c.trim().isNotEmpty).toSet().toList()..sort();
 
-    final segment = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
-      child: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)),
-    );
-    if (shop) return EgShopView(segment: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)));
+    final bar = EgSegment(tab: tab, l: l, onChanged: (v) => setState(() => tab = v));
+    if (tab == 'shop') return EgShopView(segment: bar);
+    if (tab == 'parts') return PartsView(segment: bar);
+    final segment = Padding(padding: const EdgeInsets.symmetric(horizontal: YmSpace.page), child: bar);
 
     final digits = [FilteringTextInputFormatter.digitsOnly];
     Widget numField(TextEditingController c, String hint, {int max = 7}) => TextField(
@@ -580,7 +580,7 @@ class ListingSheet extends ConsumerWidget {
           aspectRatio: 16 / 10,
           child: e.photos.isEmpty
               ? BikeArt(kind: listingKind(e), color: listingColor(e), widthFactor: .8)
-              : _Carousel(urls: e.photos),
+              : PhotoCarousel(urls: e.photos),
         ),
       ),
       Wrap(spacing: 8, runSpacing: 8, children: [
@@ -911,14 +911,15 @@ List<(String, String?)> _specRows(L10n l, Listing e) {
 }
 
 /// Swipeable listing photos with page dots; tap opens full screen.
-class _Carousel extends StatefulWidget {
+/// Swipeable photos; a tap opens the full-screen viewer.
+class PhotoCarousel extends StatefulWidget {
   final List<String> urls;
-  const _Carousel({required this.urls});
+  const PhotoCarousel({super.key, required this.urls});
   @override
-  State<_Carousel> createState() => _CarouselState();
+  State<PhotoCarousel> createState() => _CarouselState();
 }
 
-class _CarouselState extends State<_Carousel> {
+class _CarouselState extends State<PhotoCarousel> {
   int page = 0;
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [

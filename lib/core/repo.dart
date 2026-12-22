@@ -1185,6 +1185,101 @@ class Repo {
     }
   }
 
+  // ───────────────────── Spare parts (mechanics) ─────────────────────
+
+  static const _partCols = '*,m:mechanic_profiles(owner,status,display_name,phone,area)';
+
+  static Part _part(Map<String, dynamic> r) {
+    final m = (r['m'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+    return Part(
+      id: r['id'] as String,
+      mechanicId: r['mechanic'] as String,
+      category: (r['category'] as String?) ?? 'other',
+      title: (r['title'] as String?) ?? '',
+      priceAzn: (r['price_azn'] as num?)?.toInt() ?? 0,
+      condition: (r['condition'] as String?) ?? 'new',
+      fits: r['fits'] as String?,
+      desc: r['description'] as String?,
+      photos: _strs(r['photos']),
+      inStock: r['in_stock'] != false,
+      blocked: r['blocked'] == true,
+      createdAt: _t(r['created_at']),
+      ownerId: m['owner'] as String?,
+      mechName: m['display_name'] as String?,
+      phone: m['phone'] as String?,
+      area: m['area'] as String?,
+    );
+  }
+
+  static Stream<List<Part>> partsLive() async* {
+    if (!hasSupabase) {
+      yield List.of(Demo.parts);
+      return;
+    }
+    await _restoreBlocks();
+    yield* _swr('parts', _partRows, (o) => [
+          // The owner also gets own rows of a hidden page: not public, not shown.
+          for (final r in _rows(o))
+            if ((r['m'] as Map?)?['status'] == 'approved') _part(r)
+        ].where((e) => _shown(e.ownerId)).toList());
+  }
+
+  static Future<List<Map<String, dynamic>>> _partRows() async {
+    final res = await Future.wait([
+      sb.from('mech_parts').select(_partCols).eq('blocked', false).order('created_at', ascending: false).limit(500),
+      _loadBlocks().then((_) => const <Map<String, dynamic>>[]),
+    ]);
+    return res.first;
+  }
+
+  static Future<List<Part>> myParts(String mechanicId) async {
+    if (!hasSupabase) return [for (final e in Demo.parts) if (e.mechanicId == mechanicId) e];
+    final rows = await sb.from('mech_parts').select(_partCols).eq('mechanic', mechanicId).order('created_at', ascending: false);
+    return rows.map(_part).toList();
+  }
+
+  /// Null when saved, else the text key of the error.
+  static Future<String?> savePart(Part e, {bool isNew = false}) async {
+    if (!hasSupabase) {
+      Demo.parts.removeWhere((x) => x.id == e.id);
+      Demo.parts.insert(0, e);
+      return null;
+    }
+    try {
+      final row = {
+        'category': e.category,
+        'title': e.title,
+        'price_azn': e.priceAzn,
+        'condition': e.condition,
+        'fits': e.fits,
+        'description': e.desc,
+        'photos': e.photos,
+        'in_stock': e.inStock,
+      };
+      if (isNew) {
+        await sb.from('mech_parts').insert({'id': e.id, 'mechanic': e.mechanicId, ...row});
+      } else {
+        await sb.from('mech_parts').update(row).eq('id', e.id);
+      }
+      return null;
+    } catch (err) {
+      return err.toString().contains('parts_limit') ? 'partLimit' : 'errGeneric';
+    }
+  }
+
+  static Future<bool> deletePart(String id) async {
+    if (!hasSupabase) {
+      Demo.parts.removeWhere((x) => x.id == id);
+      return true;
+    }
+    try {
+      await sb.from('mech_parts').delete().eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<Set<String>> favorites() async {
     final uid = myUid;
     if (uid == null) return {};

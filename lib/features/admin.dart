@@ -345,7 +345,11 @@ class _Complaints extends ConsumerWidget {
                     title: c.text,
                     subtitle: '${c.refType} · ${l.ago(c.at)}',
                     // Forum: ref = post id, or "post/reply" for an answer.
-                    onTap: c.refType.startsWith('forum_') ? () => context.push('/forum/${c.refId.split('/').first}') : null,
+                    onTap: c.refType.startsWith('forum_')
+                        ? () => context.push('/forum/${c.refId.split('/').first}')
+                        : c.refType == 'part'
+                            ? () => context.push('/part/${c.refId}')
+                            : null,
                     trailing: TextButton(
                       onPressed: () async {
                         await Repo.resolveComplaint(c.id);

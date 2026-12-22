@@ -865,7 +865,13 @@ class _WorkState extends ConsumerState<WorkScreen> {
       children: [
         if (!mp.approved) ...[
           YmNotice(mp.statusReason ?? l.t('mstatusBody_${mp.status}'), tone: mp.status == 'review' ? YmTone.warn : YmTone.danger),
-        ] else if (mp.kind == 'garage') ...[
+        ] else
+          YmSection(children: [
+            YmRow(icon: Icons.inventory_2_outlined, title: l.t('myParts'), subtitle: l.t('myPartsSub'), onTap: () => context.push('/my-parts')),
+          ]),
+        if (!mp.approved)
+          const SizedBox.shrink()
+        else if (mp.kind == 'garage') ...[
           // A workshop: riders ride over, it takes no calls.
           YmAppear(
             child: YmCard(children: [
