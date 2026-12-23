@@ -114,7 +114,7 @@ void main() {
     expect(find.text(lbl('ccLbl')), findsOneWidget);
     expect(find.text(lbl('fuelSystemLbl')), findsOneWidget);
     expect(find.text(lbl('voltageLbl')), findsNothing);
-    await tester.tap(find.text(l.t('eng_electric')));
+    await tester.tap(find.text(l.t('tileElectric')));
     await tester.pump();
     expect(find.text(lbl('ccLbl')), findsNothing);
     expect(find.text(lbl('powerKwLbl')), findsOneWidget);

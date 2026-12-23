@@ -104,8 +104,8 @@ void main() {
 
     testWidgets('workshops tab with the call card ($lang)', (tester) async {
       await _pump(tester, lang, const MastersScreen());
-      expect(find.text(l.up(l.t('callHeroKicker'))), findsOneWidget);
-      expect(find.text(l.t('callHeroBtn')), findsOneWidget);
+      expect(find.text(l.t('callStripTitle')), findsOneWidget);
+      expect(find.text(l.t('callStripBtn')), findsWidgets);
       expect(find.byType(MasterCard), findsWidgets);
       expect(tester.takeException(), isNull);
     });
@@ -120,7 +120,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('SOS form asks petrol / electric only ($lang)', (tester) async {
+    testWidgets('SOS form asks petrol / electric, tags optional ($lang)', (tester) async {
       final errors = <FlutterErrorDetails>[];
       final old = FlutterError.onError;
       FlutterError.onError = errors.add;
@@ -131,7 +131,8 @@ void main() {
       }
       expect(errors, isEmpty);
       expect(find.text(l.up(l.t('engT_petrol'))), findsOneWidget);
-      expect(find.text(l.t('sos_chain')), findsNothing);
+      // What happened is an optional tag, not a required problem.
+      expect(find.text(l.t('sosTag_chain').replaceFirst(RegExp(r'^\S+\s+'), '')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
