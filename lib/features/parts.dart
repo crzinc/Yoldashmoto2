@@ -197,7 +197,7 @@ class PartCard extends ConsumerWidget {
         onTap: () => showYmSheet(context, PartSheet(e: e)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AspectRatio(
-            aspectRatio: 4 / 3,
+            aspectRatio: 1,
             child: Stack(fit: StackFit.expand, children: [
               Opacity(opacity: e.inStock ? 1 : .45, child: _PartImage(e: e)),
               Positioned(
@@ -208,13 +208,12 @@ class PartCard extends ConsumerWidget {
                   if (!e.inStock) YmStatusPill(l.t('partSold'), kind: YmPillKind.busy),
                 ]),
               ),
+              Positioned(left: 0, right: 0, bottom: 0, child: PhotoCaption(fmtPrice(e.priceAzn), size: 21, icon: e.photos.length > 1 ? Icons.collections_rounded : null)),
             ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(fmtPrice(e.priceAzn), style: ymDisplay(context, 20)),
-              const SizedBox(height: 3),
               Text(e.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
               const SizedBox(height: 3),
               Text([l.t('cond_${e.condition}'), if (e.fits?.isNotEmpty == true) e.fits!].join(' · '),

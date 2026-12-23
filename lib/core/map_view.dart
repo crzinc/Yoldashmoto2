@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -42,6 +43,11 @@ class YmMarker {
   final Offset anchor;
   final int z;
   final VoidCallback? onTap;
+
+  /// Network photo drawn in the pin: it is loaded first, then [photoPin]
+  /// draws the bitmap ([pin] when it cannot be loaded).
+  final String? photo;
+  final Widget Function(ui.Image)? photoPin;
   const YmMarker({
     required this.id,
     required this.point,
@@ -51,6 +57,8 @@ class YmMarker {
     this.anchor = const Offset(.5, .5),
     this.z = 0,
     this.onTap,
+    this.photo,
+    this.photoPin,
   });
 }
 
@@ -291,12 +299,44 @@ class _SketchMap extends StatelessWidget {
               top: at(m.point).dy - m.size.height * m.anchor.dy,
               width: m.size.width,
               height: m.size.height,
-              child: GestureDetector(onTap: m.onTap, child: Center(child: m.pin)),
+              child: GestureDetector(onTap: m.onTap, child: Center(child: _SketchPin(m, key: ValueKey('${m.id}|${m.photo}')))),
             ),
         ]),
       );
     });
   }
+}
+
+/// A pin of the demo map: the photo replaces the plain pin once it is here.
+class _SketchPin extends StatefulWidget {
+  final YmMarker m;
+  const _SketchPin(this.m, {super.key});
+  @override
+  State<_SketchPin> createState() => _SketchPinState();
+}
+
+class _SketchPinState extends State<_SketchPin> {
+  ui.Image? _img;
+
+  @override
+  void initState() {
+    super.initState();
+    final m = widget.m;
+    if (m.photo == null || m.photoPin == null) return;
+    _photo(m.photo!).then((i) {
+      if (!mounted) return i?.dispose();
+      setState(() => _img = i);
+    });
+  }
+
+  @override
+  void dispose() {
+    _img?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _img == null ? widget.m.pin : widget.m.photoPin!(_img!);
 }
 
 class _SketchPainter extends CustomPainter {
@@ -412,7 +452,7 @@ class _PinBitmaps {
 
   static gm.BitmapDescriptor? get(YmMarker m,
       {required bool dark, required double dpr, required ThemeData theme, required VoidCallback onReady}) {
-    final key = '${m.look}|$dark|$dpr';
+    final key = '${m.look}|${m.photo}|$dark|$dpr';
     final hit = _cache[key];
     if (hit != null) return hit;
     final waiting = _waiting[key];
@@ -423,8 +463,12 @@ class _PinBitmaps {
     _waiting[key] = [onReady];
     unawaited(() async {
       try {
-        final png = await renderPinPng(m.pin, m.size, dpr, theme);
+        final img = m.photo == null || m.photoPin == null ? null : await _photo(m.photo!);
+        final png = await renderPinPng(img == null ? m.pin : m.photoPin!(img), m.size, dpr, theme);
+        img?.dispose();
         _cache[key] = gm.BitmapDescriptor.bytes(png, imagePixelRatio: dpr);
+        // No network just now: the plain pin stays a minute, then it is tried again.
+        if (m.photo != null && img == null) Timer(const Duration(minutes: 1), () => _cache.remove(key));
       } catch (e, st) {
         debugPrint('marker render failed: $e\n$st');
         _cache[key] = gm.BitmapDescriptor.defaultMarker;
@@ -435,6 +479,25 @@ class _PinBitmaps {
     }());
     return null;
   }
+}
+
+/// Decoded pin photo, or null when it does not arrive in 5 s.
+Future<ui.Image?> _photo(String url) async {
+  final done = Completer<ui.Image?>();
+  final stream = CachedNetworkImageProvider(url, maxWidth: 160).resolve(ImageConfiguration.empty);
+  final listener = ImageStreamListener((i, _) {
+    if (!done.isCompleted) done.complete(i.image.clone());
+    i.dispose();
+  }, onError: (_, __) {
+    if (!done.isCompleted) done.complete(null);
+  });
+  stream.addListener(listener);
+  final img = await done.future.timeout(const Duration(seconds: 5), onTimeout: () {
+    done.complete(null);
+    return null;
+  });
+  stream.removeListener(listener);
+  return img;
 }
 
 /// Lays out and paints [child] off screen, returns PNG bytes.
@@ -500,6 +563,34 @@ class MePuck extends StatelessWidget {
           ),
         ),
       ]);
+}
+
+/// A person or mechanic drawn with their photo. The map passes the decoded
+/// [image]; the keyless preview and lists pass [url].
+class PhotoPin extends StatelessWidget {
+  final ui.Image? image;
+  final String? url;
+  final Color ring;
+  final double size, radius;
+  final bool dim;
+  const PhotoPin({super.key, this.image, this.url, required this.ring, this.size = 42, double? radius, this.dim = false})
+      : radius = radius ?? size / 2;
+  @override
+  Widget build(BuildContext context) => Opacity(
+        opacity: dim ? .6 : 1,
+        child: Container(
+          width: size,
+          height: size,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(color: ring, borderRadius: BorderRadius.circular(radius)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius - 3),
+            child: image != null
+                ? RawImage(image: image, fit: BoxFit.cover)
+                : Image(image: CachedNetworkImageProvider(url!, maxWidth: 160), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
+          ),
+        ),
+      );
 }
 
 /// SOS marker (demo `.mk-sos` + `.mk-halo`): red disc, "!", halo.

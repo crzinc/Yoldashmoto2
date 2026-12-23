@@ -94,20 +94,24 @@ class Session {
   final bool loggedIn;
   final UserRole role;
   final bool isAdmin;
+
+  /// First Google / Apple sign-in: nickname and motorcycle not answered yet.
+  final bool needsSetup;
   const Session(
-      {this.loggedIn = false, this.role = UserRole.rider, this.isAdmin = false});
-  Session copyWith({bool? loggedIn, UserRole? role, bool? isAdmin}) => Session(
+      {this.loggedIn = false, this.role = UserRole.rider, this.isAdmin = false, this.needsSetup = false});
+  Session copyWith({bool? loggedIn, UserRole? role, bool? isAdmin, bool? needsSetup}) => Session(
         loggedIn: loggedIn ?? this.loggedIn,
         role: role ?? this.role,
         isAdmin: isAdmin ?? this.isAdmin,
+        needsSetup: needsSetup ?? this.needsSetup,
       );
   bool get isProvider => role == UserRole.mechanic || role == UserRole.tow;
 }
 
 class SessionN extends StateNotifier<Session> {
   SessionN([super.init = const Session()]);
-  void login(UserRole r, {bool admin = false}) {
-    state = state.copyWith(loggedIn: true, role: r, isAdmin: admin);
+  void login(UserRole r, {bool admin = false, bool setup = false}) {
+    state = state.copyWith(loggedIn: true, role: r, isAdmin: admin, needsSetup: setup);
     Prefs.setBool(Prefs.loggedIn, true);
     Prefs.setStr(Prefs.role, r.name);
   }
@@ -116,6 +120,8 @@ class SessionN extends StateNotifier<Session> {
     state = const Session();
     Prefs.setBool(Prefs.loggedIn, false);
   }
+
+  void setupDone() => state = state.copyWith(needsSetup: false);
 
   void setRole(UserRole r) {
     state = state.copyWith(role: r);
@@ -138,6 +144,15 @@ final profilePhoneProvider = StateProvider<String>((_) => '');
 final profileUsernameProvider = StateProvider<String>((_) => '');
 final profileRidingProvider = StateProvider<String>((_) => 'personal');
 final profilePhotoProvider = StateProvider<String?>((_) => null);
+final profileBioProvider = StateProvider<String>((_) => '');
+
+/// Photos on my page (up to [maxProfilePhotos]), newest first.
+final profileGalleryProvider = StateProvider<List<String>>((_) => const []);
+const maxProfilePhotos = 12;
+
+/// Somebody's page; null = hidden (blocked, deleted) or not available.
+final publicProfileProvider =
+    FutureProvider.autoDispose.family<PublicProfile?, String>((ref, id) => Repo.publicProfile(id));
 
 // ───────────────────────── Location ─────────────────────────
 

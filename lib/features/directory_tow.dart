@@ -16,6 +16,7 @@ import '../core/services.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'profile.dart' show PersonRow;
 import 'billing.dart' show PageTopCard, SubscriptionTile;
 import 'moto_picker.dart' show pickMotoBrand;
 import 'parts.dart' show MechanicParts;
@@ -526,6 +527,7 @@ class MasterSheet extends ConsumerWidget {
       ]),
       if (m.kind == 'garage' && ref.watch(sessionProvider).role != UserRole.mechanic)
         YmNote(l.t('garageNoCall')),
+      if (m.ownerId != myUid) PersonRow(m.ownerId),
       MechanicParts(mechanicId: m.id),
       _Reviews(mechanicId: m.id),
       if (m.ownerId != myUid) _ReportLink(refType: 'mechanic', refId: m.id),

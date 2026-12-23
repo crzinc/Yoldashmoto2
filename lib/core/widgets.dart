@@ -624,6 +624,26 @@ class YmLeadingIcon extends StatelessWidget {
   }
 }
 
+/// White text on a dark fade at the bottom of a photo (price).
+class PhotoCaption extends StatelessWidget {
+  final String text;
+  final double size;
+  final IconData? icon;
+  const PhotoCaption(this.text, {super.key, this.size = 18, this.icon});
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: Container(
+          padding: EdgeInsets.fromLTRB(size * .45, size * 1.1, size * .45, size * .35),
+          decoration: const BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xC8000000)])),
+          child: Row(children: [
+            Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: ymDisplay(context, size, color: Colors.white))),
+            if (icon != null) Icon(icon, size: size * .85, color: Colors.white),
+          ]),
+        ),
+      );
+}
+
 class YmAvatar extends StatelessWidget {
   final String name;
   final double radius;
@@ -639,7 +659,7 @@ class YmAvatar extends StatelessWidget {
   Widget build(BuildContext context) => CircleAvatar(
         radius: radius,
         backgroundColor: context.ym.soft,
-        foregroundImage: url != null && url!.startsWith('http') ? NetworkImage(url!) : null,
+        foregroundImage: url != null && url!.startsWith('http') ? CachedNetworkImageProvider(url!, maxWidth: (radius * 6).round()) : null,
         child: Text(initials(name),
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: radius * .7, color: context.ym.ink)),
       );

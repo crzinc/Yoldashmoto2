@@ -25,6 +25,19 @@ class Demo {
         inspectionUntil: DateTime.now().add(const Duration(days: 120))),
   ];
 
+  static PublicProfile? profile(String id) => switch (id) {
+        'd1' || 'd2' || 'd3' || 'd5' => PublicProfile(
+            id: id,
+            name: const {'d1': 'Elvin Məmmədov', 'd2': 'Nigar Əliyeva', 'd3': 'Rauf Həsənov', 'd5': 'Kamal Quliyev'}[id]!,
+            username: const {'d1': 'elvin', 'd2': 'nigar', 'd3': 'rauf', 'd5': 'kamal'}[id],
+            bio: tr('Hər həftəsonu yoldayam', 'Каждые выходные в пути', 'On the road every weekend'),
+            friendState: 'friend',
+            friends: 14,
+            bikes: const [Bike(id: 'x1', make: 'Yamaha', model: 'MT-07', year: 2021, cc: 689)],
+          ),
+        _ => null,
+      };
+
   static final mechanics = <MechanicInfo>[
     const MechanicInfo(
         id: 'm1',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:share_plus/share_plus.dart';
 import '../core/backend.dart';
 import '../core/geo.dart';
+import '../core/l10n.dart';
 import '../core/map_view.dart';
 import '../core/notify.dart';
 import '../core/services.dart';
@@ -17,7 +19,7 @@ import '../core/widgets.dart';
 
 // ───────────────────────── Friends ─────────────────────────
 
-final _friendsProvider = FutureProvider.autoDispose<List<Friend>>((ref) => SocialRepo.friends());
+final friendsProvider = FutureProvider.autoDispose<List<Friend>>((ref) => SocialRepo.friends());
 
 class FriendsScreen extends ConsumerWidget {
   const FriendsScreen({super.key});
@@ -31,7 +33,7 @@ class FriendsScreen extends ConsumerWidget {
       final r = await SocialRepo.request(v);
       if (!context.mounted) return;
       ymToast(context, l.t('socReq_$r'));
-      ref.invalidate(_friendsProvider);
+      ref.invalidate(friendsProvider);
       if (r == 'accepted') ref.read(socialProvider.notifier).setHasFriends(true);
     } catch (e) {
       if (context.mounted) ymToast(context, l.t(errorCode(e)));
@@ -44,7 +46,7 @@ class FriendsScreen extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) ymToast(context, ref.read(l10nProvider).t(errorCode(e)));
     }
-    ref.invalidate(_friendsProvider);
+    ref.invalidate(friendsProvider);
     unawaited(ref.read(socialProvider.notifier).refresh());
   }
 
@@ -52,7 +54,7 @@ class FriendsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = ref.watch(l10nProvider);
     final p = context.ym;
-    final async = ref.watch(_friendsProvider);
+    final async = ref.watch(friendsProvider);
     final social = ref.watch(socialProvider);
     final live = {for (final f in ref.watch(friendsLiveProvider).valueOrNull ?? const <LiveRider>[]) f.id: f};
     final me = ref.watch(profileUsernameProvider);
@@ -65,7 +67,7 @@ class FriendsScreen extends ConsumerWidget {
       title: l.t('socFriends'),
       actions: [IconButton(icon: const Icon(Icons.person_add_alt_1_rounded), tooltip: l.t('socAddFriend'), onPressed: () => _add(context, ref))],
       body: RefreshIndicator(
-        onRefresh: () async => ref.invalidate(_friendsProvider),
+        onRefresh: () async => ref.invalidate(friendsProvider),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(YmSpace.page, YmSpace.sm, YmSpace.page, YmSpace.xl),
           children: [
@@ -93,9 +95,10 @@ class FriendsScreen extends ConsumerWidget {
               YmSection(title: l.t('socIncoming'), children: [
                 for (final f in incoming)
                   YmRow(
-                    leading: _Avatar(f.name),
+                    leading: _Avatar(f.name, url: f.photoUrl),
                     title: f.name,
                     subtitle: f.username != null ? '@${f.username}' : null,
+                    onTap: () => context.push('/u/${f.id}'),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       IconButton(
                         tooltip: l.t('socDecline'),
@@ -117,7 +120,7 @@ class FriendsScreen extends ConsumerWidget {
               YmSection(title: l.t('socFriends'), children: [
                 for (final f in friends)
                   YmRow(
-                    leading: _Avatar(f.name, online: live[f.id] != null && !live[f.id]!.stale),
+                    leading: _Avatar(f.name, url: f.photoUrl, online: live[f.id] != null && !live[f.id]!.stale),
                     title: f.name,
                     subtitle: switch (live[f.id]) {
                       null => l.t('socHidden'),
@@ -131,7 +134,7 @@ class FriendsScreen extends ConsumerWidget {
               YmSection(title: l.t('socOutgoing'), children: [
                 for (final f in outgoing)
                   YmRow(
-                    leading: _Avatar(f.name),
+                    leading: _Avatar(f.name, url: f.photoUrl),
                     title: f.name,
                     subtitle: l.t('socWaiting'),
                     trailing: TextButton(
@@ -153,7 +156,7 @@ class FriendsScreen extends ConsumerWidget {
       Builder(
         builder: (ctx) => YmSheetBody(children: [
           Row(children: [
-            _Avatar(f.name, size: 52, online: r != null && !r.stale),
+            _Avatar(f.name, url: f.photoUrl, size: 52, online: r != null && !r.stale),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -171,10 +174,14 @@ class FriendsScreen extends ConsumerWidget {
                   center: r!.point!,
                   zoom: 15,
                   interactive: false,
-                  markers: [YmMarker(id: 'f', point: r.point!, look: 'friend:${f.name}:${r.stale}', pin: FriendPin(name: f.name, stale: r.stale), size: const Size(44, 44))],
+                  markers: [_riderMarker(ctx, r, null)],
                 ),
               ),
             ),
+          YmBtn(l.t('pfOpen'), kind: YmBtnKind.accent, block: true, icon: Icons.person_rounded, onTap: () {
+            Navigator.of(ctx).pop();
+            context.push('/u/${f.id}');
+          }),
           if (r?.point != null)
             YmBtn(l.t('socRoute'), kind: YmBtnKind.ink, block: true, icon: Icons.directions_rounded,
                 onTap: () => openNav(r!.point!)),
@@ -191,14 +198,16 @@ class FriendsScreen extends ConsumerWidget {
 
 class _Avatar extends StatelessWidget {
   final String name;
+  final String? url;
   final double size;
   final bool online;
-  const _Avatar(this.name, {this.size = 44, this.online = false});
+  const _Avatar(this.name, {this.url, this.size = 44, this.online = false});
   @override
   Widget build(BuildContext context) => Stack(children: [
         CircleAvatar(
           radius: size / 2,
           backgroundColor: context.ym.accent.withValues(alpha: .2),
+          foregroundImage: url == null ? null : CachedNetworkImageProvider(url!, maxWidth: (size * 3).round()),
           child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .4, color: context.ym.ink)),
         ),
@@ -240,19 +249,57 @@ class FriendPin extends StatelessWidget {
 }
 
 /// Friends' pins for the main map.
-List<YmMarker> friendMarkers(List<LiveRider> riders, void Function(LiveRider) onTap) => [
-      for (final r in riders)
-        if (r.point != null)
-          YmMarker(
-            id: 'f:${r.id}',
-            point: r.point!,
-            look: 'friend:${r.name}:${r.stale}',
-            pin: FriendPin(name: r.name, stale: r.stale),
-            size: const Size(44, 44),
-            z: 2,
-            onTap: () => onTap(r),
+List<YmMarker> friendMarkers(BuildContext context, List<LiveRider> riders, void Function(LiveRider) onTap) =>
+    [for (final r in riders) if (r.point != null) _riderMarker(context, r, () => onTap(r))];
+
+YmMarker _riderMarker(BuildContext context, LiveRider r, VoidCallback? onTap, {bool warn = false}) {
+  final p = context.ym;
+  return YmMarker(
+    id: 'f:${r.id}',
+    point: r.point!,
+    look: 'friend:${r.name}:${r.stale}:$warn',
+    pin: FriendPin(name: r.name, stale: r.stale, warn: warn),
+    photo: r.photoUrl,
+    photoPin: (i) => PhotoPin(image: i, ring: warn ? p.sos : (r.stale ? p.muted : p.accent), dim: r.stale),
+    size: const Size(46, 46),
+    z: 2,
+    onTap: onTap,
+  );
+}
+
+String _seen(L10n l, LiveRider r) => r.stale
+    ? (r.updatedAt == null ? l.t('rideNoSignal') : l.f('socSeen', {'ago': l.ago(r.updatedAt!)}))
+    : r.speedKmh >= 5
+        ? l.f('socRiding', {'kmh': r.speedKmh.round().toString()})
+        : l.t('socOnline');
+
+/// A rider tapped on the map: who it is, their page, the way there.
+Future<void> showRiderSheet(BuildContext context, WidgetRef ref, LiveRider r) {
+  final l = ref.read(l10nProvider);
+  return showYmSheet(
+    context,
+    Builder(
+      builder: (ctx) => YmSheetBody(children: [
+        Row(children: [
+          _Avatar(r.name, url: r.photoUrl, size: 60, online: !r.stale),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(r.name, style: ctx.text.headlineSmall),
+              Text([if (r.username != null) '@${r.username}', _seen(l, r)].join(' · '), style: TextStyle(color: ctx.ym.muted)),
+            ]),
           ),
-    ];
+        ]),
+        YmBtn(l.t('pfOpen'), kind: YmBtnKind.accent, block: true, icon: Icons.person_rounded, onTap: () {
+          Navigator.of(ctx).pop();
+          context.push('/u/${r.id}');
+        }),
+        if (r.point != null)
+          YmBtn(l.t('socRoute'), kind: YmBtnKind.ghost, block: true, icon: Icons.directions_rounded, onTap: () => openNav(r.point!)),
+      ]),
+    ),
+  );
+}
 
 // ───────────────────────── Group ride ─────────────────────────
 
@@ -383,15 +430,7 @@ class _RideScreenState extends ConsumerState<RideScreen> {
             markers: [
               for (final m in others)
                 if (m.point != null)
-                  YmMarker(
-                    id: 'r:${m.id}',
-                    point: m.point!,
-                    look: 'friend:${m.name}:${m.stale}:${_warned.contains(m.id)}',
-                    pin: FriendPin(name: m.name, stale: m.stale, warn: _warned.contains(m.id)),
-                    size: const Size(44, 44),
-                    z: 2,
-                    onTap: () => ctl.move(m.point!, 16),
-                  ),
+                  _riderMarker(context, m, () => showRiderSheet(context, ref, m), warn: _warned.contains(m.id)),
               if (me != null) YmMarker(id: 'me', point: me, look: 'me', pin: const MePuck(), size: const Size(44, 44), z: 5),
             ],
           ),
@@ -425,7 +464,9 @@ class _RideScreenState extends ConsumerState<RideScreen> {
                 if (others.isEmpty) YmRow(icon: Icons.hourglass_empty_rounded, title: l.t('rideNobody')),
                 for (final m in others)
                   YmRow(
-                    leading: FriendPin(name: m.name, stale: m.stale, warn: _warned.contains(m.id)),
+                    leading: m.photoUrl == null
+                        ? FriendPin(name: m.name, stale: m.stale, warn: _warned.contains(m.id))
+                        : _Avatar(m.name, url: m.photoUrl, online: !m.stale),
                     title: m.name,
                     subtitle: [
                       if (m.point != null && me != null) fmtKm(kmBetween(me, m.point!)),

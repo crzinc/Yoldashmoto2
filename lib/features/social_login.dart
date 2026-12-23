@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -57,6 +58,48 @@ bool isSocialEmail(String? email) =>
 
 bool get isSocialAccount => hasSupabase && isSocialEmail(sb.auth.currentUser?.email);
 
+/// How this session was opened, from the access token: a username account
+/// with a linked Google signs in without a password but keeps its own e-mail.
+bool isSocialSession(String? jwt) {
+  try {
+    final part = jwt!.split('.')[1];
+    final amr = (jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(part)))) as Map)['amr'] as List;
+    return amr.isNotEmpty && amr.every((m) => (m is Map ? m['method'] : m) != 'password');
+  } catch (_) {
+    return false;
+  }
+}
+
+/// E-mail of the linked Google account ('' when Google gives none), null = not linked.
+final linkedGoogleProvider = FutureProvider.autoDispose<String?>((ref) async {
+  if (!hasSupabase || myUid == null) return null;
+  for (final i in await sb.auth.getUserIdentities()) {
+    if (i.provider == 'google') return (i.identityData?['email'] as String?) ?? '';
+  }
+  return null;
+});
+
+bool _linking = false;
+
+/// Joins Google to the account that is signed in now.
+Future<void> _linkGoogle() async {
+  _linking = true;
+  final ok = await sb.auth.linkIdentity(
+    OAuthProvider.google,
+    redirectTo: socialRedirect,
+    authScreenLaunchMode: LaunchMode.inAppBrowserView,
+    queryParams: {'prompt': 'select_account'},
+  );
+  if (!ok) throw StateError('browser');
+}
+
+Future<void> _closeSheet() async {
+  if (defaultTargetPlatform != TargetPlatform.iOS) return;
+  try {
+    await closeInAppWebView();
+  } catch (_) {}
+}
+
 final socialBusyProvider = StateProvider<bool>((_) => false);
 
 /// Apple tells the name only once, at the first sign-in.
@@ -89,15 +132,22 @@ Future<void> _apple() async {
 /// Called on every `signedIn` event. Google comes back through a link, maybe
 /// after Android restarted the app, so it cannot be awaited by the button.
 Future<void> finishSocialSignIn(WidgetRef ref) async {
-  if (!isSocialAccount || ref.read(sessionProvider).loggedIn || ref.read(socialBusyProvider)) return;
+  if (_linking && ref.read(sessionProvider).loggedIn) {
+    _linking = false;
+    await _closeSheet();
+    ref.invalidate(linkedGoogleProvider);
+    _toast(ref.read(l10nProvider).t('googleLinked'));
+    return;
+  }
+  if (!(isSocialAccount || isSocialSession(sb.auth.currentSession?.accessToken)) ||
+      ref.read(sessionProvider).loggedIn ||
+      ref.read(socialBusyProvider)) {
+    return;
+  }
   ref.read(socialBusyProvider.notifier).state = true;
   final l = ref.read(l10nProvider);
   try {
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      try {
-        await closeInAppWebView();
-      } catch (_) {}
-    }
+    await _closeSheet();
     final user = sb.auth.currentUser!;
     final name = _appleName;
     _appleName = null;
@@ -108,13 +158,12 @@ Future<void> finishSocialSignIn(WidgetRef ref) async {
       return;
     }
     if (name != null && name.length >= 2 && await Backend.updateProfile({'name': name})) row['name'] = name;
-    final created = DateTime.tryParse(user.createdAt);
-    final isNew = created != null && DateTime.now().difference(created).inMinutes.abs() < 3;
+    // New here: the nickname and the motorcycle are asked first (/setup).
+    final isNew = row['needs_setup'] == true;
     await applyProfile(ref, row: row);
-    _toast(isNew ? l.t('socialNew') : l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
-    // New here: phone, bike and "I am a mechanic / tow" are on the profile.
+    if (!isNew) _toast(l.f('welcomeName', {'name': ref.read(profileNameProvider)}));
     final ctx = rootNavKey.currentContext;
-    if (ctx != null && ctx.mounted) ctx.go(isNew ? '/profile' : '/map');
+    if (ctx != null && ctx.mounted) ctx.go(isNew ? '/setup' : '/map');
   } catch (e, st) {
     reportError(e, st, 'finishSocialSignIn');
     _toast(l.t('errGeneric'));
@@ -125,8 +174,52 @@ Future<void> finishSocialSignIn(WidgetRef ref) async {
 
 /// The sign-in page came back with an error (or was cancelled there).
 void socialSignInFailed(WidgetRef ref, Object e) {
-  if (ref.read(sessionProvider).loggedIn || e is! AuthException) return;
-  _toast(ref.read(l10nProvider).t('socialFailed'));
+  if (e is! AuthException) return;
+  final l = ref.read(l10nProvider);
+  if (_linking) {
+    _linking = false;
+    unawaited(_closeSheet());
+    _toast(l.t(linkErrorKey(e)));
+    return;
+  }
+  if (!ref.read(sessionProvider).loggedIn) _toast(l.t('socialFailed'));
+}
+
+/// This Google account already opens another YoldashMoto account, or other.
+String linkErrorKey(Object e) {
+  final s = e.toString().toLowerCase();
+  return s.contains('identity_already_exists') || s.contains('already linked') ? 'googleTaken' : 'googleLinkFailed';
+}
+
+/// Profile → "Link Google": sign in with one tap next time. Shows the linked
+/// address afterwards; hidden while Google sign-in is off.
+class GoogleLinkRow extends ConsumerWidget {
+  const GoogleLinkRow({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(socialProvidersProvider).valueOrNull?.google != true) return const SizedBox.shrink();
+    final linked = ref.watch(linkedGoogleProvider);
+    if (!linked.hasValue) return const SizedBox.shrink();
+    final l = ref.watch(l10nProvider);
+    final mail = linked.value;
+    return YmRow(
+      leading: SizedBox(width: 40, height: 40, child: Center(child: SvgPicture.string(_googleLogo, width: 22, height: 22))),
+      title: l.t(mail == null ? 'googleLink' : 'googleLinkedRow'),
+      subtitle: mail == null ? l.t('googleLinkSub') : (mail.isEmpty ? null : mail),
+      trailing: mail == null ? null : Icon(Icons.check_circle_rounded, color: context.ym.ok),
+      onTap: mail != null
+          ? null
+          : () async {
+              try {
+                await _linkGoogle();
+              } catch (e, st) {
+                _linking = false;
+                reportError(e, st, 'linkGoogle');
+                if (context.mounted) ymToast(context, l.t(linkErrorKey(e)));
+              }
+            },
+    );
+  }
 }
 
 void _toast(String msg) {

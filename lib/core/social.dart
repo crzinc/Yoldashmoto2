@@ -16,19 +16,19 @@ enum FriendState { friend, incoming, outgoing }
 
 class Friend {
   final String id, name;
-  final String? username;
+  final String? username, photoUrl;
   final FriendState state;
-  const Friend({required this.id, required this.name, this.username, required this.state});
+  const Friend({required this.id, required this.name, this.username, this.photoUrl, required this.state});
 }
 
 /// A friend or ride member with their last known position.
 class LiveRider {
   final String id, name;
-  final String? username;
+  final String? username, photoUrl;
   final LatLng? point;
   final double speedKmh;
   final DateTime? updatedAt;
-  const LiveRider({required this.id, required this.name, this.username, this.point, this.speedKmh = 0, this.updatedAt});
+  const LiveRider({required this.id, required this.name, this.username, this.photoUrl, this.point, this.speedKmh = 0, this.updatedAt});
 
   /// No fresh position for 3 minutes: phone off, no signal or app closed.
   bool get stale => updatedAt == null || DateTime.now().difference(updatedAt!).inMinutes >= 3;
@@ -51,6 +51,7 @@ LiveRider _live(Map r) => LiveRider(
       id: r['id'] as String,
       name: (r['name'] as String?)?.trim().isNotEmpty == true ? r['name'] as String : (r['username'] as String? ?? ''),
       username: r['username'] as String?,
+      photoUrl: r['photo_url'] as String?,
       point: r['lat'] == null ? null : LatLng((r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),
       speedKmh: (r['speed_kmh'] as num?)?.toDouble() ?? 0,
       updatedAt: DateTime.tryParse('${r['updated_at']}')?.toLocal(),
@@ -89,6 +90,7 @@ class SocialRepo {
           id: r['id'] as String,
           name: (r['name'] as String?)?.trim().isNotEmpty == true ? r['name'] as String : (r['username'] as String? ?? ''),
           username: r['username'] as String?,
+          photoUrl: r['photo_url'] as String?,
           state: FriendState.values.byName(r['state'] as String),
         ),
     ];

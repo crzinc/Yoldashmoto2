@@ -78,6 +78,8 @@ String errorCode(Object e) {
       s.contains('connection')) {
     return 'errNetwork';
   }
+  if (s.contains('username_taken')) return 'errUsernameTaken';
+  if (s.contains('bad_username')) return 'errUsername';
   if (s.contains('chat_closed')) return 'errChatClosed';
   if (s.contains('ride_full')) return 'errRideFull';
   if (s.contains('ridenotfound')) return 'errRideNotFound';
@@ -136,6 +138,17 @@ class Backend {
     } catch (_) {
       return true; // the unique index still guards sign-up
     }
+  }
+
+  /// Answers of the first Google / Apple sign-in. Throws `username_taken`.
+  static Future<void> finishSetup({required String username, required String name, String? phone, required String riding}) async {
+    if (!hasSupabase) return;
+    await sb.rpc('finish_setup', params: {
+      'p_username': normalizeUsername(username),
+      'p_name': name,
+      'p_phone': phone ?? '',
+      'p_riding': riding,
+    });
   }
 
   /// Signed-in user changes their own password.

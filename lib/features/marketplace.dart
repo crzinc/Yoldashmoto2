@@ -23,6 +23,7 @@ import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
 import 'electro_garage.dart';
 import 'moto_picker.dart';
 import 'parts.dart' show PartsView;
+import 'profile.dart' show PersonRow;
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -486,7 +487,7 @@ class ListingCard extends ConsumerWidget {
         onTap: () => showListingSheet(context, e.id),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AspectRatio(
-            aspectRatio: 4 / 3,
+            aspectRatio: 1,
             child: Stack(fit: StackFit.expand, children: [
               e.photos.isNotEmpty
                   ? YmNetImage(e.photos.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => BikeArt(kind: listingKind(e), color: listingColor(e)))
@@ -494,13 +495,15 @@ class ListingCard extends ConsumerWidget {
               Positioned(
                 left: 8,
                 top: 8,
-                child: Wrap(spacing: 4, children: [
+                right: 42,
+                child: Wrap(spacing: 4, runSpacing: 4, children: [
                   if (e.vip) const YmStatusPill('VIP', kind: YmPillKind.vip),
                   if (e.boosted && !e.vip) const YmStatusPill('⚡ BOOST', kind: YmPillKind.blue),
+                  if (e.inspected) YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk),
                   if (mine) YmStatusPill(l.t('yours')),
                 ]),
               ),
-              if (e.inspected) Positioned(left: 8, bottom: 8, child: YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk)),
+              Positioned(left: 0, right: 0, bottom: 0, child: PhotoCaption(fmtPrice(e.priceAzn), size: 21, icon: e.photos.length > 1 ? Icons.collections_rounded : null)),
               Positioned(
                 right: 6,
                 top: 6,
@@ -520,8 +523,6 @@ class ListingCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(fmtPrice(e.priceAzn), style: ymDisplay(context, 20)),
-              const SizedBox(height: 3),
               Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
               const SizedBox(height: 3),
               Text('${e.year} · ${fmtNum(e.mileage)} ${l.t('u_km')}',
@@ -603,6 +604,7 @@ class ListingSheet extends ConsumerWidget {
         (l.t('seller'), fmtPhone(e.phone)),
       ]),
       Text(e.desc?.isNotEmpty == true ? e.desc! : l.t('noDesc'), style: context.text.bodyLarge),
+      if (!mine) PersonRow(e.sellerId),
       Row(children: [
         Expanded(
           child: Text(

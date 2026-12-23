@@ -707,8 +707,41 @@ class Repo {
           oilLastKm: (r['oil_last_km'] as num?)?.toInt(),
           insuranceUntil: DateTime.tryParse('${r['insurance_until']}'),
           inspectionUntil: DateTime.tryParse('${r['inspection_until']}'),
+          photoUrl: r['photo_url'] as String?,
         )
     ];
+  }
+
+  static Future<PublicProfile?> publicProfile(String id) async {
+    if (!hasSupabase) return Demo.profile(id);
+    if (myUid == null) return null;
+    final r = await sb.rpc('public_profile', params: {'p_id': id});
+    if (r == null) return null;
+    final m = (r as Map).cast<String, dynamic>();
+    return PublicProfile(
+      id: m['id'] as String,
+      name: (m['name'] as String?)?.trim().isNotEmpty == true ? m['name'] as String : (m['username'] as String? ?? ''),
+      role: (m['role'] as String?) ?? 'rider',
+      username: m['username'] as String?,
+      photoUrl: m['photo_url'] as String?,
+      bio: m['bio'] as String?,
+      mechanicId: m['mechanic'] as String?,
+      towId: m['tow'] as String?,
+      friendState: m['friend_state'] as String?,
+      friends: (m['friends'] as num?)?.toInt() ?? 0,
+      photos: (m['photos'] as List?)?.cast<String>() ?? const [],
+      bikes: [
+        for (final b in ((m['bikes'] as List?) ?? const []).cast<Map>())
+          Bike(
+            id: b['id'] as String,
+            make: (b['make'] as String?) ?? '',
+            model: (b['model'] as String?) ?? '',
+            year: (b['year'] as num?)?.toInt() ?? 0,
+            cc: (b['cc'] as num?)?.toInt(),
+            photoUrl: b['photo_url'] as String?,
+          )
+      ],
+    );
   }
 
   static String? _day(DateTime? d) =>
@@ -734,6 +767,7 @@ class Repo {
         'oil_last_km': b.oilLastKm,
         'insurance_until': _day(b.insuranceUntil),
         'inspection_until': _day(b.inspectionUntil),
+        'photo_url': b.photoUrl,
       };
       if (isNew) {
         await sb.from('bikes').insert(row);

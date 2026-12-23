@@ -349,7 +349,9 @@ class _Complaints extends ConsumerWidget {
                         ? () => context.push('/forum/${c.refId.split('/').first}')
                         : c.refType == 'part'
                             ? () => context.push('/part/${c.refId}')
-                            : null,
+                            : c.refType == 'user'
+                                ? () => context.push('/u/${c.refId}')
+                                : null,
                     trailing: TextButton(
                       onPressed: () async {
                         await Repo.resolveComplaint(c.id);

@@ -63,6 +63,7 @@ class Bike {
   /// at the last change, insurance and technical inspection end dates.
   final int? odometerKm, oilEveryKm, oilLastKm;
   final DateTime? insuranceUntil, inspectionUntil;
+  final String? photoUrl;
   const Bike(
       {required this.id,
       required this.make,
@@ -75,12 +76,13 @@ class Bike {
       this.oilEveryKm,
       this.oilLastKm,
       this.insuranceUntil,
-      this.inspectionUntil});
+      this.inspectionUntil,
+      this.photoUrl});
 
   Bike withName(String make, String model) => Bike(
       id: id, make: make, model: model, year: year, cc: cc, plate: plate, color: color,
       odometerKm: odometerKm, oilEveryKm: oilEveryKm, oilLastKm: oilLastKm,
-      insuranceUntil: insuranceUntil, inspectionUntil: inspectionUntil);
+      insuranceUntil: insuranceUntil, inspectionUntil: inspectionUntil, photoUrl: photoUrl);
 
   /// Km left to the next oil change (negative = overdue), when all is known.
   int? get oilLeftKm =>
@@ -105,6 +107,33 @@ class Bike {
         if (plate != null && plate!.isNotEmpty) plate,
         if (color != null && color!.isNotEmpty) color,
       ].join(' · ');
+}
+
+/// What signed-in people see of each other (RPC public_profile): never the
+/// phone, plate or place.
+class PublicProfile {
+  final String id, name, role;
+  final String? username, photoUrl, bio, mechanicId, towId;
+
+  /// 'friend' | 'incoming' | 'outgoing' | null
+  final String? friendState;
+  final List<String> photos;
+  final List<Bike> bikes;
+  final int friends;
+  const PublicProfile({
+    required this.id,
+    required this.name,
+    this.role = 'rider',
+    this.username,
+    this.photoUrl,
+    this.bio,
+    this.mechanicId,
+    this.towId,
+    this.friendState,
+    this.photos = const [],
+    this.bikes = const [],
+    this.friends = 0,
+  });
 }
 
 class SosEvent {

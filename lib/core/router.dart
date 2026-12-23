@@ -18,6 +18,7 @@ import '../features/home_map.dart';
 import '../features/marketplace.dart';
 import '../features/mechanic.dart';
 import '../features/parts.dart';
+import '../features/profile.dart';
 import '../features/misc.dart';
 import '../features/sos.dart';
 import 'art.dart';
@@ -47,6 +48,9 @@ GoRouter buildRouter(SessionRefresh refresh) {
       final s = refresh.value;
       final loc = state.uri.path;
       if (!s.loggedIn && !_publicRoutes.contains(loc)) return '/welcome';
+      // First Google / Apple sign-in: nickname and motorcycle come first.
+      if (s.loggedIn && s.needsSetup && loc != '/setup' && loc != '/terms') return '/setup';
+      if (s.loggedIn && !s.needsSetup && loc == '/setup') return '/map';
       if (s.loggedIn && ['/welcome', '/login', '/signup'].contains(loc)) return '/map';
       // Client-side convenience only — RLS is the real guard.
       if ((loc == '/admin' || loc.startsWith('/admin/')) && !s.isAdmin) return '/map';
@@ -58,6 +62,8 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
       GoRoute(path: '/signup', builder: (_, __) => const SignupScreen()),
+      GoRoute(path: '/setup', builder: (_, __) => const SetupScreen()),
+      GoRoute(path: '/u/:id', builder: (_, st) => PublicProfileScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       StatefulShellRoute.indexedStack(
         builder: (ctx, state, shell) => AppShell(shell: shell),

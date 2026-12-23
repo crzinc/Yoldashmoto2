@@ -268,6 +268,8 @@ Future<void> applyProfile(WidgetRef ref,
   ref.read(profileUsernameProvider.notifier).state =
       (row?['username'] as String?) ?? '';
   ref.read(profilePhotoProvider.notifier).state = row?['photo_url'] as String?;
+  ref.read(profileBioProvider.notifier).state = (row?['bio'] as String?) ?? '';
+  ref.read(profileGalleryProvider.notifier).state = (row?['photos'] as List?)?.cast<String>() ?? const [];
   final r = (row?['riding_type'] as String?) ?? riding ?? 'personal';
   ref.read(profileRidingProvider.notifier).state = r;
   await Prefs.setStr(Prefs.name, finalName);
@@ -288,7 +290,7 @@ Future<void> applyProfile(WidgetRef ref,
   final role = row == null ? fallbackRole : roleFrom(row['role'] as String?);
   ref
       .read(sessionProvider.notifier)
-      .login(role, admin: (row?['is_admin'] as bool?) ?? false);
+      .login(role, admin: (row?['is_admin'] as bool?) ?? false, setup: row?['needs_setup'] == true);
 }
 
 /// Light page with "← Geri" text button (demo `.auth .in`).

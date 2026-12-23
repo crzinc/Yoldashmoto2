@@ -171,7 +171,11 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
       unawaited(Prefs.setStr(Prefs.username, username));
     }
     ref.read(profilePhotoProvider.notifier).state = row['photo_url'] as String?;
-    ref.read(sessionProvider.notifier).login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true);
+    ref.read(profileBioProvider.notifier).state = (row['bio'] as String?) ?? '';
+    ref.read(profileGalleryProvider.notifier).state = (row['photos'] as List?)?.cast<String>() ?? const [];
+    ref
+        .read(sessionProvider.notifier)
+        .login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true, setup: row['needs_setup'] == true);
     // Contacts were device-only before; make sure the server has them.
     final local = ref.read(emergencyContactsProvider);
     final remote = (row['emergency_contacts'] as List?)?.cast<String>() ?? const [];
