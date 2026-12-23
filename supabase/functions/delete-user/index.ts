@@ -1,14 +1,15 @@
 // YoldashMoto · Edge Function: delete-user
-// POST /functions/v1/delete-user  { user_id?: string }
+// POST /functions/v1/delete-user  { user_id?: string, apple_code?: string }
 // - Regular user: deletes OWN account (auth JWT required).
 // - Admin (profiles.is_admin): may delete any user_id.
 // Client CANNOT delete auth.users directly (needs service_role).
 //
 // Deploy: supabase functions deploy delete-user
 // SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY are injected
-// by the platform.
+// by the platform. APPLE_SIGNIN_KEY / APPLE_SIGNIN_KEY_ID: see _shared/apple.ts.
 
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { revokeApple } from '../_shared/apple.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -65,6 +66,24 @@ Deno.serve(async (req) => {
       await admin.from('admin_logs').insert({ admin: user.id, action: 'delete_user', ref: target });
     }
 
+    // 0. Sign in with Apple: withdraw the app's access. A failure is logged
+    //    and never stops the deletion.
+    let appleRevoked: boolean | undefined;
+    const apple = user.identities?.find((i) => i.provider === 'apple');
+    const sub = (apple?.identity_data?.sub as string | undefined) ?? apple?.id;
+    if (target === user.id && sub && typeof body.apple_code === 'string' && body.apple_code) {
+      appleRevoked = false;
+      try {
+        const key = Deno.env.get('APPLE_SIGNIN_KEY');
+        const kid = Deno.env.get('APPLE_SIGNIN_KEY_ID');
+        if (!key || !kid) throw new Error('apple: key not set');
+        await revokeApple(body.apple_code, sub, key, kid);
+        appleRevoked = true;
+      } catch (e) {
+        console.error('apple revoke failed', (e as Error).message);
+      }
+    }
+
     // 1. Owned storage objects (avatars / SOS photos / listings / docs).
     for (const bucket of ['avatars', 'sos-photos', 'listings', 'docs']) {
       try {
@@ -81,7 +100,7 @@ Deno.serve(async (req) => {
     const { error: delErr } = await admin.auth.admin.deleteUser(target);
     if (delErr) throw delErr;
 
-    return json({ ok: true });
+    return json({ ok: true, apple_revoked: appleRevoked });
   } catch (e) {
     console.error('delete-user failed', e);
     return json({ error: 'internal' }, 500);

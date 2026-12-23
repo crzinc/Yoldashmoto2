@@ -129,6 +129,25 @@ Future<void> _apple() async {
   await sb.auth.signInWithIdToken(provider: OAuthProvider.apple, idToken: token, nonce: nonce);
 }
 
+/// Before an account made with Apple is deleted, Apple confirms once more and
+/// gives the code the server needs to withdraw the app's access.
+/// `cancelled`: the sheet was closed; any other problem never blocks deletion.
+Future<({String? code, bool cancelled})> appleDeletionCode() async {
+  const none = (code: null, cancelled: false);
+  if (!hasSupabase || kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return none;
+  try {
+    final ids = await sb.auth.getUserIdentities();
+    if (!ids.any((i) => i.provider == 'apple')) return none;
+    final c = await SignInWithApple.getAppleIDCredential(scopes: const []);
+    return (code: c.authorizationCode, cancelled: false);
+  } on SignInWithAppleAuthorizationException catch (e) {
+    return (code: null, cancelled: e.code == AuthorizationErrorCode.canceled);
+  } catch (e, st) {
+    reportError(e, st, 'appleDeletionCode');
+    return none;
+  }
+}
+
 /// Called on every `signedIn` event. Google comes back through a link, maybe
 /// after Android restarted the app, so it cannot be awaited by the button.
 Future<void> finishSocialSignIn(WidgetRef ref) async {

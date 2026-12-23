@@ -633,6 +633,12 @@ class L10n {
     },
     'deleteSubManage': {'az': 'Google Play-i aç', 'ru': 'Открыть Google Play', 'en': 'Open Google Play'},
     'deleteSubContinue': {'az': 'Yenə də sil', 'ru': 'Всё равно удалить', 'en': 'Delete anyway'},
+    'deleteAppleQ': {'az': 'Apple təsdiqi alınmadı', 'ru': 'Apple не подтвердил', 'en': 'Apple did not confirm'},
+    'deleteAppleBody': {
+      'az': 'Hesabı yenə də silə bilərsiniz. Onda Apple icazəsini iPhone ayarlarında, Apple ID bölməsində özünüz ləğv edin.',
+      'ru': 'Аккаунт всё равно можно удалить. Тогда отзовите доступ Apple сами: настройки iPhone, раздел Apple ID.',
+      'en': 'You can still delete the account. Then remove the Apple access yourself in iPhone Settings, under your Apple ID.',
+    },
     'deleteAccountBody': {
       'az': 'Profil, motolar, elanlar və tarixçə həmişəlik silinəcək.',
       'ru': 'Профиль, мотоциклы, объявления и история будут удалены навсегда.',

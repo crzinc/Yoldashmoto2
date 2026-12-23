@@ -27,7 +27,7 @@ import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, s
 import 'forum.dart' show MyForumPostsCard;
 import 'social.dart' show SocialSection;
 import 'profile.dart' show MyProfilePage;
-import 'social_login.dart' show GoogleLinkRow, isSocialAccount;
+import 'social_login.dart' show GoogleLinkRow, appleDeletionCode, isSocialAccount;
 
 /// Version from the app bundle (pubspec version + build).
 final appVersionProvider = FutureProvider<String>((_) async {
@@ -238,7 +238,14 @@ class ProfileScreen extends ConsumerWidget {
     final ok = await ymConfirm(context,
         title: l.t('deleteAccountQ'), body: l.t('deleteAccountBody'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
     if (!ok) return;
-    final erased = await Backend.deleteAccount();
+    final apple = await appleDeletionCode();
+    if (apple.cancelled) {
+      if (!context.mounted) return;
+      final anyway = await ymConfirm(context,
+          title: l.t('deleteAppleQ'), body: l.t('deleteAppleBody'), confirm: l.t('deleteSubContinue'), cancel: l.t('cancel'), destructive: true);
+      if (!anyway) return;
+    }
+    final erased = await Backend.deleteAccount(appleCode: apple.code);
     if (!erased && hasSupabase && myUid != null) {
       await Backend.report('account_deletion', myUid!, 'User requested account deletion');
     }

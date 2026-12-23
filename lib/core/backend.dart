@@ -264,11 +264,12 @@ class Backend {
   }
 
   /// GDPR erasure via the delete-user Edge Function (service_role).
-  static Future<bool> deleteAccount() async {
+  /// [appleCode] lets it also revoke the Sign in with Apple token.
+  static Future<bool> deleteAccount({String? appleCode}) async {
     if (!hasSupabase) return true;
     if (myUid == null) return false;
     try {
-      final res = await sb.functions.invoke('delete-user', body: {});
+      final res = await sb.functions.invoke('delete-user', body: {if (appleCode != null) 'apple_code': appleCode});
       return res.status == 200;
     } catch (e, st) {
       reportError(e, st, 'deleteAccount');
