@@ -21,7 +21,7 @@
 <body>
 <main>
 <h1>YoldashMoto</h1>
-<p class="muted">Privacy Policy · Məxfilik siyasəti · Политика конфиденциальности<br>Effective / Qüvvədədir / Действует с: 23.10.2026</p>
+<p class="muted">Privacy Policy · Məxfilik siyasəti · Политика конфиденциальности<br>Effective / Qüvvədədir / Действует с: 23.12.2026</p>
 <nav><a href="#en">English</a><a href="#az">Azərbaycanca</a><a href="#ru">Русский</a></nav>
 
 <!-- ═══════════════════ ENGLISH ═══════════════════ -->
@@ -33,8 +33,10 @@
 <h3>1. Information we collect</h3>
 <ul>
 <li><b>Account:</b> username, password (stored only as a secure hash by our authentication provider), name, phone number (optional for riders, required for mechanic and tow pages), profile photo, language and role (rider / mechanic / tow operator).</li>
+<li><b>Sign in with Google or Apple</b> (optional): we receive your name, e-mail address and an account ID from Google or Apple. We never see your Google or Apple password. Your e-mail is not shown to other users.</li>
+<li><b>Your profile</b> (optional): a short bio, profile and gallery photos, and photos of your bikes.</li>
 <li><b>Precise location:</b> used to show the map, send and receive SOS alerts, call a mechanic and sort the directory by distance. A coarse copy of your last location (about 100 m) is stored so the server can alert you about an SOS nearby while the app is closed. While a mechanic is online or on a job, their live position is shared with the rider of that order.</li>
-<li><b>Location in the background:</b> only if you turn on crash detection. The app then runs a visible foreground service (with a permanent notification) that reads location and motion sensors to detect a crash. You can turn it off at any time in the app settings.</li>
+<li><b>Location in the background:</b> only if you turn on crash detection. The app then runs a visible foreground service (with a permanent notification) that reads location and motion sensors to detect a crash. While it runs, friends you share your location with, members of your group ride and people with your live link also see your position when the app is minimized. You can turn it off at any time in the app settings.</li>
 <li><b>Motion sensors:</b> accelerometer data is processed on the device only, to detect a crash. It is not uploaded.</li>
 <li><b>Content you add:</b> SOS details (problem type, comment, landmark, photos), mechanic orders, your bikes, marketplace listings (description, price, photos, contact phone), mechanic / tow page details, reviews and complaints.</li>
 <li><b>Emergency contacts:</b> phone numbers you add, stored on our server so the app can notify them (for example by SMS) after a detected crash.</li>
@@ -54,6 +56,8 @@
 <h3>3. Who can see your information</h3>
 <ul>
 <li><b>Other users</b>, only as needed: during an active SOS, nearby riders see its location and details, and riders who respond can see your name and phone; during a mechanic order, you and the mechanic see each other's name, phone and location; listings and mechanic / tow pages are public with the contact phone you entered. On the general map your position is shown approximately and without your name.</li>
+<li><b>Your profile page</b> is visible to signed-in users: name, username, bio, photos, bikes (make, model, year, photo; never the plate), number of friends, your listings and spare parts. Your phone and e-mail are not shown there. People you blocked cannot see it.</li>
+<li><b>Friends and group rides:</b> friends you accepted and members of a ride you joined see your name, photo and live location on the map while you share it. You can turn sharing off at any time.</li>
 <li><b>Service providers</b> that process data on our behalf: Supabase (database, authentication, file storage, server functions), Google Firebase Cloud Messaging (push notifications), Google Maps Platform (maps), Google Play (purchases), Sentry (crash reports), and an SMS provider (Twilio) if emergency SMS is enabled.</li>
 <li><b>Authorities</b>, if required by law.</li>
 </ul>
@@ -98,8 +102,10 @@
 <h3>1. Topladığımız məlumatlar</h3>
 <ul>
 <li><b>Hesab:</b> istifadəçi adı, şifrə (yalnız təhlükəsiz hash şəklində saxlanılır), ad, telefon nömrəsi (sürücü üçün könüllü, usta və evakuator səhifəsi üçün mütləq), profil şəkli, dil və rol.</li>
+<li><b>Google və ya Apple ilə giriş</b> (könüllü): Google və ya Apple-dan adınızı, e-poçt ünvanınızı və hesab identifikatorunu alırıq. Google və ya Apple şifrənizi heç vaxt görmürük. E-poçtunuz başqa istifadəçilərə göstərilmir.</li>
+<li><b>Profiliniz</b> (könüllü): qısa məlumat, profil və qalereya şəkilləri, motosikletlərinizin şəkilləri.</li>
 <li><b>Dəqiq yer:</b> xəritə, SOS göndərmək və almaq, usta çağırmaq və kataloqu məsafəyə görə sıralamaq üçün. Tətbiq bağlı olanda yaxınlıqdakı SOS barədə xəbərdar etmək üçün son yerinizin təxmini surəti (~100 m) saxlanılır. Usta onlayn və ya sifarişdə olanda onun canlı yeri həmin sifarişin sürücüsünə görünür.</li>
-<li><b>Arxa planda yer:</b> yalnız qəza aşkarlanmasını yandırsanız. Bu zaman tətbiq daimi bildirişli görünən xidmət işə salır, qəzanı aşkar etmək üçün yer və hərəkət sensorlarını oxuyur. Ayarlarda istənilən vaxt söndürə bilərsiniz.</li>
+<li><b>Arxa planda yer:</b> yalnız qəza aşkarlanmasını yandırsanız. Bu zaman tətbiq daimi bildirişli görünən xidmət işə salır, qəzanı aşkar etmək üçün yer və hərəkət sensorlarını oxuyur. O işlədiyi müddətdə yerinizi paylaşdığınız dostlar, qrup sürüşünün üzvləri və canlı linkinizi alanlar tətbiq yığılmış olanda da yerinizi görür. Ayarlarda istənilən vaxt söndürə bilərsiniz.</li>
 <li><b>Hərəkət sensorları:</b> akselerometr məlumatları yalnız cihazda emal olunur, serverə göndərilmir.</li>
 <li><b>Əlavə etdiyiniz məzmun:</b> SOS (problem, şərh, nişan, şəkillər), usta sifarişləri, motosikletləriniz, elanlar (təsvir, qiymət, şəkillər, telefon), usta / evakuator səhifəsi, rəylər və şikayətlər.</li>
 <li><b>Təcili kontaktlar:</b> əlavə etdiyiniz nömrələr qəzadan sonra onlara xəbər vermək (məsələn, SMS ilə) üçün serverdə saxlanılır.</li>
@@ -119,6 +125,8 @@
 <h3>3. Məlumatlarınızı kim görür</h3>
 <ul>
 <li><b>Digər istifadəçilər</b>, yalnız lazım olduqda: aktiv SOS zamanı yaxınlıqdakı sürücülər onun yerini və təfərrüatlarını, köməyə gələnlər adınızı və telefonunuzu görür; usta sifarişində siz və usta bir-birinizin adını, telefonunu və yerini görürsünüz; elanlar və usta / evakuator səhifələri göstərdiyiniz telefonla açıqdır. Ümumi xəritədə yeriniz təxmini və adsız göstərilir.</li>
+<li><b>Profil səhifəniz</b> hesabı olan istifadəçilərə görünür: ad, istifadəçi adı, qısa məlumat, şəkillər, motosikletlər (marka, model, il, şəkil; dövlət nömrəsi heç vaxt), dostların sayı, elanlarınız və ehtiyat hissələriniz. Telefonunuz və e-poçtunuz orada göstərilmir. Blokladığınız adamlar onu görmür.</li>
+<li><b>Dostlar və qrup sürüşü:</b> qəbul etdiyiniz dostlar və qoşulduğunuz sürüşün üzvləri siz paylaşdığınız müddətdə adınızı, şəklinizi və canlı yerinizi xəritədə görür. Paylaşmanı istənilən vaxt söndürə bilərsiniz.</li>
 <li><b>Xidmət təminatçıları:</b> Supabase (baza, giriş, fayllar, server funksiyaları), Google Firebase Cloud Messaging (bildirişlər), Google Maps Platform (xəritə), Google Play (alışlar), Sentry (xəta hesabatları), təcili SMS aktivdirsə SMS təminatçısı (Twilio).</li>
 <li><b>Dövlət orqanları</b>, qanun tələb etdikdə.</li>
 </ul>
@@ -163,8 +171,10 @@
 <h3>1. Какие данные мы собираем</h3>
 <ul>
 <li><b>Аккаунт:</b> логин, пароль (хранится только в виде защищённого хэша), имя, телефон (для райдера по желанию, для страниц механика и эвакуатора обязательно), фото профиля, язык и роль.</li>
+<li><b>Вход через Google или Apple</b> (по желанию): мы получаем от Google или Apple ваше имя, адрес электронной почты и идентификатор аккаунта. Ваш пароль Google или Apple мы никогда не видим. Почта не показывается другим пользователям.</li>
+<li><b>Ваш профиль</b> (по желанию): краткое описание, фото профиля и галереи, фото ваших мотоциклов.</li>
 <li><b>Точное местоположение:</b> для карты, отправки и получения SOS, вызова механика и сортировки каталога по расстоянию. Примерная копия последнего местоположения (~100 м) хранится, чтобы сервер мог предупредить вас о SOS рядом, когда приложение закрыто. Пока механик онлайн или на заказе, его текущая позиция видна райдеру этого заказа.</li>
-<li><b>Местоположение в фоне:</b> только если вы включили детектор аварий. Тогда приложение запускает видимый фоновый сервис (с постоянным уведомлением), который читает местоположение и датчики движения, чтобы распознать аварию. Его можно выключить в любой момент в настройках.</li>
+<li><b>Местоположение в фоне:</b> только если вы включили детектор аварий. Тогда приложение запускает видимый фоновый сервис (с постоянным уведомлением), который читает местоположение и датчики движения, чтобы распознать аварию. Пока он работает, друзья, с которыми вы делитесь местоположением, участники вашей групповой поездки и получатели живой ссылки видят вашу позицию, даже когда приложение свёрнуто. Его можно выключить в любой момент в настройках.</li>
 <li><b>Датчики движения:</b> данные акселерометра обрабатываются только на устройстве и не отправляются.</li>
 <li><b>Ваш контент:</b> SOS (тип проблемы, комментарий, ориентир, фото), заказы механикам, ваши мотоциклы, объявления (описание, цена, фото, телефон), страница механика / эвакуатора, отзывы и жалобы.</li>
 <li><b>Экстренные контакты:</b> добавленные номера хранятся на сервере, чтобы оповестить их (например, по SMS) после обнаруженной аварии.</li>
@@ -184,6 +194,8 @@
 <h3>3. Кто видит ваши данные</h3>
 <ul>
 <li><b>Другие пользователи</b>, только когда это нужно: во время активного SOS мотоциклисты рядом видят его место и детали, а откликнувшиеся — ваше имя и телефон; во время заказа вы и механик видите имя, телефон и местоположение друг друга; объявления и страницы механиков / эвакуаторов публичны вместе с указанным телефоном. На общей карте ваша позиция показывается примерно и без имени.</li>
+<li><b>Страница профиля</b> видна вошедшим пользователям: имя, логин, описание, фото, мотоциклы (марка, модель, год, фото; номерной знак никогда), число друзей, ваши объявления и запчасти. Телефон и почта там не показываются. Заблокированные вами люди её не видят.</li>
+<li><b>Друзья и групповые поездки:</b> принятые вами друзья и участники поездки, к которой вы присоединились, видят на карте ваше имя, фото и местоположение, пока вы им делитесь. Это можно отключить в любой момент.</li>
 <li><b>Поставщики услуг</b>, обрабатывающие данные по нашему поручению: Supabase (база данных, авторизация, файлы, серверные функции), Google Firebase Cloud Messaging (уведомления), Google Maps Platform (карты), Google Play (покупки), Sentry (отчёты об ошибках), SMS-провайдер (Twilio), если включены экстренные SMS.</li>
 <li><b>Государственные органы</b> — если этого требует закон.</li>
 </ul>
