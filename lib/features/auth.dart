@@ -18,6 +18,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'garage_history_profile.dart' show roleEmoji;
 import 'electro_garage.dart' show egImg, egLogoLight;
+import 'social_login.dart';
 
 /// AZ · RU · EN switcher.
 class LangSwitch extends ConsumerWidget {
@@ -267,6 +268,8 @@ Future<void> applyProfile(WidgetRef ref,
   ref.read(profileUsernameProvider.notifier).state =
       (row?['username'] as String?) ?? '';
   ref.read(profilePhotoProvider.notifier).state = row?['photo_url'] as String?;
+  ref.read(profileBioProvider.notifier).state = (row?['bio'] as String?) ?? '';
+  ref.read(profileGalleryProvider.notifier).state = (row?['photos'] as List?)?.cast<String>() ?? const [];
   final r = (row?['riding_type'] as String?) ?? riding ?? 'personal';
   ref.read(profileRidingProvider.notifier).state = r;
   await Prefs.setStr(Prefs.name, finalName);
@@ -287,7 +290,7 @@ Future<void> applyProfile(WidgetRef ref,
   final role = row == null ? fallbackRole : roleFrom(row['role'] as String?);
   ref
       .read(sessionProvider.notifier)
-      .login(role, admin: (row?['is_admin'] as bool?) ?? false);
+      .login(role, admin: (row?['is_admin'] as bool?) ?? false, setup: row?['needs_setup'] == true);
 }
 
 /// Light page with "← Geri" text button (demo `.auth .in`).
@@ -418,6 +421,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
           block: true,
           busy: busy,
           onTap: busy ? null : _login),
+      const SocialButtons(),
       Center(
         child: TextButton(
           onPressed: () => ymAlert(context,
@@ -624,6 +628,7 @@ class _SignupState extends ConsumerState<SignupScreen> {
             selected: role == r,
             onTap: () => setState(() => role = r),
           ),
+        const SocialButtons(),
         const Spacer(),
         YmBtn(l.t('continue'),
             kind: YmBtnKind.accent,

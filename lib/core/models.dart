@@ -58,6 +58,12 @@ class Bike {
   final int year;
   final int? cc;
   final String? plate, color;
+
+  /// Service reminders: odometer now, oil change interval and the odometer
+  /// at the last change, insurance and technical inspection end dates.
+  final int? odometerKm, oilEveryKm, oilLastKm;
+  final DateTime? insuranceUntil, inspectionUntil;
+  final String? photoUrl;
   const Bike(
       {required this.id,
       required this.make,
@@ -65,7 +71,35 @@ class Bike {
       required this.year,
       this.cc,
       this.plate,
-      this.color});
+      this.color,
+      this.odometerKm,
+      this.oilEveryKm,
+      this.oilLastKm,
+      this.insuranceUntil,
+      this.inspectionUntil,
+      this.photoUrl});
+
+  Bike withName(String make, String model) => Bike(
+      id: id, make: make, model: model, year: year, cc: cc, plate: plate, color: color,
+      odometerKm: odometerKm, oilEveryKm: oilEveryKm, oilLastKm: oilLastKm,
+      insuranceUntil: insuranceUntil, inspectionUntil: inspectionUntil, photoUrl: photoUrl);
+
+  /// Km left to the next oil change (negative = overdue), when all is known.
+  int? get oilLeftKm =>
+      odometerKm != null && oilEveryKm != null && oilLastKm != null ? oilLastKm! + oilEveryKm! - odometerKm! : null;
+
+  /// What needs attention: (kind, value) — kind oil/insurance/inspection,
+  /// value km left for oil, days left for the dates (negative = overdue).
+  List<(String, int)> get reminders {
+    final today = DateTime.now();
+    int days(DateTime d) => DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+    return [
+      if (oilLeftKm != null && oilLeftKm! <= 300) ('oil', oilLeftKm!),
+      if (insuranceUntil != null && days(insuranceUntil!) <= 14) ('insurance', days(insuranceUntil!)),
+      if (inspectionUntil != null && days(inspectionUntil!) <= 14) ('inspection', days(inspectionUntil!)),
+    ];
+  }
+
   String get title => '$make $model';
   String get subtitle => [
         '$year',
@@ -73,6 +107,33 @@ class Bike {
         if (plate != null && plate!.isNotEmpty) plate,
         if (color != null && color!.isNotEmpty) color,
       ].join(' · ');
+}
+
+/// What signed-in people see of each other (RPC public_profile): never the
+/// phone, plate or place.
+class PublicProfile {
+  final String id, name, role;
+  final String? username, photoUrl, bio, mechanicId, towId;
+
+  /// 'friend' | 'incoming' | 'outgoing' | null
+  final String? friendState;
+  final List<String> photos;
+  final List<Bike> bikes;
+  final int friends;
+  const PublicProfile({
+    required this.id,
+    required this.name,
+    this.role = 'rider',
+    this.username,
+    this.photoUrl,
+    this.bio,
+    this.mechanicId,
+    this.towId,
+    this.friendState,
+    this.photos = const [],
+    this.bikes = const [],
+    this.friends = 0,
+  });
 }
 
 class SosEvent {
@@ -491,6 +552,35 @@ class ChatMsg {
 }
 
 /// Public question / remark under a listing.
+/// Spare part sold by a mechanic (table mech_parts). Name, phone and area
+/// come from the mechanic's page.
+class Part {
+  final String id, mechanicId, category, title, condition; // condition: new | used
+  final int priceAzn;
+  final String? fits, desc, ownerId, mechName, phone, area;
+  final List<String> photos;
+  final bool inStock, blocked;
+  final DateTime createdAt;
+  const Part({
+    required this.id,
+    required this.mechanicId,
+    required this.category,
+    required this.title,
+    required this.priceAzn,
+    required this.createdAt,
+    this.condition = 'new',
+    this.fits,
+    this.desc,
+    this.ownerId,
+    this.mechName,
+    this.phone,
+    this.area,
+    this.photos = const [],
+    this.inStock = true,
+    this.blocked = false,
+  });
+}
+
 class ListingComment {
   final String id, text;
   final String? authorId, authorName;

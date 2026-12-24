@@ -186,10 +186,20 @@ class L10n {
       'ru': ['{n} человек едет на помощь', '{n} человека едут на помощь', '{n} человек едут на помощь'],
       'en': ['{n} rider is on the way', '{n} riders are on the way'],
     },
+    'rideMembers': {
+      'az': ['Sürüşdə {n} nəfər'],
+      'ru': ['В поездке {n} человек', 'В поездке {n} человека', 'В поездке {n} человек'],
+      'en': ['{n} rider in the ride', '{n} riders in the ride'],
+    },
+    'hoursN': {
+      'az': ['{n} saat'],
+      'ru': ['{n} час', '{n} часа', '{n} часов'],
+      'en': ['{n} hour', '{n} hours'],
+    },
     'contactsCount': {
-      'az': ['{n} kontakta SMS'],
-      'ru': ['SMS {n} контакту', 'SMS {n} контактам', 'SMS {n} контактам'],
-      'en': ['SMS to {n} contact', 'SMS to {n} contacts'],
+      'az': ['{n} kontakt'],
+      'ru': ['{n} контакт', '{n} контакта', '{n} контактов'],
+      'en': ['{n} contact', '{n} contacts'],
     },
     'listingsCount': {
       'az': ['{n} elan'],
@@ -623,6 +633,12 @@ class L10n {
     },
     'deleteSubManage': {'az': 'Google Play-i aç', 'ru': 'Открыть Google Play', 'en': 'Open Google Play'},
     'deleteSubContinue': {'az': 'Yenə də sil', 'ru': 'Всё равно удалить', 'en': 'Delete anyway'},
+    'deleteAppleQ': {'az': 'Apple təsdiqi alınmadı', 'ru': 'Apple не подтвердил', 'en': 'Apple did not confirm'},
+    'deleteAppleBody': {
+      'az': 'Hesabı yenə də silə bilərsiniz. Onda Apple icazəsini iPhone ayarlarında, Apple ID bölməsində özünüz ləğv edin.',
+      'ru': 'Аккаунт всё равно можно удалить. Тогда отзовите доступ Apple сами: настройки iPhone, раздел Apple ID.',
+      'en': 'You can still delete the account. Then remove the Apple access yourself in iPhone Settings, under your Apple ID.',
+    },
     'deleteAccountBody': {
       'az': 'Profil, motolar, elanlar və tarixçə həmişəlik silinəcək.',
       'ru': 'Профиль, мотоциклы, объявления и история будут удалены навсегда.',
@@ -632,9 +648,9 @@ class L10n {
     'deletionRequested': {'az': 'Silinmə sorğusu göndərildi', 'ru': 'Запрос на удаление отправлен', 'en': 'Deletion request sent'},
     'phoneLocked': {'az': 'Nömrə hesaba bağlıdır və dəyişdirilmir', 'ru': 'Номер привязан к аккаунту и не меняется', 'en': 'Your number is your login and cannot be changed'},
     'contactsInfo': {
-      'az': 'Qəza aşkarlananda bu nömrələrə yerinizlə SMS hazırlanacaq.',
-      'ru': 'При аварии мы подготовим SMS с вашим местоположением на эти номера.',
-      'en': 'On a crash we prepare an SMS with your location to these numbers.',
+      'az': 'SOS göndərəndə və ya qəza aşkarlananda bu adamlara tətbiqdə təcili bildiriş gedəcək, yeriniz də göstəriləcək. Bunun üçün onlar YoldashMoto-da bu nömrə ilə qeydiyyatdan keçməlidir.',
+      'ru': 'Когда вы отправите SOS или произойдёт авария, эти люди получат срочное уведомление в приложении с вашим местом. Для этого они должны зарегистрироваться в YoldashMoto с этим номером.',
+      'en': "When you send an SOS or a crash is detected, these people get an urgent alert in the app with your location. They need a YoldashMoto account with this number.",
     },
     'addContact': {'az': 'Kontakt əlavə et', 'ru': 'Добавить контакт', 'en': 'Add contact'},
     'contactsMax': {'az': '3 kontakta qədər', 'ru': 'До 3 контактов', 'en': 'Up to 3 contacts'},

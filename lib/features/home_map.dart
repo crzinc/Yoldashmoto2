@@ -11,12 +11,14 @@ import '../core/models.dart';
 import '../core/realtime.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
+import '../core/social.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'billing.dart' show openBilling;
 import 'directory_tow.dart' show showMasterSheet, showTowSheet;
 import 'sos.dart' show showSosForm, showMySos, showOtherSos;
+import 'social.dart' show friendMarkers, showRiderSheet;
 
 /// "No emergency contacts" banner closed for this app session.
 final _contactsNudgeHidden = StateProvider<bool>((_) => false);
@@ -59,6 +61,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final l = ref.watch(l10nProvider);
     final p = context.ym;
     final session = ref.watch(sessionProvider);
+    final myPhoto = ref.watch(profilePhotoProvider);
     final me = ref.watch(locationProvider);
     final denied = ref.watch(locationDeniedProvider);
     final feed = ref.watch(sosFeedProvider);
@@ -70,6 +73,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         !ref.watch(_contactsNudgeHidden);
     final mechs = ref.watch(mechanicsProvider).valueOrNull ?? const <MechanicInfo>[];
     final tows = ref.watch(towProvider).valueOrNull ?? const <TowInfo>[];
+    final social = ref.watch(socialProvider);
+    final friends = social.hasFriends ? ref.watch(friendsLiveProvider).valueOrNull ?? const <LiveRider>[] : const <LiveRider>[];
 
     ref.listen<LatLng?>(locationProvider, (prev, next) {
       if (next != null && !_centered) {
@@ -114,6 +119,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   point: m.point!,
                   look: 'master:${_sel == m.id}',
                   pin: MasterPin(selected: _sel == m.id),
+                  photo: m.photoUrl,
+                  photoPin: (i) => PhotoPin(image: i, ring: _sel == m.id ? p.accent : p.ink, size: 38, radius: 11),
                   z: 1,
                   onTap: () => _open(m.id, () => showMasterSheet(context, m)),
                 ),
@@ -128,6 +135,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   z: 1,
                   onTap: () => _open(t.id, () => showTowSheet(context, t)),
                 ),
+            ...friendMarkers(context, friends, (r) {
+              ctl.move(r.point!, 16);
+              showRiderSheet(context, ref, r);
+            }),
             if (order?.mechanic?.point != null && order!.status.hasMechanic)
               YmMarker(id: 'provider', point: order.mechanic!.point!, look: 'provider', pin: const ProviderPin(), z: 2),
             for (final s in feed)
@@ -150,7 +161,17 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 z: 4,
                 onTap: () => showMySos(context),
               ),
-            if (me != null) YmMarker(id: 'me', point: me, look: 'me', pin: const MePuck(), size: const Size(44, 44), z: 5),
+            if (me != null)
+              YmMarker(
+                id: 'me',
+                point: me,
+                look: 'me',
+                pin: const MePuck(),
+                photo: myPhoto,
+                photoPin: (i) => PhotoPin(image: i, ring: p.blue),
+                size: const Size(44, 44),
+                z: 5,
+              ),
           ],
         ),
 
@@ -228,6 +249,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               YmMapButton(icon: Icons.admin_panel_settings_outlined, tooltip: l.t('adminPanel'), onTap: () => context.push('/admin')),
               const SizedBox(height: 8),
             ],
+            YmMapButton(
+                icon: social.ride != null ? Icons.route_rounded : Icons.group_rounded,
+                tooltip: l.t(social.ride != null ? 'rideTitle' : 'socFriends'),
+                onTap: () => context.push(social.ride != null ? '/ride' : '/friends')),
+            const SizedBox(height: 8),
             YmMapButton(icon: Icons.bolt_rounded, tooltip: l.t('crashTest'), onTap: () => context.push('/crash?test=1')),
             const SizedBox(height: 8),
             YmMapButton(icon: Icons.my_location_rounded, tooltip: l.t('myLocation'), onTap: _locate),

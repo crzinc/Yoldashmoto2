@@ -448,13 +448,6 @@ Future<void> openNav(LatLng p, {bool waze = false}) async {
       mode: LaunchMode.externalApplication);
 }
 
-/// One SMS composer with all recipients (not N separate intents).
-Future<void> smsMany(List<String> phones, String body) async {
-  if (phones.isEmpty) return;
-  final to = phones.map((e) => e.replaceAll(RegExp(r'[^\d+]'), '')).join(',');
-  await launchUrl(Uri.parse('sms:$to?body=${Uri.encodeComponent(body)}'));
-}
-
 /// "50 123 45 67" for the +994-prefixed phone input; other numbers as-is.
 String localPhone(String? e164) {
   if (e164 == null || e164.isEmpty) return '';

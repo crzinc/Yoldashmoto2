@@ -11,14 +11,32 @@ class Demo {
   static String tr(String az, String ru, String en) => switch (lang) { 'ru' => ru, 'en' => en, _ => az };
 
   static final bikes = <Bike>[
-    const Bike(
+    Bike(
         id: 'b1',
         make: 'Honda',
         model: 'CB125F',
         year: 2022,
         cc: 125,
-        plate: '10-AB-123'),
+        plate: '10-AB-123',
+        odometerKm: 11850,
+        oilEveryKm: 3000,
+        oilLastKm: 9100,
+        insuranceUntil: DateTime.now().add(const Duration(days: 9)),
+        inspectionUntil: DateTime.now().add(const Duration(days: 120))),
   ];
+
+  static PublicProfile? profile(String id) => switch (id) {
+        'd1' || 'd2' || 'd3' || 'd5' => PublicProfile(
+            id: id,
+            name: const {'d1': 'Elvin Məmmədov', 'd2': 'Nigar Əliyeva', 'd3': 'Rauf Həsənov', 'd5': 'Kamal Quliyev'}[id]!,
+            username: const {'d1': 'elvin', 'd2': 'nigar', 'd3': 'rauf', 'd5': 'kamal'}[id],
+            bio: tr('Hər həftəsonu yoldayam', 'Каждые выходные в пути', 'On the road every weekend'),
+            friendState: 'friend',
+            friends: 14,
+            bikes: const [Bike(id: 'x1', make: 'Yamaha', model: 'MT-07', year: 2021, cc: 689)],
+          ),
+        _ => null,
+      };
 
   static final mechanics = <MechanicInfo>[
     const MechanicInfo(
@@ -176,6 +194,29 @@ class Demo {
         registered: false,
         phone: '+994000000009',
         createdAt: DateTime.now().subtract(const Duration(days: 3))),
+  ];
+
+  static final parts = <Part>[
+    for (final (i, (m, c, t, p, cond, fits)) in [
+      ('m1', 'carb', tr('Karbürator PZ27', 'Карбюратор PZ27', 'Carburetor PZ27'), 45, 'new', 'Honda CG125, CG150'),
+      ('m1', 'chain', tr('Zəncir dəsti 428H', 'Комплект цепи 428H', 'Chain kit 428H'), 60, 'new', 'Bajaj Boxer 150'),
+      ('m2', 'battery', tr('Akkumulyator 12V 7Ah', 'Аккумулятор 12V 7Ah', 'Battery 12V 7Ah'), 55, 'new', null),
+      ('m1', 'brakes', tr('Ön əyləc kolodkaları', 'Передние колодки', 'Front brake pads'), 15, 'new', 'Yamaha YBR125'),
+      ('m2', 'electrics', tr('Kontroller 72V', 'Контроллер 72V', 'Controller 72V'), 180, 'used', 'Super Soco TC'),
+      ('m1', 'engine', tr('Silindr dəsti 150cc', 'ЦПГ 150cc', 'Cylinder kit 150cc'), 95, 'used', 'CG150'),
+    ].indexed)
+      Part(
+          id: 'p${i + 1}',
+          mechanicId: m,
+          category: c,
+          title: t,
+          priceAzn: p,
+          condition: cond,
+          fits: fits,
+          mechName: mechanics.firstWhere((e) => e.id == m).name,
+          phone: mechanics.firstWhere((e) => e.id == m).phone,
+          area: mechanics.firstWhere((e) => e.id == m).area,
+          createdAt: DateTime.now().subtract(Duration(days: i))),
   ];
 
   static final sos = <SosEvent>[

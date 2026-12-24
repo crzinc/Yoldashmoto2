@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +11,14 @@ import '../features/directory_tow.dart';
 import '../features/electro_garage.dart';
 import '../features/fleet.dart';
 import '../features/forum.dart';
+import '../features/social.dart';
+import 'social.dart';
 import '../features/garage_history_profile.dart';
 import '../features/home_map.dart';
 import '../features/marketplace.dart';
 import '../features/mechanic.dart';
+import '../features/parts.dart';
+import '../features/profile.dart';
 import '../features/misc.dart';
 import '../features/sos.dart';
 import 'art.dart';
@@ -43,6 +48,9 @@ GoRouter buildRouter(SessionRefresh refresh) {
       final s = refresh.value;
       final loc = state.uri.path;
       if (!s.loggedIn && !_publicRoutes.contains(loc)) return '/welcome';
+      // First Google / Apple sign-in: nickname and motorcycle come first.
+      if (s.loggedIn && s.needsSetup && loc != '/setup' && loc != '/terms') return '/setup';
+      if (s.loggedIn && !s.needsSetup && loc == '/setup') return '/map';
       if (s.loggedIn && ['/welcome', '/login', '/signup'].contains(loc)) return '/map';
       // Client-side convenience only — RLS is the real guard.
       if ((loc == '/admin' || loc.startsWith('/admin/')) && !s.isAdmin) return '/map';
@@ -54,6 +62,8 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/welcome', builder: (_, __) => const WelcomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
       GoRoute(path: '/signup', builder: (_, __) => const SignupScreen()),
+      GoRoute(path: '/setup', builder: (_, __) => const SetupScreen()),
+      GoRoute(path: '/u/:id', builder: (_, st) => PublicProfileScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/terms', builder: (_, __) => const TermsScreen()),
       StatefulShellRoute.indexedStack(
         builder: (ctx, state, shell) => AppShell(shell: shell),
@@ -78,11 +88,15 @@ GoRouter buildRouter(SessionRefresh refresh) {
       GoRoute(path: '/tow/edit', builder: (_, __) => const TowEditScreen()),
       GoRoute(path: '/tow-list', builder: (_, __) => const TowListScreen()),
       GoRoute(path: '/garage', builder: (_, __) => const GarageScreen()),
+      GoRoute(path: '/friends', builder: (_, __) => const FriendsScreen()),
+      GoRoute(path: '/ride', builder: (_, __) => const RideScreen()),
       GoRoute(path: '/activity', builder: (_, __) => const ActivityScreen()),
       GoRoute(path: '/notifs', builder: (_, __) => const NotifsScreen()),
       GoRoute(path: '/contacts', builder: (_, __) => const ContactsScreen()),
       GoRoute(path: '/eg/:id', builder: (_, st) => EgModelScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/fleet', builder: (_, __) => const FleetScreen()),
+      GoRoute(path: '/my-parts', builder: (_, __) => const MyPartsScreen()),
+      GoRoute(path: '/part/:id', builder: (_, st) => PartScreen(id: st.pathParameters['id']!)),
       GoRoute(path: '/my-listings', builder: (_, __) => const MyListingsScreen()),
       GoRoute(path: '/listing/new', builder: (_, __) => const ListingEditScreen()),
       GoRoute(path: '/listing/:id/edit', builder: (_, st) => ListingEditScreen(id: st.pathParameters['id'])),
@@ -122,6 +136,10 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() => ref.read(liveSyncProvider).start());
+    // Friends, group ride and live link: who sees my position.
+    Future.microtask(() => ref.read(socialProvider.notifier).start());
+    // Oil change, insurance, inspection: at most one reminder a day.
+    Future.delayed(const Duration(seconds: 5), () => mounted ? checkBikeReminders(ref) : null);
     // Google Play: finish purchases interrupted earlier, listen for new ones.
     Future.microtask(() => startBilling(ref));
     notifRoute.addListener(_onNotifRoute);
@@ -141,6 +159,7 @@ class _AppShellState extends ConsumerState<AppShell> with WidgetsBindingObserver
     if (state == AppLifecycleState.resumed) {
       ref.read(liveSyncProvider).ensureLocation();
       ref.read(liveSyncProvider).refreshAll();
+      unawaited(ref.read(socialProvider.notifier).refresh());
     }
   }
 

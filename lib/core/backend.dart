@@ -78,7 +78,11 @@ String errorCode(Object e) {
       s.contains('connection')) {
     return 'errNetwork';
   }
+  if (s.contains('username_taken')) return 'errUsernameTaken';
+  if (s.contains('bad_username')) return 'errUsername';
   if (s.contains('chat_closed')) return 'errChatClosed';
+  if (s.contains('ride_full')) return 'errRideFull';
+  if (s.contains('ridenotfound')) return 'errRideNotFound';
   if (s.contains('blocked') || s.contains('forbidden') || s.contains('42501')) {
     return 'errForbidden';
   }
@@ -134,6 +138,17 @@ class Backend {
     } catch (_) {
       return true; // the unique index still guards sign-up
     }
+  }
+
+  /// Answers of the first Google / Apple sign-in. Throws `username_taken`.
+  static Future<void> finishSetup({required String username, required String name, String? phone, required String riding}) async {
+    if (!hasSupabase) return;
+    await sb.rpc('finish_setup', params: {
+      'p_username': normalizeUsername(username),
+      'p_name': name,
+      'p_phone': phone ?? '',
+      'p_riding': riding,
+    });
   }
 
   /// Signed-in user changes their own password.
@@ -228,7 +243,7 @@ class Backend {
     });
   }
 
-  /// Server copy lets the crash alert SMS contacts without the phone.
+  /// Server copy: an SOS or crash alert reaches these contacts through the app.
   static Future<bool> saveEmergencyContacts(List<String> phones) =>
       updateProfile({'emergency_contacts': phones.map(normalizePhone).take(5).toList()});
 
@@ -249,11 +264,12 @@ class Backend {
   }
 
   /// GDPR erasure via the delete-user Edge Function (service_role).
-  static Future<bool> deleteAccount() async {
+  /// [appleCode] lets it also revoke the Sign in with Apple token.
+  static Future<bool> deleteAccount({String? appleCode}) async {
     if (!hasSupabase) return true;
     if (myUid == null) return false;
     try {
-      final res = await sb.functions.invoke('delete-user', body: {});
+      final res = await sb.functions.invoke('delete-user', body: {if (appleCode != null) 'apple_code': appleCode});
       return res.status == 200;
     } catch (e, st) {
       reportError(e, st, 'deleteAccount');

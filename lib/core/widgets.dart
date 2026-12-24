@@ -624,6 +624,26 @@ class YmLeadingIcon extends StatelessWidget {
   }
 }
 
+/// White text on a dark fade at the bottom of a photo (price).
+class PhotoCaption extends StatelessWidget {
+  final String text;
+  final double size;
+  final IconData? icon;
+  const PhotoCaption(this.text, {super.key, this.size = 18, this.icon});
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: Container(
+          padding: EdgeInsets.fromLTRB(size * .45, size * 1.1, size * .45, size * .35),
+          decoration: const BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xC8000000)])),
+          child: Row(children: [
+            Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: ymDisplay(context, size, color: Colors.white))),
+            if (icon != null) Icon(icon, size: size * .85, color: Colors.white),
+          ]),
+        ),
+      );
+}
+
 class YmAvatar extends StatelessWidget {
   final String name;
   final double radius;
@@ -639,7 +659,7 @@ class YmAvatar extends StatelessWidget {
   Widget build(BuildContext context) => CircleAvatar(
         radius: radius,
         backgroundColor: context.ym.soft,
-        foregroundImage: url != null && url!.startsWith('http') ? NetworkImage(url!) : null,
+        foregroundImage: url != null && url!.startsWith('http') ? CachedNetworkImageProvider(url!, maxWidth: (radius * 6).round()) : null,
         child: Text(initials(name),
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: radius * .7, color: context.ym.ink)),
       );
@@ -1466,20 +1486,45 @@ Future<String?> ymPrompt(BuildContext context,
     required String confirm,
     required String cancel,
     TextInputType? keyboard}) async {
-  final c = TextEditingController();
   final r = await showDialog<String>(
     context: context,
-    builder: (d) => AlertDialog(
-      title: Text(title),
-      content: YmField(hint: hint ?? '', ctrl: c, keyboard: keyboard, autofocus: true),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: Text(cancel)),
-        TextButton(onPressed: () => Navigator.pop(d, c.text.trim().isEmpty ? null : c.text.trim()), child: Text(confirm)),
-      ],
-    ),
+    builder: (d) => _PromptDialog(title: title, hint: hint, confirm: confirm, cancel: cancel, keyboard: keyboard),
   );
-  c.dispose();
   return (r == null || r.isEmpty) ? null : r;
+}
+
+/// Owns its text controller, so it is disposed only once the dialog has
+/// finished closing (disposing it right after pop crashed mid-animation).
+class _PromptDialog extends StatefulWidget {
+  final String title, confirm, cancel;
+  final String? hint;
+  final TextInputType? keyboard;
+  const _PromptDialog({required this.title, required this.confirm, required this.cancel, this.hint, this.keyboard});
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  final _c = TextEditingController();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: YmField(hint: widget.hint ?? '', ctrl: _c, keyboard: widget.keyboard, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.cancel)),
+          TextButton(
+            onPressed: () => Navigator.pop(context, _c.text.trim().isEmpty ? null : _c.text.trim()),
+            child: Text(widget.confirm),
+          ),
+        ],
+      );
 }
 
 /// Big tap target for a main filter (selected = accent fill); square or a wide row.

@@ -18,6 +18,7 @@ import 'core/repo.dart';
 import 'core/store.dart';
 import 'core/telemetry.dart';
 import 'features/garage_history_profile.dart' show endSession;
+import 'features/social_login.dart';
 
 Future<void> main() => runWithTelemetry(_main);
 
@@ -132,12 +133,15 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
     super.initState();
     if (!hasSupabase) return;
     _sub = sb.auth.onAuthStateChange.listen((ev) {
-      if (ev.event == AuthChangeEvent.signedIn) setTelemetryUser(myUid);
+      if (ev.event == AuthChangeEvent.signedIn) {
+        setTelemetryUser(myUid);
+        unawaited(finishSocialSignIn(ref));
+      }
       if (ev.event == AuthChangeEvent.signedOut) {
         setTelemetryUser(null);
         if (ref.read(sessionProvider).loggedIn) ref.read(sessionProvider.notifier).logout();
       }
-    });
+    }, onError: (Object e) => socialSignInFailed(ref, e));
     if (ref.read(sessionProvider).loggedIn) unawaited(_syncProfile());
   }
 
@@ -167,7 +171,11 @@ class _AuthWatcherState extends ConsumerState<_AuthWatcher> {
       unawaited(Prefs.setStr(Prefs.username, username));
     }
     ref.read(profilePhotoProvider.notifier).state = row['photo_url'] as String?;
-    ref.read(sessionProvider.notifier).login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true);
+    ref.read(profileBioProvider.notifier).state = (row['bio'] as String?) ?? '';
+    ref.read(profileGalleryProvider.notifier).state = (row['photos'] as List?)?.cast<String>() ?? const [];
+    ref
+        .read(sessionProvider.notifier)
+        .login(roleFrom(row['role'] as String?), admin: row['is_admin'] == true, setup: row['needs_setup'] == true);
     // Contacts were device-only before; make sure the server has them.
     final local = ref.read(emergencyContactsProvider);
     final remote = (row['emergency_contacts'] as List?)?.cast<String>() ?? const [];

@@ -88,7 +88,7 @@ void main() {
               home: w,
             ),
           ));
-      await pump(Scaffold(body: EgShopView(segment: EgSegment(shop: true, l: L10n(lang), onChanged: (_) {}))));
+      await pump(Scaffold(body: EgShopView(segment: EgSegment(tab: 'shop', l: L10n(lang), onChanged: (_) {}))));
       await tester.pump();
       expect(find.text(L10n(lang).t('egHeroL1')), findsOneWidget);
       final list = find.byType(Scrollable).first;

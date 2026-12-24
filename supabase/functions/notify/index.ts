@@ -2,17 +2,16 @@
 // Called by the ym_notify() DB trigger (pg_net) on:
 //   sos_events INSERT/status UPDATE, sos_responders INSERT,
 //   mechanic_orders INSERT/status UPDATE, chat_messages INSERT,
-//   listing_comments INSERT, forum_replies INSERT.
-// Wakes up devices with FCM (works when the app is closed) and sends crash
-// SMS to emergency contacts.
+//   listing_comments INSERT, forum_replies INSERT, listings INSERT.
+// Wakes up devices with FCM (works when the app is closed). Emergency
+// contacts hear about an SOS through the app too: no paid SMS.
 //
 // Deploy:  supabase functions deploy notify --no-verify-jwt
 // Secrets: NOTIFY_SECRET (same value as private.config.notify_secret),
-//          FCM_SERVICE_ACCOUNT, optional TWILIO_* (see _shared/sms.ts).
+//          FCM_SERVICE_ACCOUNT.
 
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { Push, sendPush, serviceAccount } from '../_shared/fcm.ts';
-import { sendSms, smsConfigured } from '../_shared/sms.ts';
 
 type Lang = 'az' | 'ru' | 'en';
 type Row = Record<string, unknown>;
@@ -43,6 +42,10 @@ const T: Record<string, Record<Lang, string>> = {
   st_searching: { az: 'Usta imtina etdi, yenisini axtarırıq', ru: 'Мастер отказался, ищем другого', en: 'The mechanic dropped out, searching again' },
   forumReply: { az: 'Yazınıza cavab', ru: 'Ответ на ваш вопрос', en: 'New answer to your post' },
   forumReplyUsta: { az: '🔧 Usta yazınıza cavab verdi', ru: '🔧 Мастер ответил на ваш вопрос', en: '🔧 A mechanic answered your post' },
+  contactCrash: { az: '🚨 {name} qəza keçirmiş ola bilər', ru: '🚨 {name}, возможно, попал(а) в аварию', en: '🚨 {name} may have crashed' },
+  contactSos: { az: '🆘 {name} kömək istəyir', ru: '🆘 {name} просит помощи', en: '🆘 {name} needs help' },
+  contactCrashBody: { az: 'Siz onun təcili kontaktısınız. Yerini xəritədə açın və zəng edin.', ru: 'Вы — его/её экстренный контакт. Откройте место на карте и позвоните.', en: "You're their emergency contact. Open the location and call them." },
+  savedSearch: { az: '🔔 Yeni elan: {label}', ru: '🔔 Новое объявление: {label}', en: '🔔 New listing: {label}' },
   forumReplyToYou: { az: 'Cavabınıza cavab yazdılar', ru: 'Вам ответили на форуме', en: 'Someone replied to you' },
 };
 
@@ -60,12 +63,6 @@ const PROBLEMS: Record<string, Record<Lang, string>> = {
   cable: { az: 'Tros', ru: 'Трос', en: 'Cable' },
   accident: { az: 'Qəza', ru: 'Авария', en: 'Accident' },
   other: { az: 'Digər', ru: 'Другое', en: 'Other' },
-};
-
-const CRASH_SMS: Record<Lang, string> = {
-  az: '{name} qəza keçirmiş ola bilər (YoldashMoto avtomatik siqnal). Yer: {link}',
-  ru: '{name}, возможно, попал(а) в аварию (автосигнал YoldashMoto). Место: {link}',
-  en: '{name} may have crashed (YoldashMoto automatic alert). Location: {link}',
 };
 
 const lang = (v: unknown): Lang => (v === 'ru' || v === 'en' ? v : 'az');
@@ -130,14 +127,22 @@ async function onSosInsert(db: SupabaseClient, p: Payload) {
     urgent: true,
   }));
 
-  // Crash: SMS the sender's emergency contacts (they may be unconscious).
-  if (auto && smsConfigured() && r.sender && p.lat != null && p.lng != null) {
+  // The sender's emergency contacts (after a crash the rider may be unconscious).
+  if (r.sender) {
     const { data: me } = await db.from('profiles')
       .select('name,lang,emergency_contacts').eq('id', r.sender).maybeSingle();
     const contacts = ((me?.emergency_contacts as string[] | null) ?? []).slice(0, 5);
-    const link = `https://maps.google.com/?q=${p.lat},${p.lng}`;
-    const text = CRASH_SMS[lang(me?.lang)].replace('{name}', me?.name ?? '').replace('{link}', link);
-    await Promise.all(contacts.map((c) => sendSms(c, text).catch(() => false)));
+    if (!contacts.length) return;
+    const name = (me?.name as string | null) || '';
+
+    // Contacts with a YoldashMoto account get a loud push (no paid SMS).
+    const { data: users } = await db.from('profiles').select('id,lang').in('phone', contacts).neq('id', r.sender);
+    await fanout(db, (users ?? []).map((u) => ({ user_id: u.id, lang: u.lang })), (_t, l) => ({
+      title: tr(auto ? 'contactCrash' : 'contactSos', l).replace('{name}', name),
+      body: tr('contactCrashBody', l),
+      route: `/sos/view/${r.id}`,
+      urgent: true,
+    }));
   }
 }
 
@@ -242,6 +247,20 @@ async function onListingComment(db: SupabaseClient, p: Payload) {
 }
 
 /** Forum reply → the post author, and the author of the answer replied to. */
+// A new listing: everyone whose saved search it matches.
+async function onListingInsert(db: SupabaseClient, p: Payload) {
+  const r = p.record;
+  if (r.blocked === true) return;
+  const { data } = await db.rpc('saved_search_targets', { l: r.id });
+  const rows = (data ?? []) as { user_id: string; lang: string | null; label: string }[];
+  const label = new Map(rows.map((x) => [x.user_id, x.label]));
+  await fanout(db, rows.map((x) => ({ user_id: x.user_id, lang: x.lang })), (t, l) => ({
+    title: tr('savedSearch', l).replace('{label}', label.get(t.user_id) ?? ''),
+    body: `${r.title ?? ''} · ${r.price_azn ?? ''} ₼`,
+    route: `/listing/${r.id}`,
+  }));
+}
+
 async function onForumReply(db: SupabaseClient, p: Payload) {
   const r = p.record;
   const { data: post } = await db.from('forum_posts').select('author').eq('id', r.post).maybeSingle();
@@ -290,6 +309,7 @@ Deno.serve(async (req) => {
     else if (p.table === 'chat_messages' && p.op === 'INSERT') await onChatMessage(db, p);
     else if (p.table === 'listing_comments' && p.op === 'INSERT') await onListingComment(db, p);
     else if (p.table === 'forum_replies' && p.op === 'INSERT') await onForumReply(db, p);
+    else if (p.table === 'listings' && p.op === 'INSERT') await onListingInsert(db, p);
     return Response.json({ ok: true });
   } catch (e) {
     console.error('notify failed', p.table, p.op, e);

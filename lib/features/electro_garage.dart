@@ -80,33 +80,36 @@ String _num(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStr
 
 /// "Listings | ● Electro Garage" switch at the top of the Market tab.
 class EgSegment extends StatelessWidget {
-  final bool shop;
-  final ValueChanged<bool> onChanged;
+  /// ads | parts | shop
+  final String tab;
+  final ValueChanged<String> onChanged;
   final L10n l;
-  const EgSegment({super.key, required this.shop, required this.onChanged, required this.l});
+  const EgSegment({super.key, required this.tab, required this.onChanged, required this.l});
   @override
   Widget build(BuildContext context) {
     final p = context.ym;
-    Widget btn(bool v, Widget child) => Expanded(
+    final shop = tab == 'shop';
+    Widget btn(String v, Widget child) => Expanded(
+          flex: v == 'shop' ? 4 : 3,
           child: Semantics(
-            selected: shop == v,
+            selected: tab == v,
             button: true,
             child: GestureDetector(
               onTap: () => onChanged(v),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 140),
-                padding: const EdgeInsets.symmetric(vertical: 9),
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
                 decoration: BoxDecoration(
-                  color: shop == v ? (v ? EgColors.yellow : p.surface) : Colors.transparent,
+                  color: tab == v ? (shop ? EgColors.yellow : p.surface) : Colors.transparent,
                   borderRadius: BorderRadius.circular(9),
-                  boxShadow: shop == v ? const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1))] : null,
+                  boxShadow: tab == v ? const [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1))] : null,
                 ),
                 alignment: Alignment.center,
                 child: DefaultTextStyle.merge(
                   style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      color: shop == v ? (v ? EgColors.navyDeep : p.ink) : (shop ? Colors.white70 : p.muted)),
+                      fontSize: 13,
+                      color: tab == v ? (shop ? EgColors.navyDeep : p.ink) : (shop ? Colors.white70 : p.muted)),
                   child: child,
                 ),
               ),
@@ -121,16 +124,17 @@ class EgSegment extends StatelessWidget {
         border: Border.all(color: shop ? Colors.white24 : p.line),
       ),
       child: Row(children: [
-        btn(false, Text(l.t('egSegAds'))),
+        btn('ads', Text(l.t('egSegAds'), maxLines: 1, overflow: TextOverflow.ellipsis)),
+        btn('parts', Text(l.t('partsTab'), maxLines: 1, overflow: TextOverflow.ellipsis)),
         btn(
-          true,
+          'shop',
           Row(mainAxisSize: MainAxisSize.min, children: [
             Container(
-              width: 8,
-              height: 8,
+              width: 6,
+              height: 6,
               decoration: BoxDecoration(color: shop ? EgColors.navy : EgColors.yellow, shape: BoxShape.circle),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             const Flexible(child: Text('Electro Garage', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ]),
         ),

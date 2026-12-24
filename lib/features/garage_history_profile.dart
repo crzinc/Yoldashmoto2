@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +9,7 @@ import '../core/backend.dart';
 import '../core/engine.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/notify.dart';
 import '../core/geo.dart';
 import '../core/photos.dart';
 import '../core/pickers.dart';
@@ -22,6 +25,9 @@ import 'billing.dart' show PageTopCard, SubscriptionTile, openPlaySubscriptions;
 import 'chat.dart' show openChat;
 import 'directory_tow.dart' show showMasterForm, showMasterSheet, showTowForm, showTowSheet;
 import 'forum.dart' show MyForumPostsCard;
+import 'social.dart' show SocialSection;
+import 'profile.dart' show MyProfilePage;
+import 'social_login.dart' show GoogleLinkRow, appleDeletionCode, isSocialAccount;
 
 /// Version from the app bundle (pubspec version + build).
 final appVersionProvider = FutureProvider<String>((_) async {
@@ -43,42 +49,13 @@ class ProfileScreen extends ConsumerWidget {
     final s = ref.watch(settingsProvider);
     final sn = ref.read(settingsProvider.notifier);
     final sess = ref.watch(sessionProvider);
-    final name = ref.watch(profileNameProvider);
-    final phone = ref.watch(profilePhoneProvider);
-    final photo = ref.watch(profilePhotoProvider);
     final contacts = ref.watch(emergencyContactsProvider);
 
     return YmPage(
       title: l.t('myProfile'),
       children: [
-        // ── Identity ──
-        YmCard(children: [
-          Row(children: [
-            GestureDetector(
-              onTap: hasSupabase ? () => _changePhoto(context, ref) : null,
-              child: photo != null
-                  ? YmAvatar(name, radius: 26, url: photo)
-                  : YmLeadingIcon.emoji(roleEmoji[sess.role]),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(name.isEmpty ? l.t('yourName') : name, style: context.text.titleLarge),
-                Text(
-                    [
-                      if (ref.watch(profileUsernameProvider).isNotEmpty) '@${ref.watch(profileUsernameProvider)}',
-                      if (phone.isNotEmpty) fmtPhone(phone),
-                    ].join(' · '),
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.fade,
-                    style: TextStyle(fontSize: 13, color: p.muted, fontFeatures: const [FontFeature.tabularFigures()])),
-                const SizedBox(height: 6),
-                _RolePill('${roleEmoji[sess.role]} ${l.t('role_${sess.role.name}_t')}'),
-              ]),
-            ),
-          ]),
-        ]),
+        // ── Photo, bio, motorcycles, photos / listings / parts ──
+        const MyProfilePage(),
 
         // ── Quick tiles ──
         GridView.count(
@@ -104,7 +81,7 @@ class ProfileScreen extends ConsumerWidget {
         switch (sess.role) {
           UserRole.mechanic => const _MasterCard(),
           UserRole.tow => const _TowCard(),
-          _ => const _RiderCard(),
+          _ => const SizedBox.shrink(),
         },
 
         // ── Forum ──
@@ -157,6 +134,9 @@ class ProfileScreen extends ConsumerWidget {
           ),
         ]),
 
+        // ── Friends, group ride, live link ──
+        const SocialSection(),
+
         // ── More ──
         YmSection(title: l.t('moreSettings'), children: [
           YmRow(
@@ -164,6 +144,7 @@ class ProfileScreen extends ConsumerWidget {
               title: l.t('flProfileRow'),
               subtitle: l.t('flProfileSub'),
               onTap: () => context.push('/fleet')),
+          const GoogleLinkRow(),
           YmRow(icon: Icons.history_rounded, title: l.t('activity'), onTap: () => context.push('/activity')),
           YmRow(icon: Icons.block_rounded, title: l.t('blockedUsers'), onTap: () => context.push('/blocked')),
           YmRow(
@@ -186,7 +167,7 @@ class ProfileScreen extends ConsumerWidget {
                 [(ThemeMode.system, l.t('theme_system')), (ThemeMode.light, l.t('theme_light')), (ThemeMode.dark, l.t('theme_dark'))], s.themeMode, sn.setTheme),
           ),
           if (hasSupabase)
-            YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
+            if (!isSocialAccount) YmRow(icon: Icons.lock_outline_rounded, title: l.t('changePassword'), onTap: () => showYmSheet(context, const _PasswordSheet())),
           YmRow(
               icon: Icons.support_agent_rounded,
               title: l.t('support'),
@@ -207,13 +188,6 @@ class ProfileScreen extends ConsumerWidget {
         Center(child: Text('YoldashMoto ${ref.watch(appVersionProvider).valueOrNull ?? ''}', style: TextStyle(fontSize: 12, color: p.muted))),
       ],
     );
-  }
-
-  Future<void> _changePhoto(BuildContext context, WidgetRef ref) async {
-    final urls = await pickAndUpload(context, ref.read(l10nProvider), 'avatars', max: 1);
-    if (urls.isEmpty) return;
-    ref.read(profilePhotoProvider.notifier).state = urls.first;
-    await Backend.updateProfile({'photo_url': urls.first});
   }
 
   void _pick<T>(BuildContext context, L10n l, String title, List<(T, String)> options, T value, ValueChanged<T> onPick) {
@@ -264,7 +238,14 @@ class ProfileScreen extends ConsumerWidget {
     final ok = await ymConfirm(context,
         title: l.t('deleteAccountQ'), body: l.t('deleteAccountBody'), confirm: l.t('delete'), cancel: l.t('cancel'), destructive: true);
     if (!ok) return;
-    final erased = await Backend.deleteAccount();
+    final apple = await appleDeletionCode();
+    if (apple.cancelled) {
+      if (!context.mounted) return;
+      final anyway = await ymConfirm(context,
+          title: l.t('deleteAppleQ'), body: l.t('deleteAppleBody'), confirm: l.t('deleteSubContinue'), cancel: l.t('cancel'), destructive: true);
+      if (!anyway) return;
+    }
+    final erased = await Backend.deleteAccount(appleCode: apple.code);
     if (!erased && hasSupabase && myUid != null) {
       await Backend.report('account_deletion', myUid!, 'User requested account deletion');
     }
@@ -287,6 +268,8 @@ Future<void> endSession(WidgetRef ref) async {
   ref.read(profileNameProvider.notifier).state = '';
   ref.read(profilePhoneProvider.notifier).state = '';
   ref.read(profilePhotoProvider.notifier).state = null;
+  ref.read(profileBioProvider.notifier).state = '';
+  ref.read(profileGalleryProvider.notifier).state = const [];
   ref.read(respondedSosProvider.notifier).state = {};
   ref.read(offlineQueueProvider.notifier).clear();
   await Prefs.remove(Prefs.name);
@@ -297,24 +280,13 @@ Future<void> endSession(WidgetRef ref) async {
   // The next account on this device must not inherit these.
   ref.read(favoritesProvider.notifier).state = {};
   ref.read(selectedBikeProvider.notifier).state = null;
-  // Crash SMS must never reach the previous account's family.
+  // Crash alerts must never reach the previous account's family.
   ref.read(emergencyContactsProvider.notifier).state = const [];
   await Prefs.remove(Prefs.favs);
   await Prefs.remove(Prefs.bike);
   await Prefs.remove(Prefs.contacts);
   ref.invalidate(liveSyncProvider);
   ref.read(sessionProvider.notifier).logout();
-}
-
-class _RolePill extends StatelessWidget {
-  final String text;
-  const _RolePill(this.text);
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(color: context.ym.accent, borderRadius: BorderRadius.circular(999)),
-        child: Text(text, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: context.ym.onAccent)),
-      );
 }
 
 /// Demo `.editrow` list inside a card.
@@ -343,26 +315,6 @@ Widget _cardHead(BuildContext context, String title, String edit, VoidCallback o
       Expanded(child: Text(title, style: context.text.titleLarge)),
       YmBtn(edit, small: true, kind: YmBtnKind.ghost, onTap: onEdit),
     ]);
-
-class _RiderCard extends ConsumerWidget {
-  const _RiderCard();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = ref.watch(l10nProvider);
-    final bikes = ref.watch(bikesProvider).valueOrNull ?? const <Bike>[];
-    final sel = ref.watch(selectedBikeProvider);
-    final bike = bikes.where((b) => b.id == sel).firstOrNull ?? bikes.firstOrNull;
-    return YmCard(children: [
-      _cardHead(context, l.t('myData'), l.t('change'), () => showYmSheet(context, const _RiderEditSheet())),
-      _EditRows([
-        // Name, login and phone are on the card above; only what is not.
-        if (ref.watch(profilePhoneProvider).isEmpty) (l.t('phone'), l.t('noPhone')),
-        (l.t('bikeLbl'), bike?.title ?? '—'),
-        (l.t('howRide'), l.t('riding_${ref.watch(profileRidingProvider)}')),
-      ]),
-    ]);
-  }
-}
 
 class _MasterCard extends ConsumerWidget {
   const _MasterCard();
@@ -397,6 +349,7 @@ class _MasterCard extends ConsumerWidget {
         YmBtn(l.t('editProfile'), small: true, kind: YmBtnKind.accent, onTap: () => showMasterForm(context)),
         if (public != null) YmBtn(l.t('viewMyPage'), small: true, kind: YmBtnKind.ghost, onTap: () => showMasterSheet(context, public)),
         if (mp.approved) YmBtn(l.t('workCtaBtn'), small: true, kind: YmBtnKind.ghost, onTap: () => context.push('/work')),
+        if (mp.approved) YmBtn(l.t('myParts'), small: true, kind: YmBtnKind.ghost, onTap: () => context.push('/my-parts')),
       ]),
     ]);
   }
@@ -452,6 +405,9 @@ class _TowCard extends ConsumerWidget {
   }
 }
 
+Future<void> showMyDataSheet(BuildContext context) => showYmSheet(context, const _RiderEditSheet());
+Future<void> showBikeSheet(BuildContext context, {Bike? bike}) => showYmSheet(context, _BikeSheet(bike: bike));
+
 /// Demo `riderEdit()`.
 class _RiderEditSheet extends ConsumerStatefulWidget {
   const _RiderEditSheet();
@@ -462,16 +418,15 @@ class _RiderEditSheet extends ConsumerStatefulWidget {
 class _RiderEditState extends ConsumerState<_RiderEditSheet> {
   late final name = TextEditingController(text: ref.read(profileNameProvider));
   late final phone = TextEditingController(text: localPhone(ref.read(profilePhoneProvider)));
-  late final bike = TextEditingController();
+  late final bio = TextEditingController(text: ref.read(profileBioProvider));
   late String riding = ref.read(profileRidingProvider);
-  Bike? cur;
-  bool saving = false, filled = false;
+  bool saving = false;
 
   @override
   void dispose() {
     name.dispose();
     phone.dispose();
-    bike.dispose();
+    bio.dispose();
     super.dispose();
   }
 
@@ -483,7 +438,7 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
     if (ph != null && !isValidPhone(ph)) return ymToast(context, l.t('errPhone'));
     final normalized = ph == null ? '' : normalizePhone(ph);
     setState(() => saving = true);
-    final ok = await Backend.updateProfile({'name': n, 'riding_type': riding, 'phone': ph == null ? null : normalized});
+    final ok = await Backend.updateProfile({'name': n, 'riding_type': riding, 'phone': ph == null ? null : normalized, 'bio': bio.text.trim().isEmpty ? null : bio.text.trim()});
     if (!mounted) return;
     if (!ok) {
       setState(() => saving = false);
@@ -492,25 +447,10 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
     ref.read(profilePhoneProvider.notifier).state = normalized;
     await Prefs.setStr(Prefs.phone, normalized);
     ref.read(profileNameProvider.notifier).state = n;
+    ref.read(profileBioProvider.notifier).state = bio.text.trim();
     ref.read(profileRidingProvider.notifier).state = riding;
     await Prefs.setStr(Prefs.name, n);
     await Prefs.setStr(Prefs.riding, riding);
-    // "Motosiklet" free text ↔ default bike (make = first word).
-    final b = bike.text.trim();
-    if (b.isNotEmpty && b != cur?.title) {
-      final parts = b.split(RegExp(r'\s+'));
-      final nb = Bike(
-        id: cur?.id ?? nid(),
-        make: parts.first,
-        model: parts.length > 1 ? parts.sublist(1).join(' ') : '',
-        year: cur?.year ?? DateTime.now().year,
-        cc: cur?.cc,
-        plate: cur?.plate,
-        color: cur?.color,
-      );
-      await Repo.saveBike(nb, isNew: cur == null);
-      ref.invalidate(bikesProvider);
-    }
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
@@ -520,19 +460,12 @@ class _RiderEditState extends ConsumerState<_RiderEditSheet> {
   @override
   Widget build(BuildContext context) {
     final l = ref.watch(l10nProvider);
-    final bikes = ref.watch(bikesProvider).valueOrNull ?? const <Bike>[];
-    if (!filled) {
-      filled = true;
-      final sel = ref.read(selectedBikeProvider);
-      cur = bikes.where((b) => b.id == sel).firstOrNull ?? bikes.firstOrNull;
-      bike.text = cur?.title ?? '';
-    }
     return YmSheetBody(children: [
       Text(l.t('editMyData'), style: context.text.headlineSmall),
       YmField(label: l.t('fullName'), hint: l.t('fullNameHint'), ctrl: name, maxLength: 40),
       YmPhoneField(label: l.t('phoneOptional'), ctrl: phone),
       Text(l.t('phoneWhy'), style: TextStyle(fontSize: 12.5, color: context.muted)),
-      YmField(label: l.t('bikeLbl'), hint: l.t('bikeHint'), ctrl: bike, maxLength: 40),
+      YmField(label: l.t('pfBio'), hint: l.t('pfBioHint'), ctrl: bio, maxLength: 160, maxLines: 3, minLines: 2),
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         YmLbl(l.t('howRide')),
         const SizedBox(height: 6),
@@ -658,7 +591,7 @@ class ContactsScreen extends ConsumerWidget {
     Future<void> setList(List<String> v) async {
       ref.read(emergencyContactsProvider.notifier).state = v;
       await Prefs.setList(Prefs.contacts, v);
-      // Server copy: crash alerts SMS these numbers even if the phone can't.
+      // Server copy: an SOS or crash alert reaches these contacts in the app.
       await Backend.saveEmergencyContacts(v);
     }
 
@@ -695,6 +628,14 @@ class ContactsScreen extends ConsumerWidget {
                   final p = normalizePhone(v);
                   if (!contacts.contains(p)) await setList([...contacts, p]);
                 },
+              ),
+            ]),
+          if (contacts.isNotEmpty)
+            YmSection(footer: l.t('contactsInviteHint'), children: [
+              YmRow(
+                icon: Icons.ios_share_rounded,
+                title: l.t('contactsInvite'),
+                onTap: () => Share.share(l.t('contactsInviteText')),
               ),
             ]),
           YmSection(children: [
@@ -734,9 +675,11 @@ class GarageScreen extends ConsumerWidget {
                       children: [
                         for (final b in bikes)
                           YmRow(
-                            leading: const YmLeadingIcon(Icons.two_wheeler_outlined, size: 44),
+                            leading: b.photoUrl == null
+                                ? const YmLeadingIcon(Icons.two_wheeler_outlined, size: 44)
+                                : ClipRRect(borderRadius: BorderRadius.circular(12), child: YmNetImage(b.photoUrl!, width: 44, height: 44, fit: BoxFit.cover)),
                             title: b.title,
-                            subtitle: b.subtitle,
+                            subtitle: [b.subtitle, for (final r in b.reminders) bikeReminderText(l, r)].join('\n'),
                             onTap: () => showYmSheet(context, _BikeSheet(bike: b)),
                             trailing: IconButton(
                               tooltip: l.t('default'),
@@ -769,11 +712,22 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
   late final cc = TextEditingController(text: widget.bike?.cc?.toString() ?? '');
   late final plate = TextEditingController(text: widget.bike?.plate ?? '');
   late final color = TextEditingController(text: widget.bike?.color ?? '');
+  late final odo = TextEditingController(text: widget.bike?.odometerKm?.toString() ?? '');
+  late final oilEvery = TextEditingController(text: widget.bike?.oilEveryKm?.toString() ?? '');
+  late final oilLast = TextEditingController(text: widget.bike?.oilLastKm?.toString() ?? '');
+  late String? photo = widget.bike?.photoUrl;
+  late DateTime? insurance = widget.bike?.insuranceUntil, inspection = widget.bike?.inspectionUntil;
   bool saving = false;
+
+  Future<DateTime?> _pickDate(DateTime? cur) {
+    final now = DateTime.now();
+    return showDatePicker(
+        context: context, initialDate: cur ?? now, firstDate: DateTime(now.year - 2), lastDate: DateTime(now.year + 6));
+  }
 
   @override
   void dispose() {
-    for (final c in [make, model, year, cc, plate, color]) {
+    for (final c in [make, model, year, cc, plate, color, odo, oilEvery, oilLast]) {
       c.dispose();
     }
     super.dispose();
@@ -795,6 +749,12 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
       cc: int.tryParse(cc.text),
       plate: plate.text.trim().toUpperCase(),
       color: color.text.trim(),
+      odometerKm: int.tryParse(odo.text),
+      oilEveryKm: int.tryParse(oilEvery.text),
+      oilLastKm: int.tryParse(oilLast.text),
+      insuranceUntil: insurance,
+      inspectionUntil: inspection,
+      photoUrl: photo,
     );
     final ok = await Repo.saveBike(b, isNew: widget.bike == null);
     ref.invalidate(bikesProvider);
@@ -825,6 +785,38 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(widget.bike == null ? l.t('addBike') : l.t('editBike'), style: context.text.headlineSmall),
           const SizedBox(height: YmSpace.lg),
+          Semantics(
+            button: true,
+            label: l.t('pfBikePhoto'),
+            child: GestureDetector(
+              onTap: () async {
+                final urls = await pickAndUpload(context, l, 'avatars', max: 1);
+                if (urls.isNotEmpty && mounted) setState(() => photo = urls.first);
+              },
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: AspectRatio(
+                  aspectRatio: photo == null ? 3 : 16 / 10,
+                  child: ColoredBox(
+                    color: context.ym.soft,
+                    child: photo == null
+                        ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                            Icon(Icons.add_a_photo_outlined, color: context.ym.ink),
+                            const SizedBox(height: 6),
+                            Text(l.t('pfBikePhoto'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ])
+                        : YmNetImage(photo!, fit: BoxFit.cover),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (photo != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(onPressed: () => setState(() => photo = null), child: Text(l.t('pfDeletePhoto'))),
+            ),
+          const SizedBox(height: YmSpace.lg),
           two(YmField(label: l.t('make'), hint: 'Honda', ctrl: make), YmField(label: l.t('model'), hint: 'CB125F', ctrl: model)),
           const SizedBox(height: YmSpace.lg),
           two(
@@ -834,12 +826,75 @@ class _BikeSheetState extends ConsumerState<_BikeSheet> {
           const SizedBox(height: YmSpace.lg),
           two(YmField(label: l.t('plate'), hint: '10-AB-123', ctrl: plate), YmField(label: l.t('color'), hint: '—', ctrl: color)),
           const SizedBox(height: YmSpace.xl),
+          Text(l.t('svcTitle'), style: context.text.titleMedium),
+          const SizedBox(height: 4),
+          Text(l.t('svcInfo'), style: TextStyle(fontSize: 13, color: context.muted)),
+          const SizedBox(height: YmSpace.lg),
+          YmField(label: l.t('svcOdo'), hint: '12500', ctrl: odo, keyboard: TextInputType.number, formatters: digits),
+          const SizedBox(height: YmSpace.lg),
+          two(
+            YmField(label: l.t('svcOilEvery'), hint: '3000', ctrl: oilEvery, keyboard: TextInputType.number, formatters: digits),
+            YmField(label: l.t('svcOilLast'), hint: '11000', ctrl: oilLast, keyboard: TextInputType.number, formatters: digits),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.oil_barrel_outlined, size: 18),
+              label: Text(l.t('svcOilToday')),
+              onPressed: () => setState(() => oilLast.text = odo.text),
+            ),
+          ),
+          YmSection(children: [
+            YmRow(
+              icon: Icons.shield_outlined,
+              title: l.t('svcInsurance'),
+              value: insurance == null ? l.t('svcPickDate') : '${l.day(insurance!)} ${insurance!.year}',
+              onTap: () async {
+                final d = await _pickDate(insurance);
+                if (d != null) setState(() => insurance = d);
+              },
+            ),
+            YmRow(
+              icon: Icons.fact_check_outlined,
+              title: l.t('svcInspection'),
+              value: inspection == null ? l.t('svcPickDate') : '${l.day(inspection!)} ${inspection!.year}',
+              onTap: () async {
+                final d = await _pickDate(inspection);
+                if (d != null) setState(() => inspection = d);
+              },
+            ),
+          ]),
+          const SizedBox(height: YmSpace.xl),
           FilledButton(onPressed: saving ? null : _save, child: saving ? const YmSpinner() : Text(l.t('save'))),
           if (widget.bike != null)
             TextButton(onPressed: _delete, style: TextButton.styleFrom(foregroundColor: YmColors.sos), child: Text(l.t('delete'))),
         ]),
       ),
     );
+  }
+}
+
+/// "⚠️ Oil change in 200 km" and the like.
+String bikeReminderText(L10n l, (String, int) r) {
+  final (kind, v) = r;
+  if (kind == 'oil') return v < 0 ? l.f('svcOilOver', {'n': '${-v}'}) : l.f('svcOilSoon', {'n': '$v'});
+  final what = l.t(kind == 'insurance' ? 'svcInsurance' : 'svcInspection');
+  if (v < 0) return l.f('svcDateOver', {'what': what});
+  return v == 0 ? l.f('svcDateToday', {'what': what}) : l.f('svcDateSoon', {'what': what, 'n': '$v'});
+}
+
+/// Once a day: a local notification for each bike that needs service.
+Future<void> checkBikeReminders(WidgetRef ref) async {
+  final sp = await SharedPreferences.getInstance();
+  final today = DateTime.now().toIso8601String().substring(0, 10);
+  if (sp.getString('ym.svcChecked') == today) return;
+  final bikes = await ref.read(bikesProvider.future).catchError((_) => const <Bike>[]);
+  await sp.setString('ym.svcChecked', today);
+  final l = ref.read(l10nProvider);
+  for (final b in bikes) {
+    final r = b.reminders;
+    if (r.isEmpty) continue;
+    await loudPush(ref, '🔧 ${b.title}', r.map((x) => bikeReminderText(l, x)).join(' · '), route: '/garage');
   }
 }
 

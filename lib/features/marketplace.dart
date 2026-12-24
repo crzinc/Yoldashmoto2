@@ -14,6 +14,7 @@ import '../core/play_billing.dart';
 import '../core/prefs.dart';
 import '../core/repo.dart';
 import '../core/services.dart';
+import '../core/social.dart';
 import '../core/store.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -21,6 +22,8 @@ import 'billing.dart' show showPromoteListing;
 import 'chat.dart' show ReportBlockMenu, confirmBlockUser, openChat;
 import 'electro_garage.dart';
 import 'moto_picker.dart';
+import 'parts.dart' show PartsView;
+import 'profile.dart' show PersonRow;
 
 const listingTypes = ['moto', 'moped', 'scooter'];
 const engineTypes = ['petrol', 'electric'];
@@ -113,8 +116,8 @@ class _MarketState extends ConsumerState<MarketScreen> {
   /// "Show N listings" scrolls here.
   final _results = GlobalKey();
 
-  /// Electro Garage section instead of riders' listings.
-  late bool shop = widget.shop;
+  /// ads (riders' listings) | parts (mechanics) | shop (Electro Garage)
+  late String tab = widget.shop ? 'shop' : 'ads';
 
   @override
   void dispose() {
@@ -143,6 +146,42 @@ class _MarketState extends ConsumerState<MarketScreen> {
           c.clear();
         }
       });
+
+  /// The current filter as a saved search (only what the server can match).
+  SavedSearch _asSearch(L10n l) {
+    final p2 = _num(priceTo);
+    final label = [
+      ?brandF,
+      ?modelF,
+      if (type != 'all') l.t('lt_$type'),
+      if (engine != 'all') l.t('engT_$engine'),
+      ?city,
+      if (p2 != null) '≤ $p2 ₼',
+    ].join(' · ');
+    return SavedSearch(
+      id: '',
+      label: label.isEmpty ? l.t('ssAll') : label,
+      type: type == 'all' ? null : type,
+      engine: engine == 'all' ? null : engine,
+      brand: brandF,
+      model: modelF,
+      city: city,
+      priceMax: p2,
+    );
+  }
+
+  Future<void> _saveSearch() async {
+    final l = ref.read(l10nProvider);
+    if (myUid == null) return;
+    final s = _asSearch(l);
+    try {
+      await SavedSearchRepo.add(s);
+      ref.invalidate(savedSearchesProvider);
+      if (mounted) ymToast(context, l.f('ssSaved', {'label': s.label}));
+    } catch (e) {
+      if (mounted) ymToast(context, l.t(e.toString().contains('row-level') ? 'ssLimit' : errorCode(e)));
+    }
+  }
 
   Future<void> _pickBrandFilter(List<Listing> all) async {
     final counts = <String, int>{};
@@ -223,11 +262,10 @@ class _MarketState extends ConsumerState<MarketScreen> {
         });
     final cities = everything.map((e) => e.city).where((c) => c.trim().isNotEmpty).toSet().toList()..sort();
 
-    final segment = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: YmSpace.page),
-      child: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)),
-    );
-    if (shop) return EgShopView(segment: EgSegment(shop: shop, l: l, onChanged: (v) => setState(() => shop = v)));
+    final bar = EgSegment(tab: tab, l: l, onChanged: (v) => setState(() => tab = v));
+    if (tab == 'shop') return EgShopView(segment: bar);
+    if (tab == 'parts') return PartsView(segment: bar);
+    final segment = Padding(padding: const EdgeInsets.symmetric(horizontal: YmSpace.page), child: bar);
 
     final digits = [FilteringTextInputFormatter.digitsOnly];
     Widget numField(TextEditingController c, String hint, {int max = 7}) => TextField(
@@ -319,6 +357,14 @@ class _MarketState extends ConsumerState<MarketScreen> {
           }),
         ),
       ]),
+      if (_filtered && hasSupabase)
+        Center(
+          child: TextButton.icon(
+            icon: const Icon(Icons.notifications_active_outlined, size: 18),
+            label: Text(l.t('ssSave')),
+            onPressed: _saveSearch,
+          ),
+        ),
     ]);
 
     return YmPage(
@@ -369,6 +415,12 @@ class _MarketState extends ConsumerState<MarketScreen> {
         form,
         Row(key: _results, children: [
           Expanded(child: YmLbl(l.n('listingsCount', list.length))),
+          if (hasSupabase)
+            IconButton(
+              tooltip: l.t('ssTitle'),
+              onPressed: () => showYmSheet(context, const _SavedSearchesSheet()),
+              icon: Icon(Icons.notifications_none_rounded, color: p.muted),
+            ),
           IconButton(
             tooltip: l.t('favorites'),
             onPressed: () => setState(() => favOnly = !favOnly),
@@ -435,7 +487,7 @@ class ListingCard extends ConsumerWidget {
         onTap: () => showListingSheet(context, e.id),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AspectRatio(
-            aspectRatio: 4 / 3,
+            aspectRatio: 1,
             child: Stack(fit: StackFit.expand, children: [
               e.photos.isNotEmpty
                   ? YmNetImage(e.photos.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => BikeArt(kind: listingKind(e), color: listingColor(e)))
@@ -443,13 +495,15 @@ class ListingCard extends ConsumerWidget {
               Positioned(
                 left: 8,
                 top: 8,
-                child: Wrap(spacing: 4, children: [
+                right: 42,
+                child: Wrap(spacing: 4, runSpacing: 4, children: [
                   if (e.vip) const YmStatusPill('VIP', kind: YmPillKind.vip),
                   if (e.boosted && !e.vip) const YmStatusPill('⚡ BOOST', kind: YmPillKind.blue),
+                  if (e.inspected) YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk),
                   if (mine) YmStatusPill(l.t('yours')),
                 ]),
               ),
-              if (e.inspected) Positioned(left: 8, bottom: 8, child: YmStatusPill(l.t('checkedPill'), kind: YmPillKind.chk)),
+              Positioned(left: 0, right: 0, bottom: 0, child: PhotoCaption(fmtPrice(e.priceAzn), size: 21, icon: e.photos.length > 1 ? Icons.collections_rounded : null)),
               Positioned(
                 right: 6,
                 top: 6,
@@ -469,8 +523,6 @@ class ListingCard extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(fmtPrice(e.priceAzn), style: ymDisplay(context, 20)),
-              const SizedBox(height: 3),
               Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
               const SizedBox(height: 3),
               Text('${e.year} · ${fmtNum(e.mileage)} ${l.t('u_km')}',
@@ -529,7 +581,7 @@ class ListingSheet extends ConsumerWidget {
           aspectRatio: 16 / 10,
           child: e.photos.isEmpty
               ? BikeArt(kind: listingKind(e), color: listingColor(e), widthFactor: .8)
-              : _Carousel(urls: e.photos),
+              : PhotoCarousel(urls: e.photos),
         ),
       ),
       Wrap(spacing: 8, runSpacing: 8, children: [
@@ -552,6 +604,7 @@ class ListingSheet extends ConsumerWidget {
         (l.t('seller'), fmtPhone(e.phone)),
       ]),
       Text(e.desc?.isNotEmpty == true ? e.desc! : l.t('noDesc'), style: context.text.bodyLarge),
+      if (!mine) PersonRow(e.sellerId),
       Row(children: [
         Expanded(
           child: Text(
@@ -860,14 +913,15 @@ List<(String, String?)> _specRows(L10n l, Listing e) {
 }
 
 /// Swipeable listing photos with page dots; tap opens full screen.
-class _Carousel extends StatefulWidget {
+/// Swipeable photos; a tap opens the full-screen viewer.
+class PhotoCarousel extends StatefulWidget {
   final List<String> urls;
-  const _Carousel({required this.urls});
+  const PhotoCarousel({super.key, required this.urls});
   @override
-  State<_Carousel> createState() => _CarouselState();
+  State<PhotoCarousel> createState() => _CarouselState();
 }
 
-class _CarouselState extends State<_Carousel> {
+class _CarouselState extends State<PhotoCarousel> {
   int page = 0;
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
@@ -1343,6 +1397,39 @@ class _ListingFormState extends ConsumerState<ListingForm> {
       Text(l.t('requiredNote'), style: TextStyle(fontSize: 12, color: p.muted)),
       YmBtn(cur == null ? l.t('publishAd') : l.t('save'), kind: YmBtnKind.accent, block: true, busy: saving, onTap: saving ? null : _save),
       YmBtn(l.t('cancel'), kind: YmBtnKind.ghost, block: true, onTap: _close),
+    ]);
+  }
+}
+
+/// Saved searches: what the rider gets a push about.
+class _SavedSearchesSheet extends ConsumerWidget {
+  const _SavedSearchesSheet();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = ref.watch(l10nProvider);
+    final async = ref.watch(savedSearchesProvider);
+    final items = async.valueOrNull ?? const <SavedSearch>[];
+    return YmSheetBody(children: [
+      Text(l.t('ssTitle'), style: context.text.headlineSmall),
+      Text(l.t('ssInfo'), style: TextStyle(color: context.muted, height: 1.4)),
+      if (async.isLoading && !async.hasValue) const Center(child: YmSpinner()),
+      if (async.hasValue && items.isEmpty) YmNotice(l.t('ssNone'), tone: YmTone.info, icon: Icons.info_outline_rounded),
+      if (items.isNotEmpty)
+        YmSection(children: [
+          for (final s in items)
+            YmRow(
+              icon: Icons.notifications_active_outlined,
+              title: s.label,
+              trailing: IconButton(
+                tooltip: l.t('delete'),
+                icon: Icon(Icons.delete_outline_rounded, color: context.muted),
+                onPressed: () async {
+                  await SavedSearchRepo.remove(s.id);
+                  ref.invalidate(savedSearchesProvider);
+                },
+              ),
+            ),
+        ]),
     ]);
   }
 }

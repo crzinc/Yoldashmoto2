@@ -702,9 +702,50 @@ class Repo {
           cc: (r['cc'] as num?)?.toInt(),
           plate: r['plate'] as String?,
           color: r['color'] as String?,
+          odometerKm: (r['odometer_km'] as num?)?.toInt(),
+          oilEveryKm: (r['oil_every_km'] as num?)?.toInt(),
+          oilLastKm: (r['oil_last_km'] as num?)?.toInt(),
+          insuranceUntil: DateTime.tryParse('${r['insurance_until']}'),
+          inspectionUntil: DateTime.tryParse('${r['inspection_until']}'),
+          photoUrl: r['photo_url'] as String?,
         )
     ];
   }
+
+  static Future<PublicProfile?> publicProfile(String id) async {
+    if (!hasSupabase) return Demo.profile(id);
+    if (myUid == null) return null;
+    final r = await sb.rpc('public_profile', params: {'p_id': id});
+    if (r == null) return null;
+    final m = (r as Map).cast<String, dynamic>();
+    return PublicProfile(
+      id: m['id'] as String,
+      name: (m['name'] as String?)?.trim().isNotEmpty == true ? m['name'] as String : (m['username'] as String? ?? ''),
+      role: (m['role'] as String?) ?? 'rider',
+      username: m['username'] as String?,
+      photoUrl: m['photo_url'] as String?,
+      bio: m['bio'] as String?,
+      mechanicId: m['mechanic'] as String?,
+      towId: m['tow'] as String?,
+      friendState: m['friend_state'] as String?,
+      friends: (m['friends'] as num?)?.toInt() ?? 0,
+      photos: (m['photos'] as List?)?.cast<String>() ?? const [],
+      bikes: [
+        for (final b in ((m['bikes'] as List?) ?? const []).cast<Map>())
+          Bike(
+            id: b['id'] as String,
+            make: (b['make'] as String?) ?? '',
+            model: (b['model'] as String?) ?? '',
+            year: (b['year'] as num?)?.toInt() ?? 0,
+            cc: (b['cc'] as num?)?.toInt(),
+            photoUrl: b['photo_url'] as String?,
+          )
+      ],
+    );
+  }
+
+  static String? _day(DateTime? d) =>
+      d == null ? null : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   static Future<bool> saveBike(Bike b, {bool isNew = false}) async {
     if (!hasSupabase) {
@@ -721,6 +762,12 @@ class Repo {
         'cc': b.cc,
         'plate': b.plate,
         'color': b.color,
+        'odometer_km': b.odometerKm,
+        'oil_every_km': b.oilEveryKm,
+        'oil_last_km': b.oilLastKm,
+        'insurance_until': _day(b.insuranceUntil),
+        'inspection_until': _day(b.inspectionUntil),
+        'photo_url': b.photoUrl,
       };
       if (isNew) {
         await sb.from('bikes').insert(row);
@@ -1166,6 +1213,101 @@ class Repo {
     }
     try {
       await sb.from('listings').delete().eq('id', id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ───────────────────── Spare parts (mechanics) ─────────────────────
+
+  static const _partCols = '*,m:mechanic_profiles(owner,status,display_name,phone,area)';
+
+  static Part _part(Map<String, dynamic> r) {
+    final m = (r['m'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+    return Part(
+      id: r['id'] as String,
+      mechanicId: r['mechanic'] as String,
+      category: (r['category'] as String?) ?? 'other',
+      title: (r['title'] as String?) ?? '',
+      priceAzn: (r['price_azn'] as num?)?.toInt() ?? 0,
+      condition: (r['condition'] as String?) ?? 'new',
+      fits: r['fits'] as String?,
+      desc: r['description'] as String?,
+      photos: _strs(r['photos']),
+      inStock: r['in_stock'] != false,
+      blocked: r['blocked'] == true,
+      createdAt: _t(r['created_at']),
+      ownerId: m['owner'] as String?,
+      mechName: m['display_name'] as String?,
+      phone: m['phone'] as String?,
+      area: m['area'] as String?,
+    );
+  }
+
+  static Stream<List<Part>> partsLive() async* {
+    if (!hasSupabase) {
+      yield List.of(Demo.parts);
+      return;
+    }
+    await _restoreBlocks();
+    yield* _swr('parts', _partRows, (o) => [
+          // The owner also gets own rows of a hidden page: not public, not shown.
+          for (final r in _rows(o))
+            if ((r['m'] as Map?)?['status'] == 'approved') _part(r)
+        ].where((e) => _shown(e.ownerId)).toList());
+  }
+
+  static Future<List<Map<String, dynamic>>> _partRows() async {
+    final res = await Future.wait([
+      sb.from('mech_parts').select(_partCols).eq('blocked', false).order('created_at', ascending: false).limit(500),
+      _loadBlocks().then((_) => const <Map<String, dynamic>>[]),
+    ]);
+    return res.first;
+  }
+
+  static Future<List<Part>> myParts(String mechanicId) async {
+    if (!hasSupabase) return [for (final e in Demo.parts) if (e.mechanicId == mechanicId) e];
+    final rows = await sb.from('mech_parts').select(_partCols).eq('mechanic', mechanicId).order('created_at', ascending: false);
+    return rows.map(_part).toList();
+  }
+
+  /// Null when saved, else the text key of the error.
+  static Future<String?> savePart(Part e, {bool isNew = false}) async {
+    if (!hasSupabase) {
+      Demo.parts.removeWhere((x) => x.id == e.id);
+      Demo.parts.insert(0, e);
+      return null;
+    }
+    try {
+      final row = {
+        'category': e.category,
+        'title': e.title,
+        'price_azn': e.priceAzn,
+        'condition': e.condition,
+        'fits': e.fits,
+        'description': e.desc,
+        'photos': e.photos,
+        'in_stock': e.inStock,
+      };
+      if (isNew) {
+        await sb.from('mech_parts').insert({'id': e.id, 'mechanic': e.mechanicId, ...row});
+      } else {
+        await sb.from('mech_parts').update(row).eq('id', e.id);
+      }
+      return null;
+    } catch (err) {
+      return err.toString().contains('parts_limit') ? 'partLimit' : 'errGeneric';
+    }
+  }
+
+  static Future<bool> deletePart(String id) async {
+    if (!hasSupabase) {
+      Demo.parts.removeWhere((x) => x.id == id);
+      return true;
+    }
+    try {
+      await sb.from('mech_parts').delete().eq('id', id);
       return true;
     } catch (_) {
       return false;
